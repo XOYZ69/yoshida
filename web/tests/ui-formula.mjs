@@ -195,6 +195,7 @@ ok(
 
 // Quick action: the match becomes a ?: chain and back.
 await drawer.getByRole("button", { name: "To ?: chain" }).click();
+await p.waitForTimeout(100);
 ok(
 	"convert to ?: chain rewrites the text",
 	(await val(text)).startsWith("'x' == 'a' ?"),
