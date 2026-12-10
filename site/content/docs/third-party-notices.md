@@ -9,8 +9,9 @@ description = "Licences of the fonts and libraries yoshida ships with."
 
 | Component | Used for | License |
 | --- | --- | --- |
-| stb_image, stb_truetype (Sean Barrett) | PNG, JPEG, GIF and BMP decoding; font rendering | Public domain or MIT |
+| stb_image, stb_truetype, stb_image_write (Sean Barrett) | PNG, JPEG, GIF and BMP decoding; font rendering; JPEG encoding | Public domain or MIT |
 | simplewebp (Miku AuahDark) | WebP decoding | BSD-3-Clause (notice in `src/c/simplewebp.h`) |
+| libwebp 1.6.0 (Google), encoder only | WebP encoding in the command line and the server | BSD-3-Clause (`src/c/libwebp/COPYING`, text [below](#libwebp-license)), with the WebM patent grant (`src/c/libwebp/PATENTS`) |
 | nanosvg (Mikko Mononen) | SVG images | zlib license (`src/c/nanosvg-LICENSE.txt`) |
 | Lato (Łukasz Dziedzic) | Bundled default font | SIL Open Font License 1.1 (`src/core/assets/OFL.txt`) |
 | Noto Sans Symbols 2 (The Noto Project Authors), subset | Bundled fallback font for arrows, shapes, stars and other symbols | SIL Open Font License 1.1 (`src/core/assets/NotoSansSymbols2-OFL.txt`) |
@@ -34,6 +35,44 @@ Used by the projects in `examples/`. They are not part of yoshida itself, and al
 The suit symbols on the poker cards come from the bundled Noto Sans Symbols 2 subset listed above.
 
 The GitHub Pages build copies the examples with `npm run examples -- --public`, which skips the files listed in `examples/.public-exclude` (empty for now). See [CI and Deployment](@/docs/ci-and-deployment.md).
+
+## libwebp license
+
+The command line and the server contain the WebP encoder of libwebp, under this license:
+
+```txt
+Copyright (c) 2010, Google Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of Google nor the names of its contributors may
+    be used to endorse or promote products derived from this software
+    without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+The WebM Project also grants a patent license for its codec implementations; the full text is `src/c/libwebp/PATENTS` in the source code and at <https://github.com/webmproject/libwebp/blob/main/PATENTS>.
 
 ## Your own fonts and images
 
