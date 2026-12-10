@@ -17,7 +17,7 @@ const brand = @import("builtins/rand.zig");
 
 pub const Axis = enum { none, x, y };
 pub const Unit = enum { percent, vw, vh };
-pub const LayerKind = enum { rect, ellipse, polygon, text, image, qr, barcode, group };
+pub const LayerKind = enum { rect, ellipse, polygon, text, image, qr, barcode, group, path };
 
 pub const Builtin = enum {
     canvas_w,
@@ -963,6 +963,8 @@ pub const LayerSymbol = struct {
     id: []const u8,
     kind: LayerKind,
     repeated: bool,
+    /// A path layer without a box: it has no `box.*` fields.
+    boxless: bool = false,
     /// Repeated groups around the layer (outermost first).
     rgroups: []const usize = &.{},
 
@@ -1081,6 +1083,11 @@ pub const Checker = struct {
                 for (s.params) |p| try names.append(s.arena, p.name);
                 for (s.consts) |k| try names.append(s.arena, k.name);
                 var hint = diag.suggest(s.arena, name, names.items);
+                if (std.mem.eql(u8, name, "cell")) {
+                    for (s.locals) |l| if (std.mem.eql(u8, l.name, "col")) {
+                        hint = "add repeat.cell with \"w\" and \"h\"";
+                    };
+                }
                 if (hint == null and s.layers != null) {
                     for (s.layers.?) |l| if (std.mem.eql(u8, l.id, name)) {
                         hint = try c.print("layer references start with '@', e.g. @{s}.bounds.cx", .{name});
@@ -1101,7 +1108,8 @@ pub const Checker = struct {
                         if (unshared > 1) return c.fail(3005, n, try c.print("layer '{s}' is inside nested repeats and cannot be referenced from here", .{r.id}), null);
                         return c.fail(3005, n, try c.print("layer '{s}' is repeated{s} and has no single position", .{ r.id, if (l.repeated) "" else " (inside a repeated group)" }), try c.print("pick one iteration, e.g. @{s}[0].{s}", .{ r.id, try std.mem.join(s.arena, ".", r.path) }));
                     }
-                    return refType(l.kind, r.path) orelse {
+                    const boxless = l.boxless and r.path.len > 0 and std.mem.eql(u8, r.path[0], "box");
+                    return (if (boxless) null else refType(l.kind, r.path)) orelse {
                         const joined = try std.mem.join(s.arena, ".", r.path);
                         return c.fail(3002, n, try c.print("{s} layer '{s}' has no field '{s}'", .{ @tagName(l.kind), r.id, joined }), "try bounds.left, bounds.top, bounds.w, bounds.h, bounds.cx or bounds.cy");
                     };
@@ -1499,7 +1507,7 @@ pub fn refType(kind: LayerKind, path: []const []const u8) ?Type {
             }
             return null;
         }
-        if (eq(u8, a, "box") and (kind == .rect or kind == .ellipse or kind == .image or kind == .qr or kind == .barcode)) {
+        if (eq(u8, a, "box") and (kind == .rect or kind == .ellipse or kind == .image or kind == .qr or kind == .barcode or kind == .path)) {
             for ([_][]const u8{ "x", "y", "w", "h" }) |f| if (eq(u8, b, f)) return .number;
             return null;
         }
@@ -1507,7 +1515,7 @@ pub fn refType(kind: LayerKind, path: []const []const u8) ?Type {
             if (eq(u8, b, "x") or eq(u8, b, "y")) return .number;
             return null;
         }
-        if (eq(u8, a, "stroke") and (kind == .rect or kind == .ellipse or kind == .polygon or kind == .text)) {
+        if (eq(u8, a, "stroke") and (kind == .rect or kind == .ellipse or kind == .polygon or kind == .text or kind == .path)) {
             if (eq(u8, b, "color")) return .color;
             if (eq(u8, b, "width")) return .number;
         }
@@ -1518,8 +1526,8 @@ pub fn refType(kind: LayerKind, path: []const []const u8) ?Type {
     if (eq(u8, f, "opacity") or eq(u8, f, "rotate")) return .number;
     if (eq(u8, f, "visible")) return .bool;
     return switch (kind) {
-        .rect, .ellipse, .polygon => if (eq(u8, f, "fill")) .color else if (kind == .rect and eq(u8, f, "radius")) .number else null,
-        .text => if (eq(u8, f, "color")) .color else if (eq(u8, f, "text")) .text else if (eq(u8, f, "size") or eq(u8, f, "line_spacing") or eq(u8, f, "wrap") or eq(u8, f, "max_lines")) .number else null,
+        .rect, .ellipse, .polygon, .path => if (eq(u8, f, "fill")) .color else if (kind == .rect and eq(u8, f, "radius")) .number else null,
+        .text => if (eq(u8, f, "color")) .color else if (eq(u8, f, "text")) .text else if (eq(u8, f, "size") or eq(u8, f, "line_spacing") or eq(u8, f, "tracking") or eq(u8, f, "wrap") or eq(u8, f, "max_lines")) .number else null,
         .image => if (eq(u8, f, "src")) .text else null,
         .qr => if (eq(u8, f, "color") or eq(u8, f, "fill") or eq(u8, f, "eye_color")) .color else if (eq(u8, f, "text")) .text else if (eq(u8, f, "margin") or eq(u8, f, "logo")) .number else null,
         .barcode => if (eq(u8, f, "color") or eq(u8, f, "fill")) .color else if (eq(u8, f, "text")) .text else null,

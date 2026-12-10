@@ -11,8 +11,14 @@ Fields are grouped as:
 
 1. **Layer**: id, type, note, visible, opacity, `clip_to`, anchor and so on.
 2. **Position and size**, with align-to-canvas buttons and `rotate`.
-3. **Appearance**: fill, stroke, radius, font (with an **Aa** button that opens the [Fonts](@/docs/builder-fonts.md) window), size, color... For text this includes auto-shrink (`max_width`, `max_height`, `min_size`, `min_squeeze`, `shrink_group`) and the **outline** (`stroke`). Strokes of rects, ellipses and polygons take a **dash** pattern (type `12, 6`); open polygons an **arrow** (start, end, both). Ellipses have an **arc** switch with start, end and pie.
+3. **Appearance**: fill, stroke, radius, font (with an **Aa** button that opens the [Fonts](@/docs/builder-fonts.md) window), size, color... For text this includes auto-shrink (`max_width`, `max_height`, `min_size`, `min_squeeze`, `shrink_group`) and the **outline** (`stroke`). Strokes of rects, ellipses and polygons take a **dash** pattern (type `12, 6`); open polygons an **arrow** (start, end, both). Ellipses have an **arc** switch with start, end and pie. Text has **tracking** (letter spacing in ems, may be negative). Images have **tint** and, once a tint is set, **tint_strength**.
 4. **Repeat** and **Effects**.
+
+**Repeat** has the modes *count*, *each* and *grid* (*columns* x *rows* cells, once per cell). *count* and *each* get a **grid** switch that adds *columns* and an optional *rows* limit. With a grid, **origin** picks the corner the first iteration sits in and the **cell** switch adds `cell.w`, `cell.h`, `cell.gap` and `cell.row_gap`; the layer's expression fields then suggest `col`, `row` and `cell` (with `cell.x`, `cell.y`, `cell.w`, `cell.h`). See [Grids](@/docs/repeat.md#grids).
+
+A path has **placed**: *in a box* (with **fit** and the four numbers of **view_box**) or *on the canvas* (the numbers in `d` are canvas pixels; such a path has no handles on the card). `d` is a template field. See [Layer: path](@/docs/layer-path.md).
+
+Gradients (`gradient` and `stroke.gradient`, linear, radial or conic) have no editor in the inspector: it shows them in one line, such as "conic at 45°, 4 stops", with a button that removes them, and other edits keep them. Edit them in the design file.
 
 A polygon has **drawn from**: *points* (your own corners, listed with + point, or **+ run** for a [run of points](@/docs/layer-polygon.md#points-from-a-list-or-a-count) made from a count or a list) or *shape* (a preset star, polygon, triangle, diamond, arrow, cross or chevron in a box, with `count` and `inner`). Switching to a shape keeps the polygon's area as the box.
 
@@ -32,7 +38,9 @@ Instead of listing problems inside the inspector, each section shows a small chi
 
 A group shows rotate, visible, opacity, `clip_to`, effects and **Ungroup**, its **Origin** (`translate.x`, `translate.y`) and **Repeat**. A group has no size of its own; with a translate, the layers inside use coordinates relative to it, and moving the group on the canvas changes only the translate. See [Layer: group](@/docs/layer-group.md).
 
-**Create component** moves the group's layers into a shared component file. A group that includes a component says so, with how many other files use it, and has **Detach** and **Open component file**; a layer inside a component shows a note that its changes reach every design that includes it. See [Components](@/docs/builder-layers.md#components).
+**Extract component** moves the group's layers into a shared component file. A group that includes a component says so, with how many other files use it, and has **Edit component**, **Detach** and **Open component file**; a layer inside a component shows a note that its changes reach every design that includes it. Below, the **Args** section has a row for each param of the component (required ones marked `*`, defaults as placeholders), plus `id_prefix`. See [Components](@/docs/builder-layers.md#components) and [Builder: Components](@/docs/builder-components.md#args-in-the-inspector).
+
+With a component open on its own, the inspector without a selection shows the component's name, note, functions and fonts instead of the design settings: a component has no canvas and no constants.
 
 Expression fields of layers inside a repeated group suggest the group's loop names (`i`, the item and its fields).
 

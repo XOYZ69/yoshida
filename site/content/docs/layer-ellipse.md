@@ -48,4 +48,4 @@ Use `@badge.bounds.cx` and `@badge.bounds.cy` to place something at the centre, 
 
 ## Gradient
 
-`gradient` fills the layer with blended colors instead of `fill`, as on a [rect](@/docs/layer-rect.md#gradient).
+`gradient` fills the layer with blended colors instead of `fill`, as on a [rect](@/docs/layer-rect.md#gradient): `linear`, `radial` or `conic`. A conic gradient with [hard stops](@/docs/layer-rect.md#hard-stops) turns a circle into a pie chart. `stroke.gradient` paints the stroke instead (see [gradient strokes](@/docs/layer-rect.md#gradient-strokes)).

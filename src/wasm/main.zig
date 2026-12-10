@@ -36,7 +36,13 @@
 //!   per card until its answer says "full": true (or the cards are done), then
 //!   {"op":"sheet_finish"}: the cards tiled left to right, top to bottom into
 //!   one PNG (result_bin), like `yoshida render --sheet`. Begin again for the
-//!   next sheet of a set with more cards than one sheet holds.
+//!   next sheet of a set with more cards than one sheet holds. sheet_card
+//!   takes an optional "slot" (0 to cols*rows-1) that puts the card into
+//!   that cell instead of the first free one, for the back or a reserved
+//!   card in the last cell (see core/sheetplan.zig); a slot that already
+//!   holds a card is an error. The answers count the cards placed without
+//!   a slot ("cards") and the filled cells ("filled"); "full" is true when
+//!   every cell holds a card.
 //!   {"op":"barcode","format":"ean13","text":"...","check":"auto","level":"medium","mode":"auto","ecc":23,"modules":false}:
 //!   the size, the encoded text and the problem (if any) of a barcode, for
 //!   the editor's info line; "modules" adds the grid as a string of 0 and 1.
@@ -44,6 +50,22 @@
 //!   expression field can use.
 //!   {"op":"eval","set":"name","card":0,"date":"...","path":"/layers/3/fill","src":"..."}:
 //!   the value of every node of `src` evaluated in place of that field.
+//!   A path goes on into the component a group includes
+//!   ("/layers/2/layers/0/text": the first layer of the component the third
+//!   layer includes).
+//!
+//! Components on their own: a set name "component:<path>" (for example
+//! "component:components/pill.component.json") in render, svg, scope, eval,
+//! pdf, check_cards, pdf_page, pdf_back and sheet_card shows that component
+//! file alone, as a set of one card "preview". Its params are the set's
+//! params; "component_preview": {"width":600,"height":600,"values":{...}}
+//! sets the canvas size (default 600 x 600) and the params' values (as in a
+//! card of JSON card data; left out: the defaults). Paths of scope and eval
+//! are then into the component file, and the layout has the component's
+//! layers without the group that includes it. "check" adds "components":
+//! [{"path","name","ok","params","functions","fonts"}] for every
+//! *.component.json, params as in the sets; ok is false when the component
+//! has errors on its own (it uses names of the design that includes it).
 //!
 //! The render clock is set by the optional "now" (a UTC instant,
 //! `YYYY-MM-DDTHH:MM:SSZ`) and "utc_offset" (hours, -14 to 14; other values
@@ -120,15 +142,25 @@ fn printCard(pdf: *y.pdf.Writer, set: *const y.project.Set, index: usize, date: 
 
 /// The sheet being filled by sheet_begin / sheet_card / sheet_finish: its
 /// grid, the sheet itself (made when the first card gives the cell size)
-/// and the cards on it.
+/// and the cards on it: `sheet_used` the filled cells, `sheet_cards` the
+/// cards placed without a "slot" (each in the first free cell).
 var sheet_grid: ?[2]u32 = null;
 var sheet_now: ?y.raster.Sheet = null;
+var sheet_used: std.StaticBitSet(100 * 100) = .initEmpty();
 var sheet_cards: usize = 0;
 
 fn sheetReset() void {
     if (sheet_now) |*s| s.deinit(gpa);
     sheet_now = null;
+    sheet_used = .initEmpty();
     sheet_cards = 0;
+}
+
+/// The first cell of the sheet that holds no card yet.
+fn sheetFreeCell(capacity: usize) ?usize {
+    var it = sheet_used.iterator(.{ .kind = .unset });
+    const i = it.next() orelse return null;
+    return if (i < capacity) i else null;
 }
 
 fn getAssets() *y.render.Assets {
@@ -237,6 +269,28 @@ fn addVectorPage(pdf: *y.pdf.Writer, a: *y.render.Assets, set: *const y.project.
     return true;
 }
 
+/// The set a request names: a set of the project, or "component:<path>",
+/// a component on its own with the request's "component_preview".
+fn resolveSet(arena: std.mem.Allocator, req: *const y.json.Node, proj: *const y.project.Project, name: []const u8, diags: *y.diag.List) !?*const y.project.Set {
+    if (!std.mem.startsWith(u8, name, y.project.component_prefix)) return proj.findSet(name);
+    var opts: y.project.PreviewOpts = .{};
+    if (req.get("component_preview")) |cp| if (cp.data == .object) {
+        if (cp.get("width")) |v| if (v.data == .number) {
+            opts.width = v.data.number;
+        };
+        if (cp.get("height")) |v| if (v.data == .number) {
+            opts.height = v.data.number;
+        };
+        opts.values = cp.get("values");
+    };
+    const path = name[y.project.component_prefix.len..];
+    var set = (try y.project.componentSet(arena, fs.vfs(), diags, path, opts)) orelse return null;
+    set.utc_offset = proj.utc_offset;
+    const out = try arena.create(y.project.Set);
+    out.* = set;
+    return out;
+}
+
 fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
     var aw: std.Io.Writer.Allocating = .init(arena);
     const w = &aw.writer;
@@ -316,6 +370,8 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
         try diags.writeJson(w);
         try w.writeAll(",\"project\":");
         try y.api.writeProject(w, &proj);
+        try w.writeAll(",\"components\":");
+        try y.api.writeComponents(w, try y.project.components(arena, fs.vfs()));
         try w.writeAll("}");
         return 0;
     }
@@ -351,7 +407,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
         var canvas_h: u32 = 0;
         var dpi: f64 = 0;
         var bleed: f64 = 0;
-        if (proj.findSet(set_name)) |set| {
+        if (try resolveSet(arena, &req, &proj, set_name, &diags)) |set| {
             if (try y.render.renderCard(gpa, a, set, card_index, .{ .date = date, .now = clock.now, .utc_offset = clock.utc_offset, .preview = preview, .outline = if (want_layout) &outline else null, .scale = scale, .filter = filter }, &diags)) |bmp_const| {
                 var bmp = bmp_const;
                 defer bmp.deinit(gpa);
@@ -387,7 +443,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
         const set_name = if (req.get("set")) |s| (if (s.data == .string) s.data.string else "") else "";
         const card_index: usize = if (req.get("card")) |c| (if (c.data == .number and c.data.number >= 0) @intFromFloat(c.data.number) else 0) else 0;
         const date = if (req.get("date")) |d| (if (d.data == .string) d.data.string else "1970-01-01") else "1970-01-01";
-        const set = proj.findSet(set_name) orelse {
+        const set = try resolveSet(arena, &req, &proj, set_name, &diags) orelse {
             try w.writeAll("{\"error\":\"unknown set\"}");
             return 1;
         };
@@ -414,7 +470,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
         // for one card (eval).
         const set_name = if (req.get("set")) |s| (if (s.data == .string) s.data.string else "") else "";
         const path = if (req.get("path")) |p| (if (p.data == .string) p.data.string else "") else "";
-        const set = proj.findSet(set_name) orelse {
+        const set = try resolveSet(arena, &req, &proj, set_name, &diags) orelse {
             try w.writeAll("{\"error\":\"unknown set\"}");
             return 1;
         };
@@ -442,7 +498,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
         const vector = wantsVector(&req);
         const dry = std.mem.eql(u8, op, "check_cards");
         const scale = scaleOf(&req);
-        const set = proj.findSet(set_name) orelse {
+        const set = try resolveSet(arena, &req, &proj, set_name, &diags) orelse {
             try w.writeAll("{\"error\":\"unknown set\"}");
             return 1;
         };
@@ -501,7 +557,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
         const set_name = if (req.get("set")) |s| (if (s.data == .string) s.data.string else "") else "";
         const card_index: usize = if (req.get("card")) |c| (if (c.data == .number and c.data.number >= 0) @intFromFloat(c.data.number) else 0) else 0;
         const date = if (req.get("date")) |d| (if (d.data == .string) d.data.string else "1970-01-01") else "1970-01-01";
-        const set = proj.findSet(set_name) orelse {
+        const set = try resolveSet(arena, &req, &proj, set_name, &diags) orelse {
             try w.writeAll("{\"error\":\"unknown set\"}");
             return 1;
         };
@@ -521,7 +577,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
         const card_index: usize = if (req.get("card")) |c| (if (c.data == .number and c.data.number >= 0) @intFromFloat(c.data.number) else 0) else 0;
         const date = if (req.get("date")) |d| (if (d.data == .string) d.data.string else "1970-01-01") else "1970-01-01";
         const marks = if (req.get("crop_marks")) |p| (p.data == .bool and p.data.bool) else false;
-        const set = proj.findSet(set_name) orelse {
+        const set = try resolveSet(arena, &req, &proj, set_name, &diags) orelse {
             try w.writeAll("{\"error\":\"unknown set\"}");
             return 1;
         };
@@ -602,11 +658,27 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
         const set_name = if (req.get("set")) |s| (if (s.data == .string) s.data.string else "") else "";
         const card_index: usize = if (req.get("card")) |c| (if (c.data == .number and c.data.number >= 0) @intFromFloat(c.data.number) else 0) else 0;
         const date = if (req.get("date")) |d| (if (d.data == .string) d.data.string else "1970-01-01") else "1970-01-01";
-        const set = proj.findSet(set_name) orelse {
+        const set = try resolveSet(arena, &req, &proj, set_name, &diags) orelse {
             try w.writeAll("{\"error\":\"unknown set\"}");
             return 1;
         };
-        if (sheet_now) |*full| if (sheet_cards >= full.capacity()) {
+        const capacity = @as(usize, grid[0]) * grid[1];
+        // "slot": the cell for this card (counted along the rows from 0),
+        // such as the last one for a back; without it the first free one.
+        var slot: ?usize = null;
+        if (req.get("slot")) |sl| {
+            const n = if (sl.data == .number) sl.data.number else -1;
+            if (!(n >= 0 and n < @as(f64, @floatFromInt(capacity)) and n == @floor(n))) {
+                try w.print("{{\"error\":\"slot must be a whole number from 0 to {d}\"}}", .{capacity - 1});
+                return 1;
+            }
+            slot = @intFromFloat(n);
+            if (sheet_used.isSet(slot.?)) {
+                try w.print("{{\"error\":\"slot {d} already holds a card\"}}", .{slot.?});
+                return 1;
+            }
+        }
+        const cell = slot orelse sheetFreeCell(capacity) orelse {
             try w.writeAll("{\"error\":\"the sheet is full: sheet_finish first\"}");
             return 1;
         };
@@ -623,11 +695,12 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
                 };
                 sheet_now.?.dpi = bmp.dpi;
             }
-            sheet_now.?.put(sheet_cards, &bmp);
-            sheet_cards += 1;
+            sheet_now.?.put(cell, &bmp);
+            sheet_used.set(cell);
+            if (slot == null) sheet_cards += 1;
         };
-        const full = if (sheet_now) |*s| sheet_cards >= s.capacity() else false;
-        try w.print("{{\"cards\":{d},\"full\":{},\"diagnostics\":", .{ sheet_cards, full });
+        const filled = sheet_used.count();
+        try w.print("{{\"cards\":{d},\"filled\":{d},\"full\":{},\"diagnostics\":", .{ sheet_cards, filled, filled >= capacity });
         try diags.writeJson(w);
         try w.writeAll("}");
         return 0;
@@ -636,9 +709,10 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
     if (std.mem.eql(u8, op, "sheet_finish")) {
         defer sheetReset();
         if (sheet_now) |*s| {
-            if (sheet_cards > 0) result_bin = try s.encodePng(gpa);
-            try w.print("{{\"cards\":{d},\"width\":{d},\"height\":{d}}}", .{ sheet_cards, s.w, s.h });
-        } else try w.writeAll("{\"cards\":0,\"width\":0,\"height\":0}");
+            const filled = sheet_used.count();
+            if (filled > 0) result_bin = try s.encodePng(gpa);
+            try w.print("{{\"cards\":{d},\"filled\":{d},\"width\":{d},\"height\":{d}}}", .{ sheet_cards, filled, s.w, s.h });
+        } else try w.writeAll("{\"cards\":0,\"filled\":0,\"width\":0,\"height\":0}");
         return 0;
     }
 

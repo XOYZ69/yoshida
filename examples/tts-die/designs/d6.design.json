@@ -1,0 +1,95 @@
+{
+  "$schema": "../../../schema/design.schema.json",
+  "format": 1,
+  "name": "Six-sided die",
+  "canvas": { "width": 1024, "height": 1024, "background": "body" },
+  "params": {
+    "body": { "type": "color", "default": "#F7F3EA" },
+    "ink": { "type": "color", "default": "#1D1B19" },
+    "style": {
+      "type": "enum",
+      "options": ["pips", "numbers"],
+      "default": "pips"
+    },
+    "faces": {
+      "type": "list",
+      "item": { "label": "text" },
+      "default": [
+        { "label": "1" },
+        { "label": "2" },
+        { "label": "3" },
+        { "label": "4" },
+        { "label": "5" },
+        { "label": "6" }
+      ]
+    }
+  },
+  "consts": { "side": "canvas.w / 3", "pip": "side * 0.17", "step": "side * 0.27" },
+  "functions": {
+    "pip_on": {
+      "note": "Whether face n has a pip at spot k of a 3 x 3 grid (0 top left, 8 bottom right)",
+      "args": ["n", "k"],
+      "expr": "k == 4 ? n % 2 == 1 : k in [0, 8] ? n >= 2 : k in [2, 6] ? n >= 4 : k in [3, 5] ? n == 6 : false"
+    }
+  },
+  "layers": [
+    {
+      "id": "face",
+      "type": "group",
+      "note": "Faces 1 2 3 in the middle row, 4 5 6 in the bottom row; the top third stays empty. Faces 4 and 6 are upside down, as the template has them.",
+      "repeat": {
+        "count": 6,
+        "index": "f",
+        "columns": 3,
+        "cell": { "w": "side", "h": "side" }
+      },
+      "translate": { "x": "cell.x", "y": "side + cell.y" },
+      "rotate": "f + 1 in [4, 6] ? 180 : 0",
+      "layers": [
+        {
+          "id": "face_bg",
+          "type": "rect",
+          "box": { "x": 0, "y": 0, "w": "cell.w", "h": "cell.h" },
+          "fill": "body"
+        },
+        {
+          "id": "face_rim",
+          "type": "rect",
+          "box": { "x": "side * 0.05", "y": "side * 0.05", "w": "side * 0.9", "h": "side * 0.9" },
+          "radius": "side * 0.12",
+          "fill": "#00000000",
+          "stroke": { "color": "mix(body, ink, 0.18)", "width": 4 }
+        },
+        {
+          "id": "pip_dot",
+          "type": "ellipse",
+          "note": "A 3 x 3 grid inside the face; its col, row and cell hide the face's",
+          "visible": "style == 'pips' and pip_on(f + 1, i)",
+          "repeat": {
+            "columns": 3,
+            "rows": 3,
+            "cell": { "w": "pip", "h": "pip", "gap": "step - pip" }
+          },
+          "box": {
+            "x": "side / 2 - step - pip / 2 + cell.x",
+            "y": "side / 2 - step - pip / 2 + cell.y",
+            "w": "cell.w",
+            "h": "cell.h"
+          },
+          "fill": "ink"
+        },
+        {
+          "id": "label",
+          "type": "text",
+          "visible": "style == 'numbers'",
+          "text": "{faces[f].label}",
+          "anchor": "center",
+          "at": { "x": "side / 2", "y": "side / 2" },
+          "size": "side * 0.5",
+          "max_width": "side * 0.8",
+          "color": "ink"
+        }
+      ]
+    }
+  ]
+}

@@ -23,7 +23,7 @@ Plus the [fields every layer has](@/docs/layers.md).
 | `box` | `{ x, y, w, h }`, all number | required | Position and size. `x`, `y` refer to the point chosen by `anchor` |
 | `fill` | color | `#FFFFFFFF` (opaque white) | Use `#00000000` for no fill |
 | `radius` | number | `0` | Corner radius in pixels |
-| `stroke` | `{ color, width, dash }` | none | Outline |
+| `stroke` | `{ color, width, dash, gradient }` | none | Outline |
 
 ## Box
 
@@ -33,7 +33,7 @@ A negative width or height is error 3101 at render time.
 
 ## Gradient
 
-`gradient` fills the layer with colors blended across its bounds, instead of `fill`. It works on rect, ellipse and polygon layers.
+`gradient` fills the layer with colors blended across its bounds, instead of `fill`. It works on rect, ellipse and polygon layers, on [text](@/docs/layer-text.md#gradient) (instead of `color`) and on strokes (`stroke.gradient`, [below](#gradient-strokes)).
 
 ```json
 "gradient": { "type": "linear", "angle": 90, "stops": ["#2B5876", "#4E4376"] }
@@ -45,11 +45,35 @@ A negative width or height is error 3101 at render time.
 
 | Field | Default | Meaning |
 |---|---|---|
-| `type` | `linear` | `linear` or `radial` |
-| `angle` | `0` | Linear only: degrees clockwise, 0 runs left to right, 90 top to bottom. The gradient reaches the corners, as in CSS |
+| `type` | `linear` | `linear`, `radial` or `conic` |
+| `angle` | `0` | Linear: degrees clockwise, 0 runs left to right, 90 top to bottom. The gradient reaches the corners, as in CSS. Conic: the direction the gradient starts in, degrees clockwise from the top (as for an [arc](@/docs/layer-ellipse.md#arcs-and-pie-slices)). Not for radial gradients (error 1101) |
 | `stops` | — | Two or more colors, or `{ "color", "at" }` with `at` from 0 to 1. Stops without `at` are spread evenly |
 
-A radial gradient runs from the centre of the bounds to their corners. Colors and positions may be expressions. The stroke is drawn over the gradient. In SVG and vector PDF output a gradient layer stays pixels (at the `--scale` resolution).
+A radial gradient runs from the centre of the bounds to their corners. A conic gradient sweeps once around the centre of the bounds, clockwise from `angle`; position 0 and 1 meet there. Colors and positions may be expressions. The stroke is drawn over the gradient. In SVG and vector PDF output a gradient layer stays pixels (at the `--scale` resolution).
+
+### Hard stops
+
+Two stops at the same `at` make a hard edge: the color changes there without a blend. A conic gradient with hard stops is a pie chart or a color wheel in sections:
+
+```json
+"gradient": { "type": "conic", "stops": [
+  { "color": "#E4572E", "at": 0 }, { "color": "#E4572E", "at": 0.25 },
+  { "color": "#29335C", "at": 0.25 }, { "color": "#29335C", "at": 0.6 },
+  { "color": "#F3A712", "at": 0.6 }, { "color": "#F3A712", "at": 1 }
+] }
+```
+
+Stops are sorted by `at`; stops with the same `at` keep their order.
+
+### Gradient strokes
+
+`stroke.gradient` paints the stroke with a gradient instead of its `color`, with the same fields. It runs across the layer's bounds like a fill gradient, and works on rect, ellipse and polygon strokes (dashes and arrowheads included) and on [text outlines](@/docs/layer-text.md#outline). The fill is not changed.
+
+```json
+"stroke": { "width": 6, "gradient": { "type": "conic", "stops": ["#FFD166", "#EF476F", "#FFD166"] } }
+```
+
+Gradients are not available for QR code and barcode colors, the [`shadow`](@/docs/effects.md) color, the canvas `background` (use a rect that covers the canvas) or inline icons in text.
 
 ## Stroke
 

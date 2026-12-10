@@ -84,22 +84,27 @@ The [Problems panel](@/docs/builder-problems.md) collects them, groups identical
 | Code | Severity | Meaning |
 | --- | --- | --- |
 | 1001 | error | JSON syntax error |
-| 1101 | error | Unknown field |
+| 1101 | error | Unknown field (also: `id_prefix` or `args` on a group without `include`; `rows`, `cell` or `origin` in a `repeat` without `columns`; `columns`, `w` or `row_gap` in a `layout` that is not a grid) |
 | 1102 | error | Missing required field (also: a CSV file that no set uses is a *warning* with this code) |
 | 1103 | error | Wrong JSON type for the field's kind, or a word that is not one of an enum's options |
 | 1104 | error | `format` missing |
 | 1105 | error | Unsupported `format` version |
 | 1106 | error | Param, constant or function name is invalid, is a reserved word, or collides with another param, constant or function name |
-| 1107 | error | Param has neither `default` nor `required` |
+| 1107 | error | Param has neither `default` nor `required` (not reported for a component's params: those without a default must be given by `args`) |
 | 1108 | error | Duplicate or invalid layer id |
 | 1109 | error | Polygon has fewer than 3 points (2 for an open polygon); only checked when every point is written out |
 | 1110 | error | Image `w` and `h` both `auto` |
-| 1111 | error | `repeat` needs exactly one of `count` / `each`; a polygon needs exactly one of `points` / `shape`; a point run needs exactly one of `count` / `each` |
+| 1111 | error | `repeat` needs exactly one of `count` / `each`, or `columns` and `rows`; a polygon needs exactly one of `points` / `shape`; a point run needs exactly one of `count` / `each` |
 | 1112 | error | `extends` across different layer types (including a group), or of a divider |
 | 1113 | warning | A design function has the name of a built-in function; the design's function is used in this design instead of the built-in |
-| 1114 | warning | A rect, ellipse or closed polygon has a `stroke` but no `fill` (and no `gradient`), so it is filled opaque white. Add `"fill": "#00000000"` for an outline, or a color to fill it on purpose. Not reported for an open polygon or an arc with `"pie": false`, which have no fill |
+| 1114 | warning | A rect, ellipse, path or closed polygon has a `stroke` but no `fill` (and no `gradient`), so it is filled opaque white. Add `"fill": "#00000000"` for an outline, or a color to fill it on purpose. Not reported for an open polygon or an arc with `"pie": false`, which have no fill |
 | 1115 | warning | A `barcode` layer sets a field its `format` does not read (for example `logo` on a Code 128, or `label` on a QR code) |
-| 1116 | error | `clip_to` names the layer itself, or a layer that is not a `rect`, `ellipse` or `polygon` |
+| 1116 | error | `clip_to` names the layer itself, or a layer that is not a `rect`, `ellipse`, `polygon` or `path` |
+| 1117 | error | `args` of an include group names a param the component does not declare |
+| 1118 | error | A component param without `default` gets no value in the include group's `args` |
+| 1119 | error | Two shared files (definitions files or components) define a function or font of the same name differently; names both files |
+| 1120 | error | A path layer's `d` (without `{…}` placeholders) is not valid SVG path data; the message gives the byte where reading stopped |
+| 1121 | error | A set's `back` or `sheet.last` in yoshida.json names a set or card that does not exist (or a back set without cards), `last: "back"` with no `back`, or a reserved `last` on a 1x1 sheet |
 | 1201 | error | File not found |
 | 1202 | error | CSV syntax error (also a missing header row, or a row with the wrong number of fields) |
 | 1203 | error | Path escapes the project root |
@@ -122,7 +127,7 @@ The [Problems panel](@/docs/builder-problems.md) collects them, groups identical
 | 3001 | error | Expression syntax error |
 | 3002 | error | Unknown name or function |
 | 3003 | error | Type mismatch or wrong function arguments |
-| 3004 | error | Reference or `extends` cycle (also: an iteration reading a later one, a group's `translate` reading a layer inside it) |
+| 3004 | error | Reference or `extends` cycle (also: an iteration reading a later one, a group's `translate` or `args` reading a layer inside it, a component that includes itself) |
 | 3005 | error | Reference to a repeated layer without an iteration index, or into nested repeats; `clip_to` naming a repeated layer, or a layer in a repeated group that does not hold the clipped layer |
 | 3006 | error | Unit not valid in this field |
 | 3101 | error | Negative width or height (at render time) |
@@ -137,6 +142,9 @@ The [Problems panel](@/docs/builder-problems.md) collects them, groups identical
 | 3110 | error | A polygon whose points come from point runs has fewer than 3 points (2 for an open polygon) (at render time) |
 | 3111 | error | A `barcode` layer's text cannot be encoded: characters the format does not hold, text too long for the symbol (at render time) |
 | 3112 | error | An EAN, UPC or ITF-14 text has the wrong number of digits, or a wrong check digit (at render time) |
+| 3113 | error | An arg does not fit its component param: not one of the `options`, not a whole number for an `integer`, outside `min`/`max` or longer than `max_length` (at render time) |
+| 3114 | error | A repeat grid's `columns` or `rows` is below 1 or not a finite number, or a grid layout has fewer than 1 column or a column narrower than 0 (at render time) |
+| 3115 | error | A path layer's `d` for this card (built from `{…}` placeholders) is not valid SVG path data; the message gives the byte where reading stopped (at render time) |
 | 3201 | warning | Text truncated by `max_lines` |
 | 3202 | hint | Layer entirely outside the canvas |
 | 3203 | warning | Text does not fit `max_width` / `max_height` even at `min_size` |
@@ -144,9 +152,10 @@ The [Problems panel](@/docs/builder-problems.md) collects them, groups identical
 | 3205 | warning | A QR code or barcode has little contrast against its fill, or is lighter than it |
 | 3207 | warning | A QR code with `logo` is not at level `high`, or the cleared middle covers more than 20 % |
 | 3208 | warning | A module of a QR code prints narrower than 0.5 mm, of another code narrower than 0.25 mm, at the canvas `dpi` |
-| 3209 | warning | Text with `markup` uses an icon the design does not know (left out), or `<i>` without `font_italic` (drawn upright) |
+| 3209 | warning | Text with `markup` uses an icon the design does not know (left out), or `<i>` or `italic` without `font_italic` (drawn upright) |
 | 3213 | hint | A `barcode` text was changed to fit its format: a leading 0 added to ITF digits, start and stop added to Codabar |
 | 3214 | warning | A 1D code's label is wider than its bars, or the box is too short for bars and label (the label is left out) |
+| 3215 | warning | A repeat grid has more iterations than `columns` x `rows` cells; the rest are left out |
 
 ### 4xxx: assets
 
@@ -173,6 +182,9 @@ The [Problems panel](@/docs/builder-problems.md) collects them, groups identical
 | `1108` | Two layers with the same id, maybe in different groups | Rename one (the editor updates references) |
 | `3002 unknown name` | Typo in a param or `@layer` | Check [Names and references](@/docs/expressions-names-and-references.md) |
 | `3003` in a text | A list or item inside `{...}` | Use a field or an index |
+| `3003` on a list constant | An empty list, or an expression that gives a list | Write the items as a JSON array; for a typed list declare a list param with `item` and a `default` (see [Params: Lists](@/docs/params.md#lists)) |
+| `3002` in `args` | Fixed text without quotes, `"label": "Fire"` | Quote it inside the string: `"'Fire'"` |
+| `1118` | An include without a value for a component param | Add it to the group's `args`, or give the param a `default` in the component |
 | `3005` | Referencing a layer that uses `repeat` | Pick an iteration, `@layer[0].bounds.cx`, or reference a group around it |
 | `5001 ... visible layers after repeat` | A card draws more layers than the limit (500 by default) | Hide variants with `visible`, see [the layer limit](@/docs/repeat.md#the-layer-limit), or raise the limit with [`YOSHIDA_MAX_LAYERS`](@/docs/limits-and-versioning.md#raising-a-limit) |
 | `3006` | `%` in `size`, `radius`, ... | Use `vw` or `vh` |

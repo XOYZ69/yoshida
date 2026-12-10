@@ -138,9 +138,10 @@ Designs of one game often have the same params (a title, a cost) and the same co
 
 - `params` and `consts` of a definitions file work as if they were written at the top of the design, before its own. Their order is the order in the card form.
 - A design's own param or constant with the same name **replaces** the imported one (for example to change a default). With several imports, a later file replaces an earlier one.
-- A definitions file holds only `format`, `name`, `note`, `params` and `consts`. Its paths are relative to the project folder. A missing file is error 1201 and a path outside the project is 1203; a problem inside the file is reported against that file.
+- A definitions file holds only `format`, `name`, `note`, `params`, `consts`, `functions` and `fonts`. Its paths, font paths included, are relative to the project folder. A missing file is error 1201 and a path outside the project is 1203; a problem inside the file is reported against that file.
 - Constants in a definitions file can use params and the canvas size of the design that imports them.
 - Imported params are in card data like any other. The editor's params panel shows only the params written in the design file itself; edit the definitions file in the file browser or the JSON view.
+- `functions` and `fonts` of a definitions file are added to the design as well; the design's own of the same name win. Unlike params and constants, a function or font that two shared files (definitions files or [components](@/docs/layer-group.md#functions-and-fonts-in-components)) define differently is error 1119, which names both files; the same definition in both is fine.
 - A definitions file is not a set and is never rendered.
 
 ## Image params

@@ -15,10 +15,12 @@ const usage =
     \\                            [--date YYYY-MM-DD] [--now YYYY-MM-DDTHH:MM:SSZ]
     \\                            [--utc-offset HOURS] [--16bit] [--preview]
     \\                            [--offline] [--pdf] [--crop-marks] [--svg]
-    \\                            [--vector] [--scale N] [--sheet COLSxROWS]
+    \\                            [--vector] [--jpg] [--webp] [--quality N]
+    \\                            [--background COLOR] [--scale N]
+    \\                            [--sheet COLSxROWS|auto] [--sheet-last none|blank|back|card:ID]
     \\                            [--page a4|letter|...|WxH] [--gap MM] [--margin MM]
     \\                            [--back SET[:ID]] [--duplex long|short]
-    \\                            [--format text|json]
+    \\                            [--manifest FILE] [--format text|json]
     \\  yoshida fmt    <project or file>...  [--check]
     \\  yoshida version
     \\
@@ -32,12 +34,25 @@ const usage =
     \\        --svg writes <out>/<set>/<card id>.svg, a vector file, instead of
     \\        a PNG. --pdf --vector draws the PDF pages as vectors (sharp at
     \\        any zoom) instead of as images.
+    \\        --jpg and --webp write JPEG (.jpg) or WebP (.webp) files instead
+    \\        of PNGs, also with --sheet. --quality N (1 to 100, default 90)
+    \\        trades size for detail; --webp --quality 100 is lossless.
+    \\        --background #RRGGBB is the colour under transparent pixels
+    \\        (default: white for JPEG, which has no transparency; WebP keeps
+    \\        it).
     \\        --scale N (1 to 4) renders PNGs and PDF images at N times the
     \\        canvas size, at the same print size. With --svg or --vector it
     \\        sets the resolution of the parts that stay pixels (default 2).
     \\        --sheet 10x7 tiles the cards of each set left to right, top to
     \\        bottom into <out>/<set>.png (a deck sheet for a tabletop
-    \\        simulator), and <set>-2.png ... when they do not fit on one.
+    \\        simulator), and <set>-2.png ... when they do not fit on one
+    \\        (.jpg or .webp with --jpg or --webp). --sheet auto uses each
+    \\        set's "sheet" in yoshida.json (other sets: one file per card).
+    \\        --sheet-last blank|back|card:ID keeps the bottom-right cell of
+    \\        every sheet for nothing, the back card (--back SET[:ID] or the
+    \\        set's "back") or that card of the set; none (default) fills it.
+    \\        --manifest FILE writes a JSON list of every file written, with
+    \\        its set, cards, size and SHA-256.
     \\        --pdf --page a4 lays the cards out side by side on A4 pages
     \\        (a3, a5, a6, letter, legal, tabloid, each also with -landscape,
     \\        or WxH in mm such as 297x420): as many as fit inside --margin
@@ -88,7 +103,13 @@ const Args = struct {
     scale: ?[]const u8 = null,
     svg: bool = false,
     vector: bool = false,
+    jpg: bool = false,
+    webp: bool = false,
+    quality: ?[]const u8 = null,
+    background: ?[]const u8 = null,
     sheet: ?[]const u8 = null,
+    sheet_last: ?[]const u8 = null,
+    manifest: ?[]const u8 = null,
     page: ?[]const u8 = null,
     gap: ?[]const u8 = null,
     margin: ?[]const u8 = null,
@@ -167,17 +188,18 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
         try err.print("error: --vector goes with --pdf (--svg is always a vector file)\n", .{});
         return 2;
     }
-    var sheet_grid: ?[2]u32 = null;
-    if (args.sheet) |s| {
-        sheet_grid = parseGrid(s) orelse {
-            try err.print("error: --sheet must be columns x rows like 10x7, got '{s}'\n", .{s});
-            return 2;
-        };
-        if (args.pdf or args.svg) {
-            try err.print("error: --sheet writes PNG sheets; it cannot be used with --pdf or --svg\n", .{});
-            return 2;
-        }
+    const sheet_opts = sheetOptions(args, err) catch |e| switch (e) {
+        error.Usage => return 2,
+        else => |other| return other,
+    };
+    if (args.manifest != null and !is_render) {
+        try err.print("error: --manifest goes with render\n", .{});
+        return 2;
     }
+    const image = imageOutput(args, err) catch |e| switch (e) {
+        error.Usage => return 2,
+        else => |other| return other,
+    };
     const print = printLayout(args, err) catch |e| switch (e) {
         error.Usage => return 2,
         else => |other| return other,
@@ -226,8 +248,14 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
     const proj = try y.project.load(arena, disk.vfs(), &diags);
 
     var rendered: usize = 0;
-    var rendered_files: std.ArrayList([]const u8) = .empty;
-    var failed_files: std.ArrayList([]const u8) = .empty;
+    var written: Written = .{ .arena = arena };
+    var mf = y.manifest.Manifest.init(gpa);
+    defer mf.deinit();
+    if (is_render) if (args.manifest) |path| {
+        written.manifest = &mf;
+        written.manifest_dir = std.fs.path.dirname(path) orelse ".";
+        written.cwd = try std.process.currentPathAlloc(io, arena);
+    };
     var checked_cards: usize = 0;
     if (!is_render and diags.errorCount() == 0) {
         // Errors that depend on card data (layer limit, missing images,
@@ -245,44 +273,66 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
             }
         }
     }
-    if (is_render and diags.errorCount() == 0) {
+    // An exit status that ends the render early; the manifest is still written.
+    const early: ?u8 = render: {
+        if (!is_render or diags.errorCount() > 0) break :render null;
         const out_root = args.out orelse try std.fs.path.join(arena, &.{ args.project.?, "out" });
         var assets = y.render.Assets.init(gpa, disk.vfs());
         defer assets.deinit();
         var matched_set = args.set == null;
-        // --back: the card shown behind every card of the print layout.
-        var back_set: ?*const y.project.Set = null;
-        var back_index: usize = 0;
-        if (print) |pl| if (pl.back_set) |name| {
-            const bs = proj.findSet(name) orelse {
-                try err.print("error: --back: no set named '{s}'. Sets:", .{name});
-                for (proj.sets) |s| try err.print(" {s}", .{s.name});
-                try err.writeByte('\n');
-                return 2;
+        // --back: the card behind every card of the print layout, or in the
+        // last slot of the sheets.
+        var cli_back: ?y.project.BackCard = null;
+        if (args.back) |text| {
+            const b = y.project.Back.parse(text).?;
+            cli_back = proj.findBack(b) catch |e| {
+                switch (e) {
+                    error.NoSet => {
+                        try err.print("error: --back: no set named '{s}'. Sets:", .{b.set});
+                        for (proj.sets) |s| try err.print(" {s}", .{s.name});
+                        try err.writeByte('\n');
+                    },
+                    error.NoCard => try err.print("error: --back: set '{s}' has no card '{s}'\n", .{ b.set, b.card.? }),
+                    error.Empty => try err.print("error: --back: set '{s}' has no cards\n", .{b.set}),
+                }
+                break :render 2;
             };
-            if (pl.back_card) |id| {
-                back_index = for (bs.cards, 0..) |c, i| {
-                    if (std.mem.eql(u8, c.id, id)) break i;
-                } else {
-                    try err.print("error: --back: set '{s}' has no card '{s}'\n", .{ name, id });
-                    return 2;
-                };
-            } else if (bs.cards.len == 0) {
-                try err.print("error: --back: set '{s}' has no cards\n", .{name});
-                return 2;
-            }
-            back_set = bs;
+        }
+        // A set that is the back of another set is not rendered as fronts
+        // unless --set names it.
+        var backs: std.ArrayList(*const y.project.Set) = .empty;
+        if (args.set == null) for (proj.sets) |*set| {
+            if (!set.ok) continue;
+            const b = backFor(&proj, cli_back, set) orelse continue;
+            const shown = print != null or (if (sheet_opts.of(set)) |sp| sp.last == .back else false);
+            if (shown and b.set != set) try backs.append(arena, b.set);
         };
+        // The last slot of every set's sheets is checked before anything
+        // is written.
+        var to_render: std.ArrayList(*const y.project.Set) = .empty;
+        for (proj.sets) |*set| {
+            if (args.set) |s| if (!std.mem.eql(u8, s, set.name)) continue;
+            if (!set.ok) continue;
+            if (std.mem.indexOfScalar(*const y.project.Set, backs.items, set) != null) continue;
+            try to_render.append(arena, set);
+        }
+        if (!try checkSheetLast(arena, &proj, to_render.items, sheet_opts, cli_back, err)) break :render 2;
         for (proj.sets) |*set| {
             if (args.set) |s| if (!std.mem.eql(u8, s, set.name)) continue;
             matched_set = true;
             if (!set.ok) continue;
-            // The backs are not printed as fronts unless --set asks for them.
-            if (back_set) |bs| if (args.set == null and bs == set) continue;
-            const dir = if (args.pdf or sheet_grid != null) out_root else try std.fs.path.join(arena, &.{ out_root, set.name });
+            if (std.mem.indexOfScalar(*const y.project.Set, backs.items, set) != null) continue;
+            const spec = sheet_opts.of(set);
+            const back = backFor(&proj, cli_back, set);
+            // The card of `last: card:ID`, which is not a front.
+            const reserved: ?usize = if (spec) |sp| switch (sp.last) {
+                .card => |id| set.cardIndex(id),
+                else => null,
+            } else null;
+            const dir = if (args.pdf or spec != null) out_root else try std.fs.path.join(arena, &.{ out_root, set.name });
             Io.Dir.cwd().createDirPath(io, dir) catch |e| {
                 try err.print("error: cannot create '{s}': {s}\n", .{ dir, @errorName(e) });
-                return 1;
+                break :render 1;
             };
             var pdf: ?y.pdf.Writer = if (args.pdf) try y.pdf.Writer.init(gpa) else null;
             defer if (pdf) |*p| p.deinit();
@@ -291,32 +341,40 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
             // --page: the cards side by side on print pages (pdf_pages counts cards).
             var sheets: ?y.print.Sheets = if (print) |pl| y.print.Sheets.init(&pdf.?, pl.opts) else null;
             defer if (sheets) |*sh| sh.deinit();
-            // --sheet: the sheet being filled, the cards on it and its number.
+            // --sheet: the sheet being filled, the fronts on it, the card id
+            // in each slot and the sheet's number.
             var sheet: ?y.raster.Sheet = null;
             defer if (sheet) |*sh| sh.deinit(gpa);
             var sheet_cards: usize = 0;
             var sheet_errors = false;
             var sheet_no: usize = 0;
+            var sheet_ids: []?[]const u8 = &.{};
+            // The image in the last slot of every sheet (back or card:ID),
+            // rendered once for the set.
+            var slot: SlotImage = .{};
+            defer slot.deinit(gpa);
             var set_cards: usize = 0;
-            for (set.cards) |card| {
+            for (set.cards, 0..) |card, i| {
                 if (args.card) |cid| if (!std.mem.eql(u8, cid, card.id)) continue;
+                if (reserved == i) continue;
                 set_cards += 1;
             }
             const ropts: y.render.Options = .{ .date = date, .now = now, .utc_offset = utc_offset, .preview = args.preview };
-            if (sheets) |*sh| if (back_set) |bs| if (set_cards > 0) {
+            if (sheets) |*sh| if (back) |b| if (set_cards > 0) {
                 const errors_before = diags.errorCount();
-                sh.back = try printCard(gpa, &assets, bs, back_index, ropts, args.vector, scale, &pdf.?, &diags);
+                sh.back = try printCard(gpa, &assets, b.set, b.index, ropts, args.vector, scale, &pdf.?, &diags);
                 if (diags.errorCount() > errors_before) pdf_errors = true;
             };
             for (set.cards, 0..) |card, i| {
                 if (args.card) |cid| if (!std.mem.eql(u8, cid, card.id)) continue;
+                if (reserved == i) continue;
                 const errors_before = diags.errorCount();
                 if (sheets) |*sh| {
                     const pc = (try printCard(gpa, &assets, set, i, ropts, args.vector, scale, &pdf.?, &diags)) orelse continue;
                     const same = sh.add(pc) catch |e| switch (e) {
                         error.CardTooLarge => {
                             try err.print("error: card '{s}' ({d:.1} x {d:.1} mm) does not fit on the page inside the margins\n", .{ card.id, pc.w / y.print.mm, pc.h / y.print.mm });
-                            return 1;
+                            break :render 1;
                         },
                         else => |other| return other,
                     };
@@ -346,11 +404,10 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
                     const file = try std.fmt.allocPrint(arena, "{s}/{s}.svg", .{ dir, card.id });
                     Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = svg }) catch |e| {
                         try err.print("error: cannot write '{s}': {s}\n", .{ file, @errorName(e) });
-                        return 1;
+                        break :render 1;
                     };
                     rendered += 1;
-                    try rendered_files.append(arena, file);
-                    if (card_errors > 0) try failed_files.append(arena, file);
+                    try written.add(file, svg, .{ .path = file, .set = set.name, .kind = .svg, .format = .svg, .card = card.id, .width = @floatFromInt(scene.width), .height = @floatFromInt(scene.height), .cards = 1, .errors = card_errors > 0 });
                     if (args.json) {} else if (card_errors > 0) {
                         try out.print("wrote {s} ({d} x {d}) with {d} error(s): parts of the card are missing\n", .{ file, scene.width, scene.height, card_errors });
                     } else try out.print("wrote {s} ({d} x {d})\n", .{ file, scene.width, scene.height });
@@ -364,26 +421,34 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
                     bmp.deinit(gpa);
                     bmp = marked;
                 }
-                if (sheet_grid) |grid| {
+                if (spec) |sp| {
                     if (sheet == null) {
-                        sheet = y.raster.Sheet.init(gpa, grid[0], grid[1], bmp.w, bmp.h) catch |e| switch (e) {
+                        sheet = y.raster.Sheet.init(gpa, sp.cols, sp.rows, bmp.w, bmp.h) catch |e| switch (e) {
                             error.OutOfMemory => return error.OutOfMemory,
                             error.TooLarge => {
-                                try err.print("error: a {d}x{d} sheet of {d} x {d} cards is above the limit of {d} pixels per side\n", .{ grid[0], grid[1], bmp.w, bmp.h, y.raster.Sheet.max_side });
-                                return 1;
+                                try err.print("error: a {d}x{d} sheet of {d} x {d} cards is above the limit of {d} pixels per side\n", .{ sp.cols, sp.rows, bmp.w, bmp.h, y.raster.Sheet.max_side });
+                                break :render 1;
                             },
                         };
                         sheet.?.dpi = bmp.dpi;
+                        if (image.format == .webp and (sheet.?.w > y.c.webp_max_side or sheet.?.h > y.c.webp_max_side)) {
+                            try err.print("error: a {d}x{d} sheet of {d} x {d} cards is {d} x {d} pixels; WebP allows at most {d} per side\n", .{ sp.cols, sp.rows, bmp.w, bmp.h, sheet.?.w, sheet.?.h, y.c.webp_max_side });
+                            break :render 1;
+                        }
+                        sheet_ids = try arena.alloc(?[]const u8, sheet.?.capacity());
+                        @memset(sheet_ids, null);
                     }
                     const sh = &sheet.?;
                     if (bmp.w != sh.cell_w or bmp.h != sh.cell_h) try err.print("warning: card '{s}' is {d} x {d}, the sheet's cells are {d} x {d}; it is cut to the cell\n", .{ card.id, bmp.w, bmp.h, sh.cell_w, sh.cell_h });
                     sh.put(sheet_cards, &bmp);
+                    sheet_ids[sheet_cards] = card.id;
                     sheet_cards += 1;
                     if (card_errors > 0) sheet_errors = true;
-                    if (sheet_cards == sh.capacity()) {
+                    if (sheet_cards == y.sheetplan.perSheet(sp)) {
                         sheet_no += 1;
-                        const many = set_cards > sh.capacity();
-                        if (!try writeSheet(io, gpa, arena, sh, dir, set.name, if (many) sheet_no else null, sheet_cards, sheet_errors, args.json, out, err, &rendered_files, &failed_files)) return 1;
+                        const many = set_cards > y.sheetplan.perSheet(sp);
+                        const filled = try fillLastSlot(gpa, &assets, set, back, sp, ropts, scale, args.crop_marks, sh, sheet_ids, &slot, &diags, err);
+                        if (!try writeSheet(io, gpa, arena, sh, image, dir, set.name, if (many) sheet_no else null, .{ .spec = sp, .cards = sheet_cards, .slots = sheet_cards + filled, .ids = sheet_ids, .errors = sheet_errors or (filled > 0 and slot.errors) }, args.json, out, err, &written)) break :render 1;
                         rendered += sheet_cards;
                         sheet.?.deinit(gpa);
                         sheet = null;
@@ -398,16 +463,23 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
                     if (card_errors > 0) pdf_errors = true;
                     continue;
                 }
-                const png = try y.raster.encodePng(gpa, &bmp, args.sixteen);
+                if (image.format == .webp and (bmp.w > y.c.webp_max_side or bmp.h > y.c.webp_max_side)) {
+                    try err.print("error: card '{s}' is {d} x {d} pixels; WebP allows at most {d} per side\n", .{ card.id, bmp.w, bmp.h, y.c.webp_max_side });
+                    break :render 1;
+                }
+                const png = switch (image.format) {
+                    .png => try y.raster.encodePng(gpa, &bmp, args.sixteen),
+                    .jpg => try y.raster.encodeJpeg(gpa, &bmp, image.lossy),
+                    .webp => try y.raster.encodeWebp(gpa, &bmp, image.lossy),
+                };
                 defer gpa.free(png);
-                const file = try std.fmt.allocPrint(arena, "{s}/{s}.png", .{ dir, card.id });
+                const file = try std.fmt.allocPrint(arena, "{s}/{s}.{s}", .{ dir, card.id, image.format.extension() });
                 Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = png }) catch |e| {
                     try err.print("error: cannot write '{s}': {s}\n", .{ file, @errorName(e) });
-                    return 1;
+                    break :render 1;
                 };
                 rendered += 1;
-                try rendered_files.append(arena, file);
-                if (card_errors > 0) try failed_files.append(arena, file);
+                try written.add(file, png, .{ .path = file, .set = set.name, .kind = .card, .format = manifestFormat(image.format), .card = card.id, .width = @floatFromInt(bmp.w), .height = @floatFromInt(bmp.h), .cards = 1, .errors = card_errors > 0 });
                 if (args.json) {} else if (card_errors > 0) {
                     try out.print("wrote {s} ({d} x {d}) with {d} error(s): parts of the card are missing\n", .{ file, bmp.w, bmp.h, card_errors });
                 } else try out.print("wrote {s} ({d} x {d})\n", .{ file, bmp.w, bmp.h });
@@ -415,7 +487,9 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
             if (sheet) |*sh| if (sheet_cards > 0) {
                 sheet_no += 1;
                 const many = sheet_no > 1;
-                if (!try writeSheet(io, gpa, arena, sh, dir, set.name, if (many) sheet_no else null, sheet_cards, sheet_errors, args.json, out, err, &rendered_files, &failed_files)) return 1;
+                const sp = spec.?;
+                const filled = try fillLastSlot(gpa, &assets, set, back, sp, ropts, scale, args.crop_marks, sh, sheet_ids, &slot, &diags, err);
+                if (!try writeSheet(io, gpa, arena, sh, image, dir, set.name, if (many) sheet_no else null, .{ .spec = sp, .cards = sheet_cards, .slots = sheet_cards + filled, .ids = sheet_ids, .errors = sheet_errors or (filled > 0 and slot.errors) }, args.json, out, err, &written)) break :render 1;
                 rendered += sheet_cards;
             };
             if (pdf) |*p| if (pdf_pages > 0) {
@@ -425,11 +499,19 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
                 const file = try std.fmt.allocPrint(arena, "{s}/{s}.pdf", .{ dir, set.name });
                 Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = bytes }) catch |e| {
                     try err.print("error: cannot write '{s}': {s}\n", .{ file, @errorName(e) });
-                    return 1;
+                    break :render 1;
                 };
                 rendered += pdf_pages;
-                try rendered_files.append(arena, file);
-                if (pdf_errors) try failed_files.append(arena, file);
+                var entry: y.manifest.Entry = .{ .path = file, .set = set.name, .kind = .pdf, .format = .pdf, .cards = pdf_pages, .pages = p.pages.items.len, .errors = pdf_errors };
+                if (sheets) |*sh| if (sh.layout) |l| {
+                    entry.width = l.page_w;
+                    entry.height = l.page_h;
+                    entry.cols = l.cols;
+                    entry.rows = l.rows;
+                    entry.card_width = l.trim_w;
+                    entry.card_height = l.trim_h;
+                };
+                try written.add(file, bytes, entry);
                 if (args.json) {} else if (sheets) |*sh| {
                     const l = sh.layout.?;
                     try out.print("wrote {s} ({d} card(s) of {d:.1} x {d:.1} mm on {d} page(s), {d}x{d} per page{s}){s}\n", .{ file, pdf_pages, l.trim_w / y.print.mm, l.trim_h / y.print.mm, p.pages.items.len, l.cols, l.rows, if (sh.back == null) "" else if (sh.opts.duplex == .long) ", backs for flip on long edge" else ", backs for flip on short edge", if (pdf_errors) " with errors: parts of some cards are missing" else "" });
@@ -441,9 +523,15 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
             try err.print("error: no set named '{s}'. Sets:", .{args.set.?});
             for (proj.sets) |s| try err.print(" {s}", .{s.name});
             try err.writeByte('\n');
-            return 2;
+            break :render 2;
         }
+        break :render null;
+    };
+    if (written.manifest) |m| {
+        const name = if (proj.name.len > 0) proj.name else std.fs.path.basename(args.project.?);
+        if (!try writeManifest(io, arena, m, args.manifest.?, name, args.json, out, err)) return 1;
     }
+    if (early) |code| return code;
 
     if (args.json) {
         if (multi) {
@@ -462,16 +550,33 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
             try out.print(",\"cards\":{d},\"ok\":{}}}", .{ s.cards.len, s.ok });
         }
         try out.writeAll("],\"written\":[");
-        for (rendered_files.items, 0..) |f, i| {
+        for (written.files.items, 0..) |f, i| {
             if (i > 0) try out.writeByte(',');
             try y.json.writeString(out, f);
         }
         try out.writeAll("],\"with_errors\":[");
-        for (failed_files.items, 0..) |f, i| {
+        for (written.failed.items, 0..) |f, i| {
             if (i > 0) try out.writeByte(',');
             try y.json.writeString(out, f);
         }
-        try out.writeAll("]}\n");
+        try out.writeByte(']');
+        if (written.sheets.items.len > 0) {
+            try out.writeAll(",\"sheets\":[");
+            for (written.sheets.items, 0..) |sh, i| {
+                if (i > 0) try out.writeByte(',');
+                try out.writeAll("{\"file\":");
+                try y.json.writeString(out, sh.file);
+                try out.print(",\"cols\":{d},\"rows\":{d},\"cards\":{d},\"slots\":{d},\"last\":", .{ sh.cols, sh.rows, sh.cards, sh.slots });
+                try y.json.writeString(out, sh.last);
+                try out.writeByte('}');
+            }
+            try out.writeByte(']');
+        }
+        if (written.manifest != null) {
+            try out.writeAll(",\"manifest\":");
+            try y.json.writeString(out, args.manifest.?);
+        }
+        try out.writeAll("}\n");
     } else {
         try diags.writeText(out);
         if (!is_render) {
@@ -481,7 +586,7 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
         }
         try out.print("{d} error(s), {d} warning(s), {d} hint(s)", .{ diags.count(.err), diags.count(.warning), diags.count(.hint) });
         if (is_render) try out.print(", {d} card(s) rendered", .{rendered}) else if (checked_cards > 0) try out.print(", {d} card(s) checked", .{checked_cards});
-        if (failed_files.items.len > 0) try out.print(", {d} with errors", .{failed_files.items.len});
+        if (written.failed.items.len > 0) try out.print(", {d} with errors", .{written.failed.items.len});
         try out.writeByte('\n');
         if (is_render and diags.errorCount() > 0 and rendered == 0) try out.writeAll("nothing was rendered because of the errors above\n");
     }
@@ -528,6 +633,14 @@ fn parseArgs(arena: Allocator, argv: []const [:0]const u8) !Args {
                 a.vector = true;
                 continue;
             }
+            if (std.mem.eql(u8, name, "jpg")) {
+                a.jpg = true;
+                continue;
+            }
+            if (std.mem.eql(u8, name, "webp")) {
+                a.webp = true;
+                continue;
+            }
             if (std.mem.eql(u8, name, "help")) {
                 a.command = "help";
                 continue;
@@ -539,7 +652,7 @@ fn parseArgs(arena: Allocator, argv: []const [:0]const u8) !Args {
             if (i + 1 >= argv.len) return error.MissingOptionValue;
             i += 1;
             const v = argv[i];
-            if (std.mem.eql(u8, name, "set")) a.set = v else if (std.mem.eql(u8, name, "card")) a.card = v else if (std.mem.eql(u8, name, "out")) a.out = v else if (std.mem.eql(u8, name, "date")) a.date = v else if (std.mem.eql(u8, name, "now")) a.now = v else if (std.mem.eql(u8, name, "utc-offset")) a.utc_offset = v else if (std.mem.eql(u8, name, "scale")) a.scale = v else if (std.mem.eql(u8, name, "sheet")) a.sheet = v else if (std.mem.eql(u8, name, "page")) a.page = v else if (std.mem.eql(u8, name, "gap")) a.gap = v else if (std.mem.eql(u8, name, "margin")) a.margin = v else if (std.mem.eql(u8, name, "back")) a.back = v else if (std.mem.eql(u8, name, "duplex")) a.duplex = v else if (std.mem.eql(u8, name, "format")) {
+            if (std.mem.eql(u8, name, "set")) a.set = v else if (std.mem.eql(u8, name, "card")) a.card = v else if (std.mem.eql(u8, name, "out")) a.out = v else if (std.mem.eql(u8, name, "date")) a.date = v else if (std.mem.eql(u8, name, "now")) a.now = v else if (std.mem.eql(u8, name, "utc-offset")) a.utc_offset = v else if (std.mem.eql(u8, name, "scale")) a.scale = v else if (std.mem.eql(u8, name, "quality")) a.quality = v else if (std.mem.eql(u8, name, "background")) a.background = v else if (std.mem.eql(u8, name, "sheet")) a.sheet = v else if (std.mem.eql(u8, name, "sheet-last")) a.sheet_last = v else if (std.mem.eql(u8, name, "manifest")) a.manifest = v else if (std.mem.eql(u8, name, "page")) a.page = v else if (std.mem.eql(u8, name, "gap")) a.gap = v else if (std.mem.eql(u8, name, "margin")) a.margin = v else if (std.mem.eql(u8, name, "back")) a.back = v else if (std.mem.eql(u8, name, "duplex")) a.duplex = v else if (std.mem.eql(u8, name, "format")) {
                 if (std.mem.eql(u8, v, "json")) a.json = true else if (!std.mem.eql(u8, v, "text")) return error.UnknownFormat;
             } else return error.UnknownOption;
         } else if (std.mem.eql(u8, s, "-h")) {
@@ -585,9 +698,13 @@ const PrintLayout = struct {
 /// message) when they are wrong or used without `--page` and `--pdf`.
 fn printLayout(args: Args, err: *Io.Writer) !?PrintLayout {
     const page_text = args.page orelse {
-        const stray: ?[]const u8 = if (args.gap != null) "--gap" else if (args.margin != null) "--margin" else if (args.back != null) "--back" else if (args.duplex != null) "--duplex" else null;
+        const stray: ?[]const u8 = if (args.gap != null) "--gap" else if (args.margin != null) "--margin" else if (args.duplex != null) "--duplex" else null;
         if (stray) |name| {
             try err.print("error: {s} goes with --pdf --page\n", .{name});
+            return error.Usage;
+        }
+        if (args.back != null and args.sheet == null) {
+            try err.print("error: --back goes with --pdf --page or --sheet\n", .{});
             return error.Usage;
         }
         return null;
@@ -626,39 +743,326 @@ fn printLayout(args: Args, err: *Io.Writer) !?PrintLayout {
         }
     }
     if (args.back) |b| {
-        const colon = std.mem.indexOfScalar(u8, b, ':');
-        p.back_set = if (colon) |c| b[0..c] else b;
-        p.back_card = if (colon) |c| b[c + 1 ..] else null;
-        if (p.back_set.?.len == 0 or (p.back_card != null and p.back_card.?.len == 0)) {
-            try err.print("error: --back must be a set name, or SET:ID for one of its cards, got '{s}'\n", .{b});
-            return error.Usage;
-        }
+        const back = try parseBack(b, err);
+        p.back_set = back.set;
+        p.back_card = back.card;
     }
     return p;
 }
 
-/// `10x7`: columns and rows of a sheet, each 1 to 100.
-fn parseGrid(s: []const u8) ?[2]u32 {
-    const x = std.mem.indexOfAny(u8, s, "xX") orelse return null;
-    const cols = std.fmt.parseInt(u32, s[0..x], 10) catch return null;
-    const rows = std.fmt.parseInt(u32, s[x + 1 ..], 10) catch return null;
-    if (cols < 1 or rows < 1 or cols > 100 or rows > 100) return null;
-    return .{ cols, rows };
+fn parseBack(text: []const u8, err: *Io.Writer) !y.project.Back {
+    return y.project.Back.parse(text) orelse {
+        try err.print("error: --back must be a set name, or SET:ID for one of its cards, got '{s}'\n", .{text});
+        return error.Usage;
+    };
 }
 
-/// Writes a filled (or the last) sheet of a set as `<set>.png`, or
-/// `<set>-<n>.png` when the set takes several. False when it cannot be written.
-fn writeSheet(io: Io, gpa: Allocator, arena: Allocator, sh: *const y.raster.Sheet, dir: []const u8, set_name: []const u8, n: ?usize, cards: usize, errors: bool, json: bool, out: *Io.Writer, err: *Io.Writer, written: *std.ArrayList([]const u8), failed: *std.ArrayList([]const u8)) !bool {
-    const png = try sh.encodePng(gpa);
+/// `--sheet COLSxROWS|auto` and `--sheet-last`.
+const SheetOptions = struct {
+    mode: ?union(enum) { grid: y.sheetplan.Grid, auto } = null,
+    /// `--sheet-last`: replaces the last slot of every set's sheet.
+    last: ?y.sheetplan.Last = null,
+
+    /// The sheet `set` is written on; null for one file per card. The grid
+    /// of `--sheet COLSxROWS` replaces the set's own; `last` comes from
+    /// `--sheet-last`, else the set's sheet, else none.
+    fn of(o: SheetOptions, set: *const y.project.Set) ?y.sheetplan.Spec {
+        const mode = o.mode orelse return null;
+        var spec: y.sheetplan.Spec = switch (mode) {
+            .grid => |g| .{ .cols = g.cols, .rows = g.rows, .last = if (set.sheet) |own| own.last else .none },
+            .auto => set.sheet orelse return null,
+        };
+        if (o.last) |l| spec.last = l;
+        return spec;
+    }
+};
+
+/// The sheet options; error.Usage (after the message) when they are wrong
+/// or do not go together.
+fn sheetOptions(args: Args, err: *Io.Writer) !SheetOptions {
+    var o: SheetOptions = .{};
+    const s = args.sheet orelse {
+        if (args.sheet_last != null) {
+            try err.print("error: --sheet-last goes with --sheet\n", .{});
+            return error.Usage;
+        }
+        return o;
+    };
+    if (std.mem.eql(u8, s, "auto")) {
+        o.mode = .auto;
+    } else {
+        const g = y.sheetplan.parseGrid(s) orelse {
+            try err.print("error: --sheet must be columns x rows like 10x7, or auto, got '{s}'\n", .{s});
+            return error.Usage;
+        };
+        o.mode = .{ .grid = g };
+    }
+    if (args.pdf or args.svg) {
+        try err.print("error: --sheet writes PNG, JPEG or WebP sheets; it cannot be used with --pdf or --svg\n", .{});
+        return error.Usage;
+    }
+    if (args.sheet_last) |l| {
+        o.last = y.sheetplan.parseLast(l) orelse {
+            try err.print("error: --sheet-last must be none, blank, back or card:ID, got '{s}'\n", .{l});
+            return error.Usage;
+        };
+    }
+    if (args.back) |b| _ = try parseBack(b, err);
+    return o;
+}
+
+/// The image format of `render` (PNG, `--jpg` or `--webp`) and the JPEG
+/// and WebP options.
+const ImageOutput = struct {
+    format: y.raster.FileFormat = .png,
+    lossy: y.raster.LossyOptions = .{},
+};
+
+/// The image format and its options; error.Usage (after the message) when
+/// they are wrong or do not go together.
+fn imageOutput(args: Args, err: *Io.Writer) !ImageOutput {
+    var o: ImageOutput = .{};
+    if (!args.jpg and !args.webp) {
+        const stray: ?[]const u8 = if (args.quality != null) "--quality" else if (args.background != null) "--background" else null;
+        if (stray) |name| {
+            try err.print("error: {s} goes with --jpg or --webp\n", .{name});
+            return error.Usage;
+        }
+        return o;
+    }
+    if (args.jpg and args.webp) {
+        try err.print("error: --jpg and --webp cannot be used together\n", .{});
+        return error.Usage;
+    }
+    const flag = if (args.jpg) "--jpg" else "--webp";
+    const other: ?[]const u8 = if (args.svg) "--svg" else if (args.pdf) "--pdf" else if (args.sixteen) "--16bit" else null;
+    if (other) |name| {
+        try err.print("error: {s} and {s} cannot be used together\n", .{ flag, name });
+        return error.Usage;
+    }
+    o.format = if (args.jpg) .jpg else .webp;
+    if (args.quality) |q| {
+        const v = std.fmt.parseInt(u8, q, 10) catch 0;
+        if (v < 1 or v > 100) {
+            try err.print("error: --quality must be a whole number from 1 to 100, got '{s}'\n", .{q});
+            return error.Usage;
+        }
+        o.lossy.quality = v;
+    }
+    if (args.background) |bg| {
+        const color = y.value.Color.parseHex(bg) orelse y.value.Color.transparent;
+        if (color.a != 65535) {
+            try err.print("error: --background must be an opaque colour like #ffffff, got '{s}'\n", .{bg});
+            return error.Usage;
+        }
+        o.lossy.background = color;
+    }
+    return o;
+}
+
+/// The files a render wrote, and the manifest's list of them.
+const Written = struct {
+    arena: Allocator,
+    files: std.ArrayList([]const u8) = .empty,
+    /// Files with cards that have errors.
+    failed: std.ArrayList([]const u8) = .empty,
+    sheets: std.ArrayList(SheetInfo) = .empty,
+    /// `--manifest`: its folder and the current folder, for the relative
+    /// paths of the entries.
+    manifest: ?*y.manifest.Manifest = null,
+    manifest_dir: []const u8 = ".",
+    cwd: []const u8 = "",
+
+    const SheetInfo = struct {
+        file: []const u8,
+        cols: u32,
+        rows: u32,
+        cards: usize,
+        slots: usize,
+        last: []const u8,
+    };
+
+    /// Records `file`, written with `bytes`; `entry.path` is replaced by
+    /// the path relative to the manifest.
+    fn add(w: *Written, file: []const u8, bytes: []const u8, entry: y.manifest.Entry) !void {
+        try w.files.append(w.arena, file);
+        if (entry.errors) try w.failed.append(w.arena, file);
+        if (entry.kind == .sheet) try w.sheets.append(w.arena, .{ .file = file, .cols = entry.cols.?, .rows = entry.rows.?, .cards = entry.cards.?, .slots = entry.slots.?, .last = entry.last.? });
+        const m = w.manifest orelse return;
+        var e = entry;
+        e.path = try std.fs.path.relative(w.arena, w.cwd, null, w.manifest_dir, file);
+        try m.addBytes(e, bytes);
+    }
+};
+
+fn manifestFormat(f: y.raster.FileFormat) y.manifest.Format {
+    return switch (f) {
+        .png => .png,
+        .jpg => .jpg,
+        .webp => .webp,
+    };
+}
+
+/// `none`, `blank`, `back` or `card:ID`.
+fn lastText(arena: Allocator, last: y.sheetplan.Last) ![]const u8 {
+    return switch (last) {
+        .card => |id| std.fmt.allocPrint(arena, "card:{s}", .{id}),
+        else => @tagName(last),
+    };
+}
+
+/// Writes the manifest of `--manifest`. False when it cannot be written.
+fn writeManifest(io: Io, arena: Allocator, m: *const y.manifest.Manifest, path: []const u8, project_name: []const u8, json: bool, out: *Io.Writer, err: *Io.Writer) !bool {
+    var aw: Io.Writer.Allocating = .init(arena);
+    try m.write(&aw.writer, project_name, y.version, .pretty);
+    if (std.fs.path.dirname(path)) |dir| Io.Dir.cwd().createDirPath(io, dir) catch {};
+    Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = aw.written() }) catch |e| {
+        try err.print("error: cannot write '{s}': {s}\n", .{ path, @errorName(e) });
+        return false;
+    };
+    if (!json) try out.print("wrote {s} (manifest of {d} file(s))\n", .{ path, m.entries.items.len });
+    return true;
+}
+
+/// The back card of `set`: `--back`, else the set's own `back`.
+/// Checks the last slot of the sheets of `sets` (the sets about to be
+/// rendered): `back` needs a back, `card:ID` a card with that id in every
+/// set, and a 1x1 sheet has no room when the slot is kept. False after the
+/// message.
+fn checkSheetLast(arena: Allocator, proj: *const y.project.Project, sets: []const *const y.project.Set, sheet_opts: SheetOptions, cli_back: ?y.project.BackCard, err: *Io.Writer) !bool {
+    // The sets without a back for `back` and without the card for `card:ID`.
+    var no_back: std.ArrayList([]const u8) = .empty;
+    var no_card: std.ArrayList([]const u8) = .empty;
+    var card_id: []const u8 = "";
+    var no_room = false;
+    for (sets) |set| {
+        const sp = sheet_opts.of(set) orelse continue;
+        switch (sp.last) {
+            .none, .blank => {},
+            .back => if (backFor(proj, cli_back, set) == null) try no_back.append(arena, set.name),
+            .card => |id| if (set.cardIndex(id) == null) {
+                try no_card.append(arena, set.name);
+                card_id = id;
+            },
+        }
+        if (sp.last != .none and y.sheetplan.perSheet(sp) == 0) no_room = true;
+    }
+    if (no_back.items.len > 0) {
+        try err.print("error: the last slot of the sheets is the back, but there is no --back and {s} no \"back\" in yoshida.json:", .{if (no_back.items.len == 1) "this set has" else "these sets have"});
+        for (no_back.items) |name| try err.print(" {s}", .{name});
+        try err.writeByte('\n');
+    }
+    if (no_card.items.len > 0) {
+        try err.print("error: --sheet-last: no card '{s}' in {s}:", .{ card_id, if (no_card.items.len == 1) "set" else "sets" });
+        for (no_card.items) |name| try err.print(" {s}", .{name});
+        try err.writeByte('\n');
+        if (sets.len > 1) try err.print("hint: --sheet-last card:ID is meant for one set; pick it with --set\n", .{});
+    }
+    if (no_room) try err.print("error: a 1x1 sheet has no room for cards when its last slot is kept (--sheet-last)\n", .{});
+    return no_back.items.len == 0 and no_card.items.len == 0 and !no_room;
+}
+
+fn backFor(proj: *const y.project.Project, cli: ?y.project.BackCard, set: *const y.project.Set) ?y.project.BackCard {
+    if (cli) |b| return b;
+    const b = set.back orelse return null;
+    return proj.findBack(b) catch null;
+}
+
+/// The image of the last slot of a set's sheets, rendered the first time
+/// a sheet needs it.
+const SlotImage = struct {
+    bmp: ?y.raster.Bitmap = null,
+    tried: bool = false,
+    /// Rendering it reported errors.
+    errors: bool = false,
+
+    fn deinit(s: *SlotImage, gpa: Allocator) void {
+        if (s.bmp) |*b| b.deinit(gpa);
+    }
+};
+
+/// Puts the back or the reserved card into the last slot of `sh` (nothing
+/// for `last` none or blank) and its id into `ids`. Returns 1 when the
+/// slot was filled, else 0.
+fn fillLastSlot(gpa: Allocator, assets: *y.render.Assets, set: *const y.project.Set, back: ?y.project.BackCard, spec: y.sheetplan.Spec, ro: y.render.Options, scale: ?f64, crop_marks: bool, sh: *y.raster.Sheet, ids: []?[]const u8, slot: *SlotImage, diags: *y.diag.List, err: *Io.Writer) !usize {
+    const from: y.project.BackCard = switch (spec.last) {
+        .none, .blank => return 0,
+        .back => back.?,
+        .card => |id| .{ .set = set, .index = set.cardIndex(id).? },
+    };
+    if (!slot.tried) {
+        slot.tried = true;
+        const before = diags.errorCount();
+        var o = ro;
+        o.scale = scale orelse 1;
+        if (try y.render.renderCard(gpa, assets, from.set, from.index, o, diags)) |b| {
+            slot.bmp = b;
+            if (crop_marks) {
+                const marked = try y.raster.withCropMarks(gpa, &slot.bmp.?);
+                slot.bmp.?.deinit(gpa);
+                slot.bmp = marked;
+            }
+        }
+        slot.errors = diags.errorCount() > before;
+        if (slot.bmp) |*b| if (b.w != sh.cell_w or b.h != sh.cell_h) {
+            try err.print("warning: the {s} card '{s}' is {d} x {d}, the sheet's cells are {d} x {d}; it is cut to the cell\n", .{ if (spec.last == .back) "back" else "last", from.set.cards[from.index].id, b.w, b.h, sh.cell_w, sh.cell_h });
+        };
+    }
+    const b = &(slot.bmp orelse return 0);
+    const last = sh.capacity() - 1;
+    sh.put(last, b);
+    if (spec.last == .card) ids[last] = from.set.cards[from.index].id;
+    return 1;
+}
+
+/// What is on a sheet, for the output and the manifest.
+const SheetContent = struct {
+    spec: y.sheetplan.Spec,
+    /// Fronts, and filled slots (fronts and the last slot).
+    cards: usize,
+    slots: usize,
+    /// The card id in each slot (null: empty, blank or the back).
+    ids: []const ?[]const u8,
+    errors: bool,
+};
+
+/// Writes a filled (or the last) sheet of a set as `<set>.png` (.jpg,
+/// .webp), or `<set>-<n>.png` when the set takes several. False when it
+/// cannot be written.
+fn writeSheet(io: Io, gpa: Allocator, arena: Allocator, sh: *const y.raster.Sheet, image: ImageOutput, dir: []const u8, set_name: []const u8, n: ?usize, c: SheetContent, json: bool, out: *Io.Writer, err: *Io.Writer, written: *Written) !bool {
+    const png = try sh.encode(gpa, image.format, image.lossy);
     defer gpa.free(png);
-    const file = if (n) |k| try std.fmt.allocPrint(arena, "{s}/{s}-{d}.png", .{ dir, set_name, k }) else try std.fmt.allocPrint(arena, "{s}/{s}.png", .{ dir, set_name });
+    const name = try y.raster.Sheet.fileName(arena, set_name, n orelse 1, n != null, image.format);
+    const file = try std.fmt.allocPrint(arena, "{s}/{s}", .{ dir, name });
     Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = png }) catch |e| {
         try err.print("error: cannot write '{s}': {s}\n", .{ file, @errorName(e) });
         return false;
     };
-    try written.append(arena, file);
-    if (errors) try failed.append(arena, file);
-    if (!json) try out.print("wrote {s} ({d} x {d}, {d}x{d} sheet, {d} card(s)){s}\n", .{ file, sh.w, sh.h, sh.cols, sh.rows, cards, if (errors) " with errors: parts of some cards are missing" else "" });
+    // The ids up to the last filled slot.
+    var used = c.ids.len;
+    while (used > 0 and c.ids[used - 1] == null and used > c.cards) used -= 1;
+    const last = try lastText(arena, c.spec.last);
+    try written.add(file, png, .{
+        .path = file,
+        .set = set_name,
+        .kind = .sheet,
+        .format = manifestFormat(image.format),
+        .width = @floatFromInt(sh.w),
+        .height = @floatFromInt(sh.h),
+        .cols = sh.cols,
+        .rows = sh.rows,
+        .cards = c.cards,
+        .slots = c.slots,
+        .card_width = @floatFromInt(sh.cell_w),
+        .card_height = @floatFromInt(sh.cell_h),
+        .last = last,
+        .ids = c.ids[0..used],
+        .errors = c.errors,
+    });
+    if (json) return true;
+    try out.print("wrote {s} ({d} x {d}, {d}x{d} sheet, {d} card(s)", .{ file, sh.w, sh.h, sh.cols, sh.rows, c.cards });
+    if (c.spec.last != .none) try out.print(" in {d} slot(s), last slot {s}", .{ c.slots, last });
+    try out.print("){s}\n", .{if (c.errors) " with errors: parts of some cards are missing" else ""});
     return true;
 }
 
@@ -838,6 +1242,42 @@ test "check and fmt take several paths, the other commands one" {
     try std.testing.expectEqual(@as(usize, 1), single.paths.len);
 }
 
+test "image formats and their options" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var buf: [512]u8 = undefined;
+    var w: Io.Writer = .fixed(&buf);
+    const png = try imageOutput(try parseArgs(a, &.{ "render", "p" }), &w);
+    try std.testing.expectEqual(y.raster.FileFormat.png, png.format);
+    const jpg = try imageOutput(try parseArgs(a, &.{ "render", "p", "--jpg", "--sheet", "4x3", "--scale", "2" }), &w);
+    try std.testing.expectEqual(y.raster.FileFormat.jpg, jpg.format);
+    try std.testing.expectEqual(@as(u8, 90), jpg.lossy.quality);
+    try std.testing.expect(jpg.lossy.background == null);
+    const webp = try imageOutput(try parseArgs(a, &.{ "render", "p", "--webp", "--quality", "100", "--background", "#102030" }), &w);
+    try std.testing.expectEqual(y.raster.FileFormat.webp, webp.format);
+    try std.testing.expectEqual(@as(u8, 100), webp.lossy.quality);
+    try std.testing.expectEqual(@as(u16, 0x1010), webp.lossy.background.?.r);
+    try std.testing.expectEqual(@as(u16, 0x3030), webp.lossy.background.?.b);
+    for ([_][]const []const u8{
+        &.{ "render", "p", "--jpg", "--webp" },
+        &.{ "render", "p", "--jpg", "--svg" },
+        &.{ "render", "p", "--webp", "--pdf" },
+        &.{ "render", "p", "--jpg", "--16bit" },
+        &.{ "render", "p", "--quality", "80" },
+        &.{ "render", "p", "--background", "#ffffff" },
+        &.{ "render", "p", "--jpg", "--quality", "0" },
+        &.{ "render", "p", "--jpg", "--quality", "101" },
+        &.{ "render", "p", "--jpg", "--quality", "high" },
+        &.{ "render", "p", "--webp", "--background", "white" },
+        &.{ "render", "p", "--webp", "--background", "#ffffff80" },
+    }) |argv| {
+        w = .fixed(&buf);
+        const args = try parseArgs(a, @ptrCast(argv));
+        try std.testing.expectError(error.Usage, imageOutput(args, &w));
+    }
+}
+
 test "print layout options" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
@@ -864,4 +1304,175 @@ test "print layout options" {
         const args = try parseArgs(a, @ptrCast(argv));
         try std.testing.expectError(error.Usage, printLayout(args, &w));
     }
+}
+
+test "sheet options: grid or auto, last slot, back" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var buf: [512]u8 = undefined;
+    var w: Io.Writer = .fixed(&buf);
+    const none = try sheetOptions(try parseArgs(a, &.{ "render", "p" }), &w);
+    try std.testing.expect(none.mode == null);
+    const args = try parseArgs(a, &.{ "render", "p", "--sheet", "10x7", "--sheet-last", "back", "--back", "backs:red", "--jpg", "--manifest", "out/m.json" });
+    try std.testing.expectEqualStrings("back", args.sheet_last.?);
+    try std.testing.expectEqualStrings("out/m.json", args.manifest.?);
+    const grid = try sheetOptions(args, &w);
+    try std.testing.expectEqual(@as(u32, 10), grid.mode.?.grid.cols);
+    try std.testing.expect(grid.last.? == .back);
+    // --back with --sheet is not a print layout.
+    try std.testing.expect(try printLayout(args, &w) == null);
+    const auto = try sheetOptions(try parseArgs(a, &.{ "render", "p", "--sheet", "auto", "--sheet-last", "card:hidden" }), &w);
+    try std.testing.expect(auto.mode.? == .auto);
+    try std.testing.expectEqualStrings("hidden", auto.last.?.card);
+
+    // The set's own sheet: --sheet COLSxROWS replaces the grid, auto takes it, --sheet-last the last slot.
+    var set: y.project.Set = .{ .name = "s", .design_path = "", .cards_path = null, .design = undefined, .sheet = .{ .cols = 3, .rows = 2, .last = .blank } };
+    const g = grid.of(&set).?;
+    try std.testing.expectEqual(@as(u32, 10), g.cols);
+    try std.testing.expect(g.last == .back);
+    const plain = (try sheetOptions(try parseArgs(a, &.{ "render", "p", "--sheet", "4x3" }), &w)).of(&set).?;
+    try std.testing.expectEqual(@as(u32, 4), plain.cols);
+    try std.testing.expect(plain.last == .blank);
+    const own = auto.of(&set).?;
+    try std.testing.expectEqual(@as(u32, 3), own.cols);
+    try std.testing.expectEqualStrings("hidden", own.last.card);
+    set.sheet = null;
+    try std.testing.expect(auto.of(&set) == null);
+    try std.testing.expect((try sheetOptions(try parseArgs(a, &.{ "render", "p", "--sheet", "4x3" }), &w)).of(&set).?.last == .none);
+
+    for ([_][]const []const u8{
+        &.{ "render", "p", "--sheet-last", "back" },
+        &.{ "render", "p", "--sheet", "auto", "--sheet-last", "Back" },
+        &.{ "render", "p", "--sheet", "auto", "--sheet-last", "card:" },
+        &.{ "render", "p", "--sheet", "0x7" },
+        &.{ "render", "p", "--sheet", "Auto" },
+        &.{ "render", "p", "--sheet", "auto", "--pdf" },
+        &.{ "render", "p", "--sheet", "2x2", "--back", "x:" },
+    }) |argv| {
+        w = .fixed(&buf);
+        try std.testing.expectError(error.Usage, sheetOptions(try parseArgs(a, @ptrCast(argv)), &w));
+    }
+    // --back needs --pdf --page or --sheet; --duplex needs --page.
+    try std.testing.expectError(error.Usage, printLayout(try parseArgs(a, &.{ "render", "p", "--back", "x" }), &w));
+    try std.testing.expectError(error.Usage, printLayout(try parseArgs(a, &.{ "render", "p", "--sheet", "2x2", "--back", "x", "--duplex", "long" }), &w));
+}
+
+test "a 2x2 sheet with the back in the last slot" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var mem = y.project.MemFs.init(std.testing.allocator);
+    defer mem.deinit();
+    try mem.put("designs/a.design.json",
+        \\{ "format": 1, "name": "a", "canvas": { "width": 4, "height": 4 },
+        \\  "params": { "fill": { "type": "color", "default": "#FF0000" } },
+        \\  "layers": [ { "id": "r", "type": "rect", "box": { "x": 0, "y": 0, "w": 4, "h": 4 }, "fill": "fill" } ] }
+    );
+    try mem.put("cards/fronts.cards.json", "{\"format\":1,\"design\":\"designs/a.design.json\",\"cards\":[{\"id\":\"a\"},{\"id\":\"b\"}]}");
+    try mem.put("cards/backs.cards.json", "{\"format\":1,\"design\":\"designs/a.design.json\",\"cards\":[{\"id\":\"blue\",\"fill\":\"#0000FF\"}]}");
+    var diags = y.diag.List.init(a);
+    const proj = try y.project.load(a, mem.vfs(), &diags);
+    try std.testing.expectEqual(@as(usize, 0), diags.errorCount());
+    const set = proj.findSet("fronts").?;
+    const back = try proj.findBack(.{ .set = "backs" });
+    var assets = y.render.Assets.init(std.testing.allocator, mem.vfs());
+    defer assets.deinit();
+    var sh = try y.raster.Sheet.init(std.testing.allocator, 2, 2, 4, 4);
+    defer sh.deinit(std.testing.allocator);
+    const spec: y.sheetplan.Spec = .{ .cols = 2, .rows = 2, .last = .back };
+    try std.testing.expectEqual(@as(usize, 3), y.sheetplan.perSheet(spec));
+    const ids = try a.alloc(?[]const u8, 4);
+    @memset(ids, null);
+    for (0..2) |i| {
+        var bmp = (try y.render.renderCard(std.testing.allocator, &assets, set, i, .{ .date = "2026-01-01" }, &diags)).?;
+        defer bmp.deinit(std.testing.allocator);
+        sh.put(i, &bmp);
+        ids[i] = set.cards[i].id;
+    }
+    var slot: SlotImage = .{};
+    defer slot.deinit(std.testing.allocator);
+    var buf: [256]u8 = undefined;
+    var w: Io.Writer = .fixed(&buf);
+    try std.testing.expectEqual(@as(usize, 1), try fillLastSlot(std.testing.allocator, &assets, set, back, spec, .{ .date = "2026-01-01" }, null, false, &sh, ids, &slot, &diags, &w));
+    // Cell 3 (column 1, row 1) is the blue back; cell 2 stays empty.
+    const px = struct {
+        fn at(s: *const y.raster.Sheet, x: usize, yy: usize) [4]u8 {
+            return s.px[(yy * s.w + x) * 4 ..][0..4].*;
+        }
+    }.at;
+    try std.testing.expectEqual([4]u8{ 255, 0, 0, 255 }, px(&sh, 1, 1));
+    try std.testing.expectEqual([4]u8{ 255, 0, 0, 255 }, px(&sh, 5, 1));
+    try std.testing.expectEqual([4]u8{ 0, 0, 0, 0 }, px(&sh, 1, 5));
+    try std.testing.expectEqual([4]u8{ 0, 0, 255, 255 }, px(&sh, 5, 5));
+    try std.testing.expect(ids[3] == null);
+    try std.testing.expectEqual(@as(usize, 0), w.buffered().len);
+
+    // card:ID puts that card there and names it.
+    const hidden: y.sheetplan.Spec = .{ .cols = 2, .rows = 2, .last = .{ .card = "b" } };
+    var slot2: SlotImage = .{};
+    defer slot2.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 1), try fillLastSlot(std.testing.allocator, &assets, set, null, hidden, .{ .date = "2026-01-01" }, null, false, &sh, ids, &slot2, &diags, &w));
+    try std.testing.expectEqualStrings("b", ids[3].?);
+    try std.testing.expectEqual([4]u8{ 255, 0, 0, 255 }, px(&sh, 5, 5));
+}
+
+test "the last slot is checked for every set before anything is written" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var mem = y.project.MemFs.init(std.testing.allocator);
+    defer mem.deinit();
+    try mem.put("designs/a.design.json",
+        \\{ "format": 1, "name": "a", "canvas": { "width": 4, "height": 4 },
+        \\  "layers": [ { "id": "r", "type": "rect", "box": { "x": 0, "y": 0, "w": 4, "h": 4 }, "fill": "#FF0000" } ] }
+    );
+    try mem.put("cards/fronts.cards.json", "{\"format\":1,\"design\":\"designs/a.design.json\",\"cards\":[{\"id\":\"a\"},{\"id\":\"b\"}]}");
+    try mem.put("cards/others.cards.json", "{\"format\":1,\"design\":\"designs/a.design.json\",\"cards\":[{\"id\":\"c\"}]}");
+    var diags = y.diag.List.init(a);
+    const proj = try y.project.load(a, mem.vfs(), &diags);
+    try std.testing.expectEqual(@as(usize, 0), diags.errorCount());
+    const both = [_]*const y.project.Set{ proj.findSet("fronts").?, proj.findSet("others").? };
+    var buf: [512]u8 = undefined;
+    var w: Io.Writer = .fixed(&buf);
+    const check = struct {
+        fn f(al: Allocator, p: *const y.project.Project, sets: []const *const y.project.Set, argv: []const [:0]const u8, out: *Io.Writer) !bool {
+            return checkSheetLast(al, p, sets, try sheetOptions(try parseArgs(al, argv), out), null, out);
+        }
+    }.f;
+    // card:a is in fronts only: both sets fail up front, naming the other.
+    try std.testing.expect(!try check(a, &proj, &both, &.{ "render", "p", "--sheet", "2x2", "--sheet-last", "card:a" }, &w));
+    try std.testing.expect(std.mem.indexOf(u8, w.buffered(), "no card 'a' in set: others\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, w.buffered(), "--set") != null);
+    // With the one set that has it, it is fine.
+    w = .fixed(&buf);
+    try std.testing.expect(try check(a, &proj, both[0..1], &.{ "render", "p", "--sheet", "2x2", "--sheet-last", "card:a" }, &w));
+    try std.testing.expectEqual(@as(usize, 0), w.buffered().len);
+    // back without a back names every set.
+    w = .fixed(&buf);
+    try std.testing.expect(!try check(a, &proj, &both, &.{ "render", "p", "--sheet", "2x2", "--sheet-last", "back" }, &w));
+    try std.testing.expect(std.mem.indexOf(u8, w.buffered(), "these sets have no \"back\" in yoshida.json: fronts others\n") != null);
+    // A 1x1 sheet with a kept slot has no room.
+    w = .fixed(&buf);
+    try std.testing.expect(!try check(a, &proj, both[0..1], &.{ "render", "p", "--sheet", "1x1", "--sheet-last", "blank" }, &w));
+    try std.testing.expect(try check(a, &proj, &both, &.{ "render", "p", "--sheet", "1x1" }, &w));
+}
+
+test "the manifest lists written files relative to its folder" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var m = y.manifest.Manifest.init(std.testing.allocator);
+    defer m.deinit();
+    var wr: Written = .{ .arena = a, .manifest = &m, .manifest_dir = "/work/out", .cwd = "/work" };
+    try wr.add("out/forge/a.png", "abc", .{ .path = "", .set = "forge", .kind = .card, .format = .png, .card = "a" });
+    try wr.add("/work/out/forge.png", "", .{ .path = "", .set = "forge", .kind = .sheet, .format = .png, .cols = 2, .rows = 2, .cards = 3, .slots = 4, .last = "back", .errors = true });
+    try wr.add("elsewhere/x.pdf", "", .{ .path = "", .set = "x", .kind = .pdf, .format = .pdf });
+    try std.testing.expectEqual(@as(usize, 3), wr.files.items.len);
+    try std.testing.expectEqual(@as(usize, 1), wr.failed.items.len);
+    try std.testing.expectEqual(@as(usize, 1), wr.sheets.items.len);
+    try std.testing.expectEqualStrings("forge/a.png", m.entries.items[0].path);
+    try std.testing.expectEqualStrings("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", &m.entries.items[0].sha256);
+    try std.testing.expectEqualStrings("forge.png", m.entries.items[1].path);
+    try std.testing.expectEqualStrings("../elsewhere/x.pdf", m.entries.items[2].path);
 }

@@ -60,6 +60,9 @@ path = "docs/layer-ellipse.md"
 title = "polygon"
 path = "docs/layer-polygon.md"
 [[group.item.child]]
+title = "path"
+path = "docs/layer-path.md"
+[[group.item.child]]
 title = "text"
 path = "docs/layer-text.md"
 [[group.item.child]]
@@ -162,6 +165,9 @@ path = "docs/builder-fonts.md"
 [[group.item]]
 title = "Params"
 path = "docs/builder-params.md"
+[[group.item]]
+title = "Components"
+path = "docs/builder-components.md"
 [[group.item]]
 title = "Card data"
 path = "docs/builder-card-data.md"

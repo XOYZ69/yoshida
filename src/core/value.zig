@@ -125,6 +125,17 @@ pub const ItemDef = struct {
         return self.types[i].zero();
     }
 
+    /// The same fields with the same types in the same order, so items of
+    /// one can be read as items of the other (enum options are not compared).
+    pub fn sameShape(a: *const ItemDef, b: *const ItemDef) bool {
+        if (a == b) return true;
+        if (a.names.len != b.names.len) return false;
+        for (a.names, b.names, a.types, b.types) |an, bn, at, bt| {
+            if (!std.mem.eql(u8, an, bn) or at != bt) return false;
+        }
+        return true;
+    }
+
     pub fn find(self: *const ItemDef, name: []const u8) ?usize {
         for (self.names, 0..) |n, i| {
             if (std.mem.eql(u8, n, name)) return i;

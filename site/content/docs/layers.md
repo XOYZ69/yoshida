@@ -10,6 +10,7 @@ The design's `layers` array is drawn in order: the first layer is at the bottom,
 | [`rect`](@/docs/layer-rect.md) | Rectangle with optional rounded corners, fill and stroke |
 | [`ellipse`](@/docs/layer-ellipse.md) | Ellipse filling a box |
 | [`polygon`](@/docs/layer-polygon.md) | Closed or open shape through points |
+| [`path`](@/docs/layer-path.md) | Any outline from SVG path data, with curves and holes |
 | [`text`](@/docs/layer-text.md) | Text with wrapping, alignment, auto-shrink |
 | [`image`](@/docs/layer-image.md) | PNG, JPEG, WebP, GIF, BMP or SVG picture |
 | [`qr`](@/docs/layer-qr.md) | QR code made from text |
@@ -32,7 +33,7 @@ The design's `layers` array is drawn in order: the first layer is at the bottom,
 | `repeat` | object | | Draw once per iteration, see [Repeat](@/docs/repeat.md) |
 | `extends` | ident | | Start from another layer's fields, see [Extends](@/docs/extends.md) |
 | `effects` | array | `[]` | See [Effects](@/docs/effects.md) |
-| `clip_to` | layer id | | Draw only inside the shape of a `rect`, `ellipse` or `polygon` layer. Also on groups. See below |
+| `clip_to` | layer id | | Draw only inside the shape of a `rect`, `ellipse`, `polygon` or `path` layer. Also on groups. See below |
 
 Unknown fields are error 1101, with a "did you mean" hint when a known field is one edit away.
 
@@ -58,7 +59,7 @@ Text layers also allow `baseline-left`, `baseline` and `baseline-right`, which u
 
 Examples: a rect with `"anchor": "center"` and `box.x`, `box.y` set to `50%` is centred on the canvas; a text layer with `"anchor": "baseline"` sits on the line given by `at.y`.
 
-`polygon` and `group` layers have no `anchor`. (Polygon points are absolute coordinates; groups have no position of their own, but can move what is inside with [`translate`](@/docs/layer-group.md#translate).) A polygon drawn from a preset [`shape`](@/docs/layer-polygon.md#preset-shapes) uses `box` and `anchor` like a rect.
+`polygon` and `group` layers have no `anchor`. (Polygon points are absolute coordinates; groups have no position of their own, but can move what is inside with [`translate`](@/docs/layer-group.md#translate).) A polygon drawn from a preset [`shape`](@/docs/layer-polygon.md#preset-shapes) uses `box` and `anchor` like a rect. A [`path`](@/docs/layer-path.md) uses them only when it has a `box`.
 
 ## `rotate`
 
@@ -66,14 +67,14 @@ Degrees, clockwise. The value is taken modulo 360, and `@layer.rotate` reads bac
 
 - Box layers (`rect`, `ellipse`, `image`) turn around their anchor point (`box.x`, `box.y`).
 - Text turns around `at`.
-- Polygons turn around the centre of their bounds.
+- Polygons, and paths without a box, turn around the centre of their bounds; a path with a box turns around its anchor point.
 - Groups turn around the centre of the group's bounds.
 
 Rotation is applied when the layer is composited, after [effects](@/docs/effects.md). `@layer.bounds.*` always describes the **unrotated** layer so references and alignment stay simple; `@layer.rotate` gives the angle. A rotated label can follow another layer with `"rotate": "@ribbon.rotate"`.
 
 ## `clip_to`
 
-`"clip_to": "frame"` hides every part of the layer outside the shape of the layer `frame`: a `rect` (with its `radius`), an `ellipse` (an `arc` clips to its slice) or a `polygon` (its points or preset `shape`; an open polygon clips to the area its points enclose). On a group it clips everything inside the group as one picture. Content inside the shape is drawn as without the clip; the edge is anti-aliased like a filled shape.
+`"clip_to": "frame"` hides every part of the layer outside the shape of the layer `frame`: a `rect` (with its `radius`), an `ellipse` (an `arc` clips to its slice) a `polygon` (its points or preset `shape`; an open polygon clips to the area its points enclose) or a `path` (all its outlines, holes included). On a group it clips everything inside the group as one picture. Content inside the shape is drawn as without the clip; the edge is anti-aliased like a filled shape.
 
 ```json
 { "id": "frame", "type": "rect", "box": { "x": 40, "y": 40, "w": 670, "h": 480 }, "radius": 24, "visible": false },

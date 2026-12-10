@@ -66,6 +66,8 @@ Optional. Needed for CSV card data and for naming sets explicitly.
 | `canvas` | no | Replaces canvas fields of the design for this set only: any of `width`, `height`, `dpi`, `bleed` (plain numbers) and `background` (a color string). See [Set overrides](#set-overrides) |
 | `params` | no | Replaces param defaults of the design for this set only: an object of param name to value. See [Set overrides](#set-overrides) |
 | `group` | no | Heading of the set in the editor's **Design** picker. Default: the design's name, so the sets of one design sit together. Has no effect on rendering or output |
+| `sheet` | no | The set's deck sheets: `{ "cols": 10, "rows": 7, "last": "back" }`. See [Sheets and backs](#sheets-and-backs) |
+| `back` | no | The set's back card: `"SET"` (the first card of that set) or `"SET:ID"`. See [Sheets and backs](#sheets-and-backs) |
 
 With `"discover": false` rules 2 and 4 above are off, so a project with a manifest can keep spare designs and card files that are not rendered. A `discover` that is not `true` or `false` is error 1103.
 
@@ -94,6 +96,38 @@ Two sets can use one design with small differences, for example the same card la
 - Canvas values are plain numbers (and a color string for `background`), not expressions. `width` and `height` must be more than 0; `dpi` and `bleed` 0 or more. Other canvas fields keep the design's value, which may be an expression of the params.
 - A param value is checked like a value in card data (type, `min`, `max`, `max_length`, enum options): a wrong one is error 2006 or 2002. A name that is not a param of the design is error 1101. A card still replaces the default with its own value.
 - An override makes the set load its own copy of the design, so layer sizes that depend on the canvas follow it.
+
+## Sheets and backs
+
+A set can say how its cards go on deck sheets (the images a tabletop simulator loads, see [Sheets](@/docs/command-line.md#sheets)) and which card is its back. `yoshida render --sheet auto` and the editor's sheet export use these values.
+
+```json
+{
+  "format": 1,
+  "sets": [
+    {
+      "name": "numbers",
+      "design": "designs/card.design.json",
+      "cards": "cards/numbers.cards.json",
+      "sheet": { "cols": 10, "rows": 7, "last": "back" },
+      "back": "back"
+    },
+    { "name": "back", "design": "designs/back.design.json", "cards": "cards/back.cards.json" }
+  ]
+}
+```
+
+| `sheet` field | Required | Meaning |
+| --- | --- | --- |
+| `cols` | yes | Cells across, a whole number from 1 to 100 |
+| `rows` | yes | Cells down, 1 to 100 |
+| `last` | no | The bottom-right cell of every sheet: `"none"` (a card like the others, the default), `"blank"` (empty), `"back"` (the set's `back`) or `"card:ID"` (the card `ID` of this set, which is then not also placed as a front) |
+
+- With a `last` other than `none`, each sheet holds `cols x rows - 1` cards and the last cell is the same on every sheet.
+- `back` names a set and optionally one of its cards: `"back"` is the first card of the set `back`, `"back:blue"` its card `blue`. Besides `last: "back"`, it is the back of the set's cards in a [print layout](@/docs/command-line.md#print-layout) when `--back` is not given. A set used as another set's back is not rendered as sheets or print pages of its own unless `--set` names it.
+- A `sheet` that is not an object, a `cols` or `rows` that is missing or not a whole number from 1 to 100, a `last` that is not one of the four forms, or a `back` that is not `SET` or `SET:ID` is error 1103; an unknown field in `sheet` is 1101.
+- A `back` that names a set or card that does not exist (or a set without cards), a `last: "card:ID"` for a card the set does not have, `last: "back"` in a set without `back`, and a reserved `last` on a 1x1 sheet are error 1121.
+- The command line's `--sheet COLSxROWS`, `--sheet-last` and `--back` replace these values for one run.
 
 ## Time zone
 

@@ -105,4 +105,4 @@ In the editor you drag polygon points on the canvas; a shape polygon gets box ha
 
 ## Gradient
 
-`gradient` fills the layer with blended colors instead of `fill`, as on a [rect](@/docs/layer-rect.md#gradient).
+`gradient` fills the layer with blended colors instead of `fill`, as on a [rect](@/docs/layer-rect.md#gradient): `linear`, `radial` or `conic`. `stroke.gradient` paints the stroke instead, arrowheads included (see [gradient strokes](@/docs/layer-rect.md#gradient-strokes)).

@@ -21,7 +21,7 @@ To write or change yoshida files, read the reference first: it is one page with 
 - [Desktop App](https://yoshida.xoyz.dev/docs/desktop-app/): The editor in a native window, with folders on disk and a built-in renderer.
 - [Feature Tour](https://yoshida.xoyz.dev/docs/feature-tour/): What a design can do, one short snippet per feature, with links to the details.
 - [Usage Statistics](https://yoshida.xoyz.dev/docs/telemetry/): Optional anonymous counts, kept only on the server that hosts the editor.
-- [Examples](https://yoshida.xoyz.dev/docs/examples/): The four example projects, what each one shows and how to open them.
+- [Examples](https://yoshida.xoyz.dev/docs/examples/): The five example projects, what each one shows and how to open them.
 - [Poker deck](https://yoshida.xoyz.dev/docs/example-poker/): A walk through the poker deck example: four designs in one project and extends.
 - [Board game](https://yoshida.xoyz.dev/docs/example-board-game/): A walk through the printable board game example.
 - [Command Line](https://yoshida.xoyz.dev/docs/command-line/): Check projects, render cards and format files from a terminal or CI.
@@ -36,6 +36,7 @@ To write or change yoshida files, read the reference first: it is one page with 
 - [rect](https://yoshida.xoyz.dev/docs/layer-rect/): Rectangles with rounded corners, fill and stroke.
 - [ellipse](https://yoshida.xoyz.dev/docs/layer-ellipse/): Ellipses and circles that fill their box.
 - [polygon](https://yoshida.xoyz.dev/docs/layer-polygon/): Triangles, banners, stars, open lines with arrowheads and preset shapes.
+- [path](https://yoshida.xoyz.dev/docs/layer-path/): Any outline from SVG path data: icons, hearts, curved banners, shapes with holes.
 - [text](https://yoshida.xoyz.dev/docs/layer-text/): Text with wrapping, alignment, line limits and auto-shrink.
 - [image](https://yoshida.xoyz.dev/docs/layer-image/): Pictures from the project or the web, with fill, contain and cover fitting.
 - [qr](https://yoshida.xoyz.dev/docs/layer-qr/): QR codes made on the fly from text, for example a link on each card.
@@ -72,6 +73,7 @@ To write or change yoshida files, read the reference first: it is one page with 
 - [Inspector](https://yoshida.xoyz.dev/docs/builder-inspector/): Every field of the selected layer, with multi-select editing.
 - [Fonts](https://yoshida.xoyz.dev/docs/builder-fonts/): Find, preview, import and assign fonts, with their licenses.
 - [Params](https://yoshida.xoyz.dev/docs/builder-params/): Add and edit the params a card can set, in groups.
+- [Components](https://yoshida.xoyz.dev/docs/builder-components/): Make, edit, include and manage components, with their params and the args of each include.
 - [Card data](https://yoshida.xoyz.dev/docs/builder-card-data/): Edit the cards of a set as a form or a table, in JSON or CSV.
 - [Files](https://yoshida.xoyz.dev/docs/builder-files/): The project's files as a folder tree: add, rename, move and delete.
 - [Problems](https://yoshida.xoyz.dev/docs/builder-problems/): Every error, warning and hint in one panel, with jump-to-source.
@@ -97,3 +99,4 @@ To write or change yoshida files, read the reference first: it is one page with 
 - [cocktails](https://github.com/XOYZ69/yoshida/tree/master/examples/cocktails): Party cocktail cards, 63 x 88 mm with 3 mm bleed. Render the faces and the back as PDF with crop marks.
 - [forge](https://github.com/XOYZ69/yoshida/tree/master/examples/forge): A small card game showing text markup with icons, row layout, gradients, clipped and SVG images, shared components, QR logos and deck sheets.
 - [poker](https://github.com/XOYZ69/yoshida/tree/master/examples/poker): Sets are listed so they render in deck order: 40 number cards, 12 court cards, 2 jokers and the back.
+- [tts-die](https://github.com/XOYZ69/yoshida/tree/master/examples/tts-die): Six-sided dice as Tabletop Simulator custom dice images: one 1024 x 1024 image per die, the faces laid out with a repeat grid.

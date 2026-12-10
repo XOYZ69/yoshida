@@ -29,6 +29,7 @@ Plus the [fields every layer has](@/docs/layers.md).
 | `font` | ident | `default` | Key of the design's [`fonts`](@/docs/designs.md#fonts) (error 4004 if missing) |
 | `size` | number | `16` | Font size in pixels (em height) |
 | `color` | color | `#000000FF` | |
+| `gradient` | gradient | none | The letters are filled with colors blended across the block, instead of `color`, see [gradient](#gradient) |
 | `align` | enum | `left` | `left`, `center`, `right`, `justify` |
 | `wrap` | number | none | Wrap width in pixels. Greedy word wrap on spaces. `%` is of the canvas width |
 | `line_spacing` | number | `4` | Extra pixels between lines |
@@ -36,9 +37,12 @@ Plus the [fields every layer has](@/docs/layers.md).
 | `max_width` | number (x axis) | none | Auto-shrink: the text block may be at most this wide |
 | `max_height` | number (y axis) | none | Auto-shrink: the text block may be at most this tall |
 | `min_size` | number | `8` (or `size` if smaller) | Auto-shrink never goes below this size |
+| `tracking` | number | `0` | Letter spacing in ems (font sizes), added between characters; may be negative, kept between `-1` and `10`, see [letter spacing](#letter-spacing) |
 | `min_squeeze` | number | `1` (off) | Squeeze sideways: the narrowest horizontal scale (0.05 to 1) the glyphs may get to fit `max_width`, see [squeeze](#squeeze-sideways) |
-| `stroke` | `{ color, width }` | none | An outline around the letters, `width` pixels wide, drawn outside them |
+| `stroke` | `{ color, width, gradient }` | none | An outline around the letters, `width` pixels wide, drawn outside them |
 | `shrink_group` | text literal | none | Texts with the same name use one size, see [auto-shrink](#auto-shrink) |
+| `bold` | bool | `false` | The whole text is bold, see [bold and italic](#bold-and-italic) |
+| `italic` | bool | `false` | The whole text is italic, see [bold and italic](#bold-and-italic) |
 
 ## Anchor and block size
 
@@ -55,6 +59,20 @@ The anchor refers to the bounding box of the **whole text block** (all lines). `
 ## Wrapping
 
 `wrap` wraps greedily at spaces. A `\n` in the text always breaks the line. Without `wrap` only `\n` breaks lines.
+
+## Letter spacing
+
+`tracking` adds space between characters, in ems: `0.1` at size 40 is 4 pixels between every two characters (spaces and inline icons count as characters). A negative value moves them closer. It can be an expression.
+
+```json
+{ "id": "kicker", "type": "text", "text": "{upper(type)}", "at": { "x": "50%", "y": 80 }, "anchor": "top", "size": 28, "tracking": 0.15 }
+```
+
+- The space goes between characters only, not after the last one, so centred and right-aligned text stays where it should.
+- Every measurement includes it: the block width, wrapping, `justify`, the `…` of `max_lines`, auto-shrink and `min_squeeze`. Because it is in ems, auto-shrink scales it with the size.
+- It is kept between `-1` and `10` ems: a smaller or larger value counts as `-1` or `10` (`@layer.tracking` gives the kept value). A value that is not a finite number is an error (3103).
+- A line is never narrower than 0, however negative the tracking.
+- It works the same in PNG, SVG and vector PDF output.
 
 ## Auto-shrink
 
@@ -93,7 +111,17 @@ To make them match, give the layers the same `shrink_group`. Every text layer wi
 "color": "#FFD166", "stroke": { "color": "#2B2B3A", "width": 5 }
 ```
 
-`color` defaults to opaque black and `width` to `1`. Text outlines cannot be dashed (error 1101). `@layer.stroke.width` and `@layer.stroke.color` can be read.
+`color` defaults to opaque black and `width` to `1`. Text outlines cannot be dashed (error 1101). `@layer.stroke.width` and `@layer.stroke.color` can be read. `stroke.gradient` paints the outline with a [gradient](@/docs/layer-rect.md#gradient-strokes) instead of `color`.
+
+## Gradient
+
+`gradient` fills the letters with colors blended across the text block (its bounds), instead of `color`. It takes the same fields as a [shape's gradient](@/docs/layer-rect.md#gradient): `linear`, `radial` or `conic`, with hard stops.
+
+```json
+"text": "Legendary", "size": 64, "gradient": { "angle": 90, "stops": ["#FFE29F", "#FF719A"] }
+```
+
+The outline is drawn first, then the letters. Inline icons (`{icon:name}`) keep their own colors. In SVG and vector PDF output a text with a gradient is embedded as pixels (see [known gaps](@/docs/known-gaps.md#output)).
 
 ## Truncation with `max_lines`
 
@@ -102,6 +130,24 @@ Text that needs more lines than `max_lines` is cut after that many lines and the
 ## Fonts
 
 `font` names an entry in the design's `fonts`. See [Designs](@/docs/designs.md#fonts). In the editor, the [Fonts window](@/docs/builder-fonts.md) finds and imports fonts and sets them on the layer. Characters the font has no glyph for are drawn with the bundled default font (Lato), then with the bundled symbol font (a subset of Noto Sans Symbols 2: arrows, geometric shapes, stars ★, check marks ✓, dice faces ⚀ to ⚅, card suits, dingbats). So `"GO → ★"` works with a font that only has letters. Characters none of the three has (emoji, for example) are drawn as boxes and warning 4003 is reported.
+
+## Bold and italic
+
+`bold` and `italic` style the whole text. Each is `true`, `false` or an expression, evaluated for every card:
+
+```json
+{
+  "id": "name", "type": "text", "text": "{name}", "at": { "x": 40, "y": 60 }, "size": 32,
+  "font": "body", "font_bold": "body_bold", "bold": "rarity == 'rare'"
+}
+```
+
+- Bold text is drawn with `font_bold`. Without it, the regular glyphs are thickened, as for `<b>` in [markup](#bold-italic-and-icons-markup).
+- Italic text is drawn with `font_italic`. Without it, the text is drawn upright and warning 3209 is reported.
+- With both, `font_bold_italic` is used, then `font_bold`, then `font_italic` (thickened when it is not a bold font).
+- Wrapping, alignment, auto-shrink and `max_lines` measure the bold or italic font, so the text still fits. Thickened glyphs keep the width of the regular ones.
+- With `markup`, `bold` and `italic` are the base style and the tags add to it: with `"bold": true` all of the text is bold and `<i>` makes a part bold italic. A tag cannot turn the base style off.
+- `font_bold`, `font_italic` and `font_bold_italic` need `markup`, or the matching `bold` and `italic`; otherwise they are warning 1101.
 
 ## Bold, italic and icons (`markup`)
 
@@ -123,8 +169,8 @@ with card data such as `"effect": "Gain <b>2 {icon:steel}</b>, then <i>draw</i>.
 | Field | Default | Meaning |
 |---|---|---|
 | `markup` | `false` | Turns the markup on |
-| `font_bold` | — | Font for bold runs. Without it, bold is drawn by thickening the regular glyphs |
-| `font_italic` | — | Font for italic runs. Without it, italic runs are drawn upright (warning 3209) |
+| `font_bold` | — | Font for bold runs (and for `bold`). Without it, bold is drawn by thickening the regular glyphs |
+| `font_italic` | — | Font for italic runs (and for `italic`). Without it, italic runs are drawn upright (warning 3209) |
 | `font_bold_italic` | `font_bold`, then `font_italic` | Font for runs that are both |
 | `icon_scale` | `1` | Icon height in font sizes |
 
@@ -145,7 +191,7 @@ The `text` value is a [template](@/docs/expressions-templates.md): literal text 
 
 ## Reading values
 
-`@title.at.x`, `@title.at.y`, `@title.text`, `@title.size`, `@title.color`, `@title.line_spacing`, `@title.wrap`, `@title.max_lines` and the bounds (`@title.bounds.*`, which include the effect of wrapping and auto-shrink). See [Names and references](@/docs/expressions-names-and-references.md).
+`@title.at.x`, `@title.at.y`, `@title.text`, `@title.size`, `@title.color`, `@title.line_spacing`, `@title.tracking`, `@title.wrap`, `@title.max_lines` and the bounds (`@title.bounds.*`, which include the effect of wrapping and auto-shrink). See [Names and references](@/docs/expressions-names-and-references.md).
 
 <img class="only-light" src="../images/editor-text-layer-light.png" alt="A text layer selected in the editor" width="1500" height="950">
 <img class="only-dark" src="../images/editor-text-layer-dark.png" alt="A text layer selected in the editor" width="1500" height="950">

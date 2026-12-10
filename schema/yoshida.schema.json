@@ -50,6 +50,27 @@
           "group": {
             "type": "string",
             "description": "Heading of the set in the editor's set picker. Default: the design name."
+          },
+          "sheet": {
+            "type": "object",
+            "required": ["cols", "rows"],
+            "additionalProperties": false,
+            "description": "The deck sheets of the set (yoshida render --sheet auto, the editor's sheet export): cards tiled left to right, top to bottom.",
+            "properties": {
+              "note": { "type": "string" },
+              "cols": { "type": "integer", "minimum": 1, "maximum": 100 },
+              "rows": { "type": "integer", "minimum": 1, "maximum": 100 },
+              "last": {
+                "type": "string",
+                "pattern": "^(none|blank|back|card:.+)$",
+                "description": "The bottom-right slot of every sheet: none (a card like the others, default), blank (empty), back (the set's back card) or card:ID (that card of the set, not also a front)."
+              }
+            }
+          },
+          "back": {
+            "type": "string",
+            "pattern": "^[^:]+(:.+)?$",
+            "description": "The back card of the set: SET (its first card) or SET:ID. Used by sheet last \"back\" and by print layouts with backs."
           }
         }
       }
