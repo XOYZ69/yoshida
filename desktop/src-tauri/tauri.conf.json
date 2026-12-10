@@ -33,7 +33,7 @@
 			"icons/icon.ico",
 			"icons/icon.png"
 		],
-		"category": "Graphics",
+		"category": "GraphicsAndDesign",
 		"shortDescription": "Make cards from JSON designs and card data",
 		"externalBin": ["binaries/yoshida-server"],
 		"resources": { "../../web/dist/": "web/" }
