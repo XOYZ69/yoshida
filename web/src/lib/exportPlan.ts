@@ -53,6 +53,14 @@ export type ExportSettings = {
 	/** Cards per row and rows per sheet. */
 	sheetCols: number;
 	sheetRows: number;
+	/**
+	 * The bottom-right cell of every sheet: "none" (a card like the others),
+	 * "blank", "back" (the card `sheetBack` names) or "card:ID" (that card of
+	 * the set, not also placed as a front), like `--sheet-last`.
+	 */
+	sheetLast: string;
+	/** The card of a "back" last cell: "SET" (its first card) or "SET:ID"; "" for none. */
+	sheetBack: string;
 	pdfLayout: PdfLayout;
 	/** Print layout: the paper, turned to landscape, and a custom size in mm. */
 	paper: Paper;
@@ -124,6 +132,8 @@ export const defaultExportSettings: ExportSettings = {
 	// Ten by seven: the largest deck image the common tabletop simulators take.
 	sheetCols: 10,
 	sheetRows: 7,
+	sheetLast: "none",
+	sheetBack: "",
 	pdfLayout: "card",
 	paper: "a4",
 	landscape: false,
@@ -198,6 +208,13 @@ export const cleanQuality = (v: unknown, fallback: number) =>
 export const cleanGrid = (v: unknown, fallback: number) =>
 	clampInt(v, 1, MAX_SHEET_GRID, fallback);
 
+/** A last cell: "none", "blank", "back" or "card:ID" with an ID; anything else gives `fallback`. */
+export const cleanLast = (v: unknown, fallback: string) =>
+	typeof v === "string" &&
+	(v === "none" || v === "blank" || v === "back" || /^card:.+/.test(v))
+		? v
+		: fallback;
+
 /** A typed length in mm within `lo` to `hi`: out of range is clamped, anything else gives `fallback`. */
 export const cleanMm = (v: unknown, lo: number, hi: number, fallback: number) =>
 	typeof v === "number" && Number.isFinite(v)
@@ -241,6 +258,9 @@ export function cleanSettings(raw: unknown): ExportSettings {
 		pdfVector: typeof r.pdfVector === "boolean" ? r.pdfVector : d.pdfVector,
 		sheetCols: cleanGrid(r.sheetCols, d.sheetCols),
 		sheetRows: cleanGrid(r.sheetRows, d.sheetRows),
+		sheetLast: cleanLast(r.sheetLast, d.sheetLast),
+		sheetBack:
+			typeof r.sheetBack === "string" ? r.sheetBack.trim() : d.sheetBack,
 		pdfLayout: pick(r.pdfLayout, ["card", "print"] as const, d.pdfLayout),
 		paper: pick(
 			r.paper,
@@ -404,6 +424,9 @@ export type PlanSet = {
 	cards: string[];
 	/** Its design's canvas; null while it is not known. */
 	canvas?: CanvasInfo | null;
+	/** Its sheet in yoshida.json (`last` as written), and its back ("SET" or "SET:ID"). */
+	sheet?: { cols: number; rows: number; last: string } | null;
+	back?: string | null;
 };
 
 /** The cards of one set that an export renders. */
@@ -424,6 +447,13 @@ export type ExportPlan = {
 	/** Sheets are written, and how many files that makes over all sets. */
 	sheet: boolean;
 	sheets: number;
+	/**
+	 * Sets that get no sheets: the back of a "back" last cell, shown in the
+	 * other sets' sheets (unless it is the only set exported).
+	 */
+	noSheet: string[];
+	/** Why the sheets cannot be made as set (the last cell or its back); "" when they can. */
+	sheetIssue: string;
 	cards: number;
 	files: number;
 	/** The one file to download: the file itself, or the ZIP around many. */
@@ -440,9 +470,105 @@ export const imagePath = (set: string, card: string, f: ExportFormat) =>
 /** Path of a set's PDF inside the ZIP. */
 export const pdfPath = (set: string) => `${set}.pdf`;
 
-/** How many sheets of `cols` x `rows` hold `cards` cards. */
-export const sheetCount = (cards: number, cols: number, rows: number) =>
-	cards > 0 ? Math.ceil(cards / Math.max(1, cols * rows)) : 0;
+/**
+ * How many sheets of `cols` x `rows` hold `cards` cards; with `reserved`
+ * the last cell of each is kept, so a sheet holds one card less.
+ */
+export const sheetCount = (
+	cards: number,
+	cols: number,
+	rows: number,
+	reserved = false,
+) => {
+	const per = cols * rows - (reserved ? 1 : 0);
+	return cards > 0 && per > 0 ? Math.ceil(cards / per) : 0;
+};
+
+/** A back as written: "SET" (its first card) or "SET:ID". */
+export function parseBack(back: string): { set: string; card: string } | null {
+	const b = back.trim();
+	if (!b) return null;
+	const at = b.indexOf(":");
+	if (at < 0) return { set: b, card: "" };
+	if (at === 0 || at === b.length - 1) return null;
+	return { set: b.slice(0, at), card: b.slice(at + 1) };
+}
+
+/** The set and card index of a back, or null when it names nothing there is. */
+export function resolveBack(
+	back: string,
+	sets: Pick<PlanSet, "name" | "cards">[],
+): { set: string; card: number } | null {
+	const b = parseBack(back);
+	if (!b) return null;
+	const set = sets.find((x) => x.name === b.set);
+	if (!set?.cards.length) return null;
+	const card = b.card ? set.cards.indexOf(b.card) : 0;
+	return card < 0 ? null : { set: set.name, card };
+}
+
+/**
+ * The sheets of one set, as the core plans them (core/sheetplan.zig): the
+ * cards in order, `cols * rows` a sheet, or one less with a reserved last
+ * cell (`last` other than "none"), which every sheet then has at
+ * `lastSlot`. For "card:ID" that card (`reserved`, its index, -1 when the
+ * set has none) is left out of the fronts.
+ */
+export function planSheets(
+	cards: number[],
+	ids: string[],
+	cols: number,
+	rows: number,
+	last: string,
+): { sheets: number[][]; per: number; lastSlot: number; reserved: number } {
+	const reserved = last.startsWith("card:")
+		? ids.indexOf(last.slice("card:".length))
+		: -1;
+	const fronts = cards.filter((c) => c !== reserved);
+	const per = cols * rows - (last === "none" ? 0 : 1);
+	const sheets: number[][] = [];
+	if (per > 0)
+		for (let i = 0; i < fronts.length; i += per)
+			sheets.push(fronts.slice(i, i + per));
+	return { sheets, per, lastSlot: cols * rows - 1, reserved };
+}
+
+/**
+ * Why sheets with this last cell cannot be made for `targets`, or "" when
+ * they can (the rules of `--sheet-last`).
+ */
+export function sheetLastProblem(
+	last: string,
+	back: string,
+	cols: number,
+	rows: number,
+	sets: PlanSet[],
+	targets: PlanTarget[],
+): string {
+	if (last === "none") return "";
+	if (cols * rows < 2)
+		return "a 1 x 1 sheet has no room for cards next to a kept last cell";
+	if (last === "back") {
+		if (!back.trim()) return "choose the back for the last cell";
+		const b = parseBack(back);
+		const set = b && sets.find((x) => x.name === b.set);
+		if (!b || !set) return `the back '${back}' is not a design of the project`;
+		if (!set.ok) return `the back's design ${set.label} has errors`;
+		if (!resolveBack(back, sets))
+			return b.card
+				? `${set.label} has no card '${b.card}'`
+				: `${set.label} has no cards`;
+	}
+	if (last.startsWith("card:")) {
+		const id = last.slice("card:".length);
+		for (const t of targets) {
+			const set = sets.find((x) => x.name === t.set);
+			if (set && !set.cards.includes(id))
+				return `${set.label} has no card '${id}'`;
+		}
+	}
+	return "";
+}
 
 /**
  * Path of sheet `n` (from 1) of a set inside the ZIP: `<set>.png`, or
@@ -478,7 +604,12 @@ export function planExport(
 		Partial<
 			Pick<
 				ExportSettings,
-				"sheetCols" | "sheetRows" | "pdfLayout" | "printBack"
+				| "sheetCols"
+				| "sheetRows"
+				| "sheetLast"
+				| "sheetBack"
+				| "pdfLayout"
+				| "printBack"
 			>
 		>,
 	project: string,
@@ -518,8 +649,31 @@ export function planExport(
 			? targets.filter((t) => t.set === back).map((t) => t.set)
 			: [];
 	const cards = targets.reduce((a, t) => a + t.cards.length, 0);
+	const last = cleanLast(s.sheetLast, "none");
+	const sheetBack = s.sheetBack ?? "";
+	// The back of the last cell is drawn in the other sets' sheets, not as
+	// sheets of its own (as on the command line).
+	const backSet = last === "back" ? parseBack(sheetBack)?.set : undefined;
+	const noSheet =
+		sheet && backSet && targets.some((t) => t.set !== backSet)
+			? targets.filter((t) => t.set === backSet).map((t) => t.set)
+			: [];
+	const sheetIssue = sheet
+		? sheetLastProblem(
+				last,
+				sheetBack,
+				cols,
+				rows,
+				sets,
+				targets.filter((t) => !noSheet.includes(t.set)),
+			)
+		: "";
 	const sheets = sheet
-		? targets.reduce((a, t) => a + sheetCount(t.cards.length, cols, rows), 0)
+		? targets.reduce((a, t) => {
+				if (noSheet.includes(t.set)) return a;
+				const ids = sets.find((x) => x.name === t.set)?.cards ?? [];
+				return a + planSheets(t.cards, ids, cols, rows, last).sheets.length;
+			}, 0)
 		: 0;
 	const files =
 		cards * imageFormats.length +
@@ -529,7 +683,12 @@ export function planExport(
 		s.scope === "all" ? `${project}.zip` : `${project}-${current}.zip`;
 	const zip = files !== 1;
 	if (!zip) {
-		const t = targets.find((x) => !noPdf.includes(x.set)) ?? targets[0];
+		const t =
+			targets.find(
+				(x) =>
+					!noPdf.includes(x.set) &&
+					!(sheet && !imageFormats.length && !pdf && noSheet.includes(x.set)),
+			) ?? targets[0];
 		const id = sets.find((x) => x.name === t.set)?.cards[t.cards[0]] ?? "";
 		if (imageFormats.length) fileName = `${id}.${extensions[imageFormats[0]]}`;
 		else if (sheet) fileName = `${project}-${t.set}.png`;
@@ -544,6 +703,8 @@ export function planExport(
 		noPdf,
 		sheet,
 		sheets,
+		noSheet,
+		sheetIssue,
 		cards,
 		files,
 		fileName,
@@ -961,6 +1122,7 @@ export function estimateSizes(
 		for (const t of plan.targets) {
 			if (!sample || !known) break;
 			if (f === "pdf" && plan.noPdf.includes(t.set)) continue;
+			if (f === "sheet" && plan.noSheet.includes(t.set)) continue;
 			const size = outputs.find((o) => o.set === t.set)?.size;
 			const n = t.cards.length;
 			const px = sample.w * sample.h;

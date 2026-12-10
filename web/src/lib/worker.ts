@@ -53,7 +53,7 @@ type Msg = { id: number } & (
 	| { op: "svg"; args: object }
 	| { op: "renderAll"; args: object; ids: string[] }
 	| { op: "checkCards"; set: string; date: string; now: string }
-	| { op: "scope"; set: string; path: string }
+	| { op: "scope"; set: string; path: string; component_preview?: object }
 	| {
 			op: "barcode";
 			format: string;
@@ -72,6 +72,7 @@ type Msg = { id: number } & (
 			card: number;
 			date: string;
 			now: string;
+			component_preview?: object;
 	  }
 	| {
 			op: "pdf";

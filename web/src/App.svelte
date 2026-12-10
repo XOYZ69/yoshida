@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { unzipSync, zipSync } from "fflate";
-	import { onMount, setContext } from "svelte";
+	import { onMount, setContext, tick } from "svelte";
 	import type { GotoTarget } from "./lib/builder/complete";
 	import Inspector from "./lib/builder/Inspector.svelte";
 	import LayerTree from "./lib/builder/LayerTree.svelte";
@@ -72,24 +72,34 @@
 		stepLayer,
 		ungroupLayer,
 		uniqueId,
+		usesName,
 	} from "./lib/design";
 	import {
 		componentAround,
+		componentDetail,
 		componentLabel,
 		componentPath,
+		componentSummaries,
 		detached,
 		expandIncludes,
+		extractPlan,
+		freePrefix,
 		includeBlocker,
 		includedPaths,
 		includeOf,
 		includersOf,
-		isComponentFile,
+		newComponent,
 		type ReadText,
+		renameArgEverywhere,
+		sharedNeeds,
 		splitIncludes,
 	} from "./lib/components";
+	import ComponentsWindow from "./lib/components/ComponentsWindow.svelte";
 	import { type LayerTag, layerTags, tagLabels } from "./lib/tags";
 	import {
 		type CheckResult,
+		type ComponentPreview,
+		componentSetName,
 		type CoreLimits,
 		type Diagnostic,
 		Engine,
@@ -231,7 +241,8 @@
 		planExport,
 		setJpegDpi,
 		setMaxSide,
-		sheetCount,
+		planSheets,
+		resolveBack,
 		sheetPath,
 		withCardSizes,
 	} from "./lib/exportPlan";
@@ -249,6 +260,7 @@
 	import MenuHost from "./lib/ui/MenuHost.svelte";
 	import {
 		askText,
+		askTextChecks,
 		chooseAction,
 		confirmAction,
 		type MenuItem,
@@ -385,11 +397,22 @@
 		},
 		eval: (path, src) =>
 			currentSet
-				? engine.eval(currentSet.name, path, src, cardIndex, renderClock())
+				? engine.eval(
+						currentSet.name,
+						path,
+						src,
+						cardIndex,
+						renderClock(),
+						previewArgs().component_preview,
+					)
 				: Promise.resolve(null),
 		scope: (path) =>
 			currentSet
-				? engine.scope(currentSet.name, path)
+				? engine.scope(
+						currentSet.name,
+						path,
+						previewArgs().component_preview,
+					)
 				: Promise.resolve(null),
 		design: () => doc,
 		extract: (next, path, text) =>
@@ -548,7 +571,81 @@
 		),
 	);
 	const sets = $derived(check?.project.sets ?? []);
-	const currentSet = $derived(sets.find((s) => s.name === setName));
+	const readText: ReadText = (p) => {
+		const d = files.get(p);
+		return d ? textOf(d) : undefined;
+	};
+
+	// Components on their own: the set "component:<path>" shows a component
+	// file alone, on an empty card (see editingComponent).
+	const componentInfos = $derived(check?.components ?? []);
+	/** The project's components, sorted by name, with their users. */
+	const componentRows = $derived(
+		componentSummaries(fileList, readText, componentInfos),
+	);
+	/** The component being edited on its own, or null for a design. */
+	const editingComponent = $derived(
+		setName.startsWith("component:") ? setName.slice("component:".length) : null,
+	);
+	// Preview size and values of each component, per project, in this browser.
+	const previewKey = "yoshida.componentPreview";
+	let previewPrefs = $state<Record<string, ComponentPreview>>(
+		loadPref(previewKey, {} as Record<string, ComponentPreview>),
+	);
+	const previewSlot = (path: string) => `${projectId ?? projectName}|${path}`;
+	/** The canvas of the first design that includes the component, else 750 × 1050. */
+	function hostCanvas(path: string): { width: number; height: number } {
+		for (const s of sets) {
+			const t = readText(s.design);
+			if (!t) continue;
+			try {
+				const d = JSON.parse(t);
+				if (!isObj(d) || !includedPaths(d, readText).includes(path)) continue;
+				const w = literalNumber(getPath(d, ["canvas", "width"]));
+				const h = literalNumber(getPath(d, ["canvas", "height"]));
+				if (w && h) return { width: w, height: h };
+			} catch {
+				// A broken design is skipped.
+			}
+		}
+		return { width: 750, height: 1050 };
+	}
+	function previewOf(path: string): ComponentPreview {
+		const p = previewPrefs[previewSlot(path)];
+		return p ? $state.snapshot(p) : { ...hostCanvas(path), values: {} };
+	}
+	function setPreview(path: string, next: ComponentPreview) {
+		previewPrefs = { ...previewPrefs, [previewSlot(path)]: next };
+		savePref(previewKey, previewPrefs);
+		renderPreview();
+	}
+	/** The request field that shows the component being edited (nothing for a design). */
+	const previewArgs = (): { component_preview?: ComponentPreview } =>
+		editingComponent ? { component_preview: previewOf(editingComponent) } : {};
+	const componentSets = $derived(
+		componentInfos.map(
+			(c): SetInfo => ({
+				name: componentSetName(c.path),
+				design: c.path,
+				design_name: c.name,
+				group: "Components",
+				cards_file: null,
+				ok: c.ok,
+				params: c.params,
+				cards: [
+					{
+						id: "preview",
+						values:
+							previewPrefs[previewSlot(c.path)]?.values ?? {},
+					},
+				],
+			}),
+		),
+	);
+	const currentSet = $derived(
+		sets.find((s) => s.name === setName) ??
+			componentSets.find((s) => s.name === setName),
+	);
 	const currentCard = $derived(currentSet?.cards[cardIndex]);
 
 	// Card review (qa.json): the status of each card of the current set. An
@@ -668,10 +765,6 @@
 			? textOf(files.get(designPath)!)
 			: "",
 	);
-	const readText: ReadText = (p) => {
-		const d = files.get(p);
-		return d ? textOf(d) : undefined;
-	};
 	const rawParsed = $derived.by((): { doc: Obj | null; error: string } => {
 		if (!designPath) return { doc: null, error: "" };
 		try {
@@ -704,10 +797,6 @@
 		return { doc: expandIncludes(d, (p) => texts[p]), error: "" };
 	});
 	const doc = $derived(parsed.doc);
-	/** Component files of the project, for including one. */
-	const componentFiles = $derived(
-		fileList.filter((p) => isComponentFile(p, readText(p))),
-	);
 	/** The layer a problem belongs to: one of the design, or one inside an included component. */
 	function diagnosticLayer(d: Diagnostic): string | null {
 		if (!doc || !d.file) return null;
@@ -719,6 +808,10 @@
 	}
 	const canvasSize = $derived.by(() => {
 		if (image && imageSize) return imageSize;
+		if (editingComponent) {
+			const p = previewOf(editingComponent);
+			return { w: p.width, h: p.height };
+		}
 		const w =
 			literalNumber(getPath(doc ?? undefined, ["canvas", "width"])) ??
 			1000;
@@ -1458,19 +1551,23 @@
 	/**
 	 * Renames or moves files and folders and rewrites every reference to
 	 * them in designs and card data, as one undo step. Path templates that
-	 * may point at a moved file are listed first.
+	 * may point at a moved file are listed first. `edit` can change a moved
+	 * file's content in the same step. False when nothing was moved.
 	 */
-	async function movePaths(moves: [string, string][]) {
+	async function movePaths(
+		moves: [string, string][],
+		edit?: (to: string, data: Uint8Array) => Uint8Array,
+	): Promise<boolean> {
 		const renames = new Map<string, string>();
 		for (const [from, to] of moves) {
 			for (const p of pathsUnder(files, from))
 				renames.set(p, to + p.slice(from.length));
 		}
-		if (!renames.size) return;
+		if (!renames.size) return false;
 		for (const [from, to] of renames)
 			if (files.has(to) && !renames.has(to)) {
 				status = `Not moved: '${to}' already exists.`;
-				return;
+				return false;
 			}
 		const refs = findRefs(files, [...renames.keys()]);
 		const templates = [
@@ -1489,7 +1586,7 @@
 				message: `These path templates may use ${renames.size === 1 ? "this file" : "these files"} and cannot be updated automatically:\n${templates.slice(0, 6).join("\n")}${templates.length > 6 ? `\n… and ${templates.length - 6} more` : ""}\nCards that build this path will show a missing file until you fix the template or the name.`,
 				confirm: "Move anyway",
 			});
-			if (!ok) return;
+			if (!ok) return false;
 		}
 		const rewritten = rewriteRefs(files, renames);
 		const changes: Snapshot = [];
@@ -1497,10 +1594,8 @@
 			if (!renames.has(path)) changes.push({ path, data });
 		for (const [from, to] of renames) {
 			changes.push({ path: from, data: null });
-			changes.push({
-				path: to,
-				data: rewritten.get(from) ?? files.get(from)!,
-			});
+			const data = rewritten.get(from) ?? files.get(from)!;
+			changes.push({ path: to, data: edit ? edit(to, data) : data });
 		}
 		recordMany(changes.map((c) => snap(c.path)));
 		await writeFiles(changes);
@@ -1511,6 +1606,7 @@
 			filesSelected = renames.get(filesSelected)!;
 		filesHighlight = [...renames.values()][0];
 		status = `Moved ${renames.size} file${renames.size === 1 ? "" : "s"}${n ? `; updated references in ${new Set([...refs.values()].flatMap((r) => [...r.files.keys()])).size} file(s)` : ""}.`;
+		return true;
 	}
 
 	async function deletePath(path: string) {
@@ -1614,12 +1710,23 @@
 
 	let fontsTarget = $state<FontsTarget | null>(null);
 
-	/** The design's own functions, for the Functions window. */
+	/**
+	 * The design's functions, for the Functions window: its own, then those
+	 * of the definitions files it imports and of the components it includes
+	 * (read only, with the file they come from).
+	 */
 	const designFunctions = $derived.by(() => {
-		const fns = doc && isObj(doc.functions) ? doc.functions : {};
-		return Object.entries(fns)
-			.filter(([, f]) => isObj(f))
-			.map(([name, f]) => {
+		const out: {
+			name: string;
+			args: string;
+			expr: string;
+			note?: string;
+			source?: string;
+		}[] = [];
+		const add = (fns: unknown, source?: string) => {
+			if (!isObj(fns)) return;
+			for (const [name, f] of Object.entries(fns)) {
+				if (!isObj(f) || out.some((o) => o.name === name)) continue;
 				const fn = f as { args?: unknown; expr?: unknown; note?: unknown };
 				const args = isObj(fn.args)
 					? Object.entries(fn.args)
@@ -1627,8 +1734,26 @@
 							.join(", ")
 					: "";
 				const note = typeof fn.note === "string" ? fn.note : undefined;
-				return { name, args, expr: String(fn.expr ?? ""), note };
-			});
+				out.push({ name, args, expr: String(fn.expr ?? ""), note, source });
+			}
+		};
+		const raw = rawParsed.doc;
+		add(raw?.functions);
+		const shared = [
+			...(Array.isArray(raw?.import)
+				? (raw.import as Json[]).filter((x): x is string => typeof x === "string")
+				: []),
+			...(raw ? includedPaths(raw, readText) : []),
+		];
+		for (const p of shared) {
+			try {
+				const d = JSON.parse(readText(p) ?? "");
+				if (isObj(d)) add(d.functions, p);
+			} catch {
+				// A broken file is reported by the core.
+			}
+		}
+		return out;
 	});
 
 	/** The selected text layer, for the Fonts window's preview and "use". */
@@ -2124,7 +2249,12 @@
 			check = await engine.check();
 			loadStep(2);
 			const s = check.project.sets;
-			if (!s.find((x) => x.name === setName)) {
+			const comp = setName.startsWith("component:")
+				? (check.components ?? []).some(
+						(c) => componentSetName(c.path) === setName,
+					)
+				: false;
+			if (!comp && !s.find((x) => x.name === setName)) {
 				setName = s[0]?.name ?? "";
 				cardIndex = 0;
 			}
@@ -2192,6 +2322,7 @@
 			format: "rgba",
 			layout: true,
 			scale,
+			...previewArgs(),
 		});
 		renderMs = Math.round(performance.now() - t0);
 		renderScale = scale;
@@ -2530,7 +2661,7 @@
 			pinTarget = null;
 			qaKeysOpen = false;
 			qaOverviewOpen = false;
-		} else if (!currentCard) return false;
+		} else if (!currentCard || editingComponent) return false;
 		else if (k === "j") stepCard(1);
 		else if (k === "k") stepCard(-1);
 		else if (k === "]") stepSet(1);
@@ -2589,11 +2720,26 @@
 		editCards({ op: "rename", index: cardIndex, id });
 	}
 
-	/** Renames a param in the design and in every card file of its sets. */
+	/**
+	 * Renames a param in the design and in every card file of its sets. A
+	 * component's param is renamed in the args of every group that includes
+	 * it instead. Components that declare a param of that name keep theirs.
+	 */
 	function renameParamEverywhere(from: string, to: string) {
 		if (!designPath || !doc) return;
+		const shadowed = (path: string) => {
+			try {
+				const c = JSON.parse(readText(path) ?? "");
+				return isObj(c) && isObj(c.params) && from in c.params;
+			} catch {
+				return false;
+			}
+		};
+		const args = editingComponent
+			? renameArgEverywhere(fileList, readText, editingComponent, from, to)
+			: new Map<string, Obj>();
 		editDesignAndCards(
-			(d) => renameParam(d, from, to),
+			(d) => renameParam(d, from, to, shadowed),
 			(path, text) =>
 				renameParamInCards(
 					path,
@@ -2603,6 +2749,7 @@
 					{ parse: parseCsv, write: writeCsv },
 					formatJson,
 				),
+			args,
 		);
 	}
 
@@ -2650,6 +2797,7 @@
 	function editDesignAndCards(
 		design: (d: Obj) => void,
 		cards: (path: string, text: string) => string,
+		others: Map<string, Obj> = new Map(),
 	) {
 		if (!designPath || !doc) return;
 		const next = clone(doc);
@@ -2658,6 +2806,9 @@
 			path: c.path,
 			data: bytesOf(c.text),
 		}));
+		for (const [path, d] of others)
+			if (!changes.some((c) => c.path === path))
+				changes.push({ path, data: bytesOf(formatJson(d)) });
 		for (const s of sets) {
 			if (
 				s.design !== designPath ||
@@ -2914,52 +3065,275 @@
 
 	// ---------------------------------------------------------------- components
 
-	/** Moves a group's layers into a new component file that the group then includes. */
-	async function createComponent(id: string) {
-		if (!doc) return;
-		const g = findLayer(doc, id);
-		if (!isGroup(g) || includeOf(g)) return;
-		const name = await askText({
-			title: "Create component",
-			message:
-				"The layers of this group move into a component file that other designs can include too. Changing them later changes every design that uses the component.",
-			value: id.replace(/_/g, " "),
-			confirm: "Create component",
-			validate: (v) => (v.trim() ? "" : "Give the component a name."),
-		}).catch(() => null);
-		if (!name?.trim() || !doc) return;
-		const path = componentPath(name, (p) => files.has(p));
-		const next = clone(doc);
-		const ng = findLayer(next, id);
-		if (!isGroup(ng)) return;
-		const layers = ng.layers ?? [];
-		delete ng.layers;
-		ng.include = path;
-		ng.layers = layers;
-		writeDoc(next, "", { path, name: name.trim() });
-		status = `Component '${name.trim()}' saved as ${path}.`;
+	/** Value of the "New component…" and "Manage components…" rows in the DESIGN picker. */
+	const newComponentOption = "\u0000new-component";
+	const manageComponentsOption = "\u0000manage-components";
+	/** The Components window is open. */
+	let componentsOpen = $state(false);
+
+	/**
+	 * Shows a component on its own. One that uses names of the design that
+	 * includes it cannot be drawn alone: then the first design that includes
+	 * it opens, with the including group selected.
+	 */
+	async function openComponent(path: string) {
+		const info = componentInfos.find((c) => c.path === path);
+		mode = "build";
+		if (info && !info.ok) {
+			const host = sets.find((s) => {
+				try {
+					const d = JSON.parse(readText(s.design) ?? "");
+					return isObj(d) && includedPaths(d, readText).includes(path);
+				} catch {
+					return false;
+				}
+			});
+			if (host) {
+				setName = host.name;
+				cardIndex = 0;
+				leftTab = "layers";
+				await renderPreview();
+				await tick();
+				const g = doc
+					? layersOf(doc).find(
+							(l) => includeOf(l) === path && Array.isArray(l.layers),
+						)
+					: undefined;
+				selectedLayers = g ? [String(g.id)] : [];
+				status =
+					"This component uses names of the design that includes it; add params to edit it on its own.";
+				return;
+			}
+		}
+		track("feature", "component.edit");
+		setName = componentSetName(path);
+		cardIndex = 0;
+		selectedLayers = [];
+		leftTab = "layers";
+		await renderPreview();
 	}
 
-	/** Includes a component: in the empty group `into`, or as a new group above the selection. */
+	/** Asks for a name and makes an empty component file, then opens it. */
+	async function newComponentFile() {
+		const name = (
+			await askText({
+				title: "New component",
+				message:
+					"A file of layers that several designs can include. It opens on its own, so you can add layers and params.",
+				value: "New component",
+				confirm: "Create component",
+				validate: (v) => (v.trim() ? "" : "Give the component a name."),
+			})
+		)?.trim();
+		if (!name) return;
+		track("feature", "component.new");
+		const path = componentPath(name, (p) => files.has(p));
+		recordMany([snap(path)]);
+		await writeFiles([
+			{ path, data: bytesOf(formatJson(newComponent(name))) },
+		]);
+		await openComponent(path);
+		status = `Component '${name}' saved as ${path}.`;
+	}
+
+	/** Loop index names of the repeated groups around a layer, and of its own repeat. */
+	function loopNames(d: Obj, id: string): string[] {
+		const out: string[] = [];
+		for (const a of [...ancestorsOf(d, id).reverse(), id]) {
+			const l = findLayer(d, a);
+			const rep = isObj(l?.repeat) ? (l!.repeat as Obj) : null;
+			if (rep) out.push(String(rep.index ?? "i"));
+		}
+		return out;
+	}
+
+	/**
+	 * Moves a group's layers (or several selected layers, grouped first)
+	 * into a new component file that the group then includes. Names of the
+	 * design that the layers use can become params of the component, passed
+	 * on by the group's args, so the card stays the same.
+	 */
+	async function extractComponent(ids: string[]) {
+		if (!doc || !ids.length) return;
+		const next = clone(doc);
+		let id: string | null = ids.length === 1 ? ids[0] : null;
+		const one = id ? findLayer(next, id) : undefined;
+		if (!id || !isGroup(one) || includeOf(one)) {
+			id = groupLayers(next, ids);
+			if (!id) return;
+		}
+		const g = findLayer(next, id);
+		if (!isGroup(g) || !childrenOf(g).length) return;
+		const plan = extractPlan(g, next, loopNames(next, id), usesName);
+		const answer = await askTextChecks({
+			title: "Extract to component",
+			message:
+				"The layers move into a component file that other designs can include too. Changing them later changes every design that uses the component.",
+			value: id.replace(/_/g, " "),
+			confirm: "Extract",
+			validate: (v) => (v.trim() ? "" : "Give the component a name."),
+			checksTitle: "Make these into component params",
+			checks: plan.map((c) => ({
+				label: c.name,
+				detail: c.detail,
+				checked: c.checked,
+			})),
+		});
+		if (!answer || !doc) return;
+		const name = answer.value.trim();
+		track("feature", "component.extract");
+		const path = componentPath(name, (p) => files.has(p));
+		const picked = plan.filter((_, i) => answer.checked[i]);
+		const layers = g.layers ?? [];
+		const needs = sharedNeeds(layers as Json[], next, usesName);
+		delete g.layers;
+		g.include = path;
+		if (picked.length)
+			g.args = Object.fromEntries(picked.map((c) => [c.name, c.name]));
+		g.layers = layers;
+		const changes = docChanges(next, { path, name });
+		// The new component file gets its params.
+		for (const c of changes)
+			if (c.path === path) {
+				const comp = JSON.parse(c.text) as Obj;
+				const out: Obj = { format: comp.format ?? 1, name };
+				if (picked.length)
+					out.params = Object.fromEntries(
+						picked.map((p) => [p.name, p.decl]),
+					);
+				// Fonts and functions of the design it uses come along, so it
+				// works on its own too; in the design its own still win.
+				if (Object.keys(needs.functions).length) out.functions = needs.functions;
+				if (Object.keys(needs.fonts).length) out.fonts = needs.fonts;
+				for (const [k, v] of Object.entries(comp))
+					if (!(k in out)) out[k] = v;
+				c.text = formatJson(out);
+			}
+		recordMany(changes.map((c) => snap(c.path)));
+		selectedLayers = [id];
+		leftTab = "layers";
+		status = `Component '${name}' saved as ${path}.`;
+		await writeFiles(
+			changes.map((c) => ({ path: c.path, data: bytesOf(c.text) })),
+		);
+	}
+
+	/** What the core knows about a component file (its params), if anything. */
+	function componentInfo(path: string) {
+		return componentInfos.find((c) => c.path === path);
+	}
+
+	/**
+	 * Includes a component: in the empty group `into`, or as a new group
+	 * above the selection. A component that is already in the design gets an
+	 * `id_prefix`, so its layer ids stay unique.
+	 */
 	function includeComponent(path: string, into: string | null) {
 		if (!doc) return;
+		if (path === editingComponent) return;
+		track("feature", "component.include");
+		const base = componentLabel(path).replace(/[^A-Za-z0-9_]+/g, "_");
+		const stem = identRe.test(base) ? base : "component";
+		const id = into ?? (findLayer(doc, stem) ? uniqueId(doc, `${stem}_`) : stem);
+		const prefix = includeBlocker(doc, path, readText)
+			? freePrefix(doc, path, readText, id)
+			: null;
+		const required = (componentInfo(path)?.params ?? []).some(
+			(p) => p.required,
+		);
 		if (into) {
 			editDoc((d) => {
 				const g = findLayer(d, into);
 				if (!isGroup(g)) return;
 				delete g.layers;
 				g.include = path;
+				if (prefix) g.id_prefix = prefix;
 			});
-			selectedLayers = [into];
-			return;
+		} else {
+			const layer: Obj = { id, type: "group", include: path };
+			if (prefix) layer.id_prefix = prefix;
+			editDoc((d) => insertLayer(d, layer, selectedLayer));
 		}
-		const base = componentLabel(path).replace(/[^A-Za-z0-9_]+/g, "_");
-		const stem = identRe.test(base) ? base : "component";
-		const id = findLayer(doc, stem) ? uniqueId(doc, `${stem}_`) : stem;
-		const layer: Obj = { id, type: "group", include: path };
-		editDoc((d) => insertLayer(d, layer, selectedLayer));
 		selectedLayers = [id];
 		leftTab = "layers";
+		mode = "build";
+		if (required) inspectorFocus = { key: "args", n: ++gotoCount };
+		if (prefix)
+			status = `Included ${componentLabel(path)} again, with id_prefix '${prefix}'.`;
+	}
+
+	/** Renames a component (its `name`) and moves its file to match, as one undo step. */
+	async function renameComponent(path: string) {
+		const row = componentRows.find((r) => r.path === path);
+		const old = row?.name ?? componentLabel(path);
+		const name = (
+			await askText({
+				title: `Rename component '${old}'`,
+				message:
+					"The file moves to match the name, and every design that includes it follows.",
+				value: old,
+				confirm: "Rename",
+				validate: (v) => (v.trim() ? "" : "Give the component a name."),
+			})
+		)?.trim();
+		if (!name || name === old) return;
+		const named = (data: Uint8Array) => {
+			try {
+				const c = JSON.parse(textOf(data));
+				if (!isObj(c)) return data;
+				return bytesOf(formatJson({ ...c, name }));
+			} catch {
+				return data;
+			}
+		};
+		const wanted = componentPath(name, (p) => p !== path && files.has(p));
+		const to = join(dirOf(path), baseOf(wanted));
+		const wasOpen = editingComponent === path;
+		if (to === path) {
+			const data = files.get(path);
+			if (!data) return;
+			recordMany([snap(path)]);
+			await writeFiles([{ path, data: named(data) }]);
+		} else {
+			if (!(await movePaths([[path, to]], (p, d) => (p === to ? named(d) : d))))
+				return;
+			if (wasOpen) {
+				setName = componentSetName(to);
+				await renderPreview();
+			}
+		}
+		status = `Component renamed to '${name}'${to === path ? "" : ` (${to})`}.`;
+	}
+
+	/** Deletes a component file, after saying which files include it. */
+	async function deleteComponent(path: string) {
+		const users = includersOf(path, fileList, readText);
+		const ok = await confirmAction({
+			title: `Delete component '${componentRows.find((r) => r.path === path)?.name ?? componentLabel(path)}'?`,
+			message: users.length
+				? `Included by ${users.join(", ")}. Their groups will show error 1201 (missing file). Undo brings it back.`
+				: "No file includes it. Undo brings it back.",
+			confirm: "Delete",
+			danger: true,
+		});
+		if (!ok) return;
+		const wasOpen = editingComponent === path;
+		const changes: Snapshot = [{ path, data: null }];
+		recordMany(changes.map((c) => snap(c.path)));
+		await writeFiles(changes);
+		if (wasOpen) {
+			setName = sets[0]?.name ?? "";
+			await renderPreview();
+		}
+		status = `Deleted ${path}.`;
+	}
+
+	/** Shows a file in the Files tab. */
+	function showInFiles(path: string) {
+		mode = "build";
+		leftTab = "files";
+		filesSelected = path;
+		filesHighlight = path;
 	}
 
 	/** The group keeps a copy of the component's layers and no longer follows the file. */
@@ -2974,23 +3348,45 @@
 	function componentMenu(x: number, y: number, into: string | null = null) {
 		if (!doc) return;
 		const items: MenuItem[] = [{ heading: "Include a component" }];
-		for (const p of componentFiles) {
-			const why = includeBlocker(doc, p, readText);
+		for (const r of componentRows) {
+			const p = r.path;
+			let why = p === editingComponent ? "the component being edited" : "";
+			if (!why) {
+				why = includeBlocker(doc, p, readText);
+				// Already in the design: it fits again with an id_prefix.
+				if (why && freePrefix(doc, p, readText, "x")) why = "";
+			}
+			const again = !why && includeBlocker(doc, p, readText) !== "";
 			items.push({
-				label: componentLabel(p),
+				label: r.name,
 				icon: "component",
-				detail: why || dirOf(p),
+				detail:
+					why ||
+					`${componentDetail(r)}${again ? " · again, with an id_prefix" : ""}`,
 				disabled: !!why,
 				action: () => includeComponent(p, into),
 			});
 		}
-		if (!componentFiles.length)
+		if (!componentRows.length)
 			items.push({
 				label: "No components yet",
-				detail: "right-click a group, Create component",
+				detail: "right-click a group, Extract to component",
 				disabled: true,
 				action: () => {},
 			});
+		items.push(
+			{ separator: true },
+			{
+				label: "New component…",
+				icon: "plus",
+				action: () => newComponentFile(),
+			},
+			{
+				label: "Manage components…",
+				icon: "component",
+				action: () => (componentsOpen = true),
+			},
+		);
 		openMenu(x, y, items);
 	}
 
@@ -3172,6 +3568,13 @@
 				action: ungroupSelected,
 			},
 		);
+		if (ids.length > 1)
+			items.push({
+				label: "Extract to component…",
+				icon: "component",
+				detail: "groups them first",
+				action: () => extractComponent(ids),
+			});
 		if (one) {
 			const at = parentOf(doc, one);
 			items.push(
@@ -3201,6 +3604,12 @@
 			if (inc)
 				items.push(
 					{
+						label: "Edit component",
+						icon: "component",
+						detail: "on its own",
+						action: () => openComponent(inc),
+					},
+					{
 						label: "Detach from component",
 						icon: "ungroup",
 						detail: "keeps a copy here",
@@ -3214,10 +3623,10 @@
 				);
 			else if (childrenOf(l).length)
 				items.push({
-					label: "Create component…",
+					label: "Extract to component…",
 					icon: "component",
 					detail: "share with other designs",
-					action: () => createComponent(one),
+					action: () => extractComponent([one]),
 				});
 			else
 				items.push({
@@ -3405,6 +3814,9 @@
 				return "text";
 			case "polygon":
 				return isObj(l.shape) ? "box" : hasPointRun(l) ? "outline" : "polygon";
+			case "path":
+				// Without a box the path data holds canvas coordinates.
+				return isObj(l.box) ? "box" : "none";
 			case "qr":
 				return "aspect";
 			case "barcode": {
@@ -3521,6 +3933,7 @@
 			preview: true,
 			format: "rgba" as const,
 			scale: wantedScale,
+			...previewArgs(),
 		};
 		const above = layersAbove(ids);
 		try {
@@ -3608,6 +4021,7 @@
 					format: "rgba",
 					layout: true,
 					scale,
+					...previewArgs(),
 				});
 				if (liveToken !== token) break;
 				if (r.width) showPicture(r, scale);
@@ -4355,6 +4769,8 @@
 			ok: x.ok,
 			cards: x.cards.map((c) => c.id),
 			canvas: exportCanvases[x.name] ?? null,
+			sheet: x.sheet ?? null,
+			back: x.back ?? null,
 		})),
 	);
 
@@ -4697,6 +5113,7 @@
 					if (!info) continue;
 					for (const f of remote) {
 						if (stop) return cancelled();
+						if (f === "sheet" && plan.noSheet.includes(t.set)) continue;
 						const req = {
 							set: t.set,
 							...clock,
@@ -4709,7 +5126,16 @@
 							scale: scaleOf(t.set),
 							...(f === "png" ? { compression: st.pngCompression } : {}),
 							...(f === "sheet"
-								? { sheet: { cols: st.sheetCols, rows: st.sheetRows } }
+								? {
+										sheet: {
+											cols: st.sheetCols,
+											rows: st.sheetRows,
+											last: st.sheetLast,
+										},
+										...(st.sheetLast === "back" && st.sheetBack
+											? { back: st.sheetBack }
+											: {}),
+									}
 								: {}),
 							...(f === "pdf"
 								? {
@@ -4869,41 +5295,70 @@
 								`${misfits} card(s) of '${info.design_name}' are not the size of the first one: centred on their place and cut to it`,
 							);
 					}
-					if (localSheet) {
-						const many =
-							sheetCount(t.cards.length, st.sheetCols, st.sheetRows) > 1;
-						let n = 0;
-						let open = false;
-						const close = async () => {
+					if (localSheet && plan.noSheet.includes(t.set)) {
+						// The back of the other sets' sheets: no sheets of its own.
+						for (const _ of t.cards) tick();
+					} else if (localSheet) {
+						// Each sheet takes its fronts in order, then the kept last
+						// cell (core/sheetplan.zig): the back, a card of the set, or
+						// nothing for blank.
+						const last = st.sheetLast;
+						const layout = planSheets(
+							t.cards,
+							info.cards.map((c) => c.id),
+							st.sheetCols,
+							st.sheetRows,
+							last,
+						);
+						const back =
+							last === "back"
+								? resolveBack(st.sheetBack, planSets)
+								: null;
+						const many = layout.sheets.length > 1;
+						const lastNote =
+							last === "none"
+								? ""
+								: `, last cell ${last === "back" ? `back ${st.sheetBack}` : last}`;
+						for (const [k, fronts] of layout.sheets.entries()) {
+							await engine.sheetBegin(st.sheetCols, st.sheetRows);
+							for (const i of fronts) {
+								const r = await engine.sheetCard({
+									set: t.set,
+									card: i,
+									...clock,
+									scale,
+								});
+								if (stop) {
+									await engine.sheetFinish();
+									return cancelled();
+								}
+								diagnostics.push(...r.diagnostics);
+								tick();
+							}
+							const extra = back
+								? back
+								: layout.reserved >= 0
+									? { set: t.set, card: layout.reserved }
+									: null;
+							if (extra) {
+								const r = await engine.sheetCard({
+									...extra,
+									...clock,
+									scale,
+									slot: layout.lastSlot,
+								});
+								diagnostics.push(...r.diagnostics);
+							}
 							const r = await engine.sheetFinish();
-							open = false;
-							if (!r.bin.length) return;
-							n++;
-							out[sheetPath(t.set, n, many)] = r.bin;
+							if (!r.bin.length) continue;
+							out[sheetPath(t.set, k + 1, many)] = r.bin;
 							run.log(
-								`Sheet ${n} of '${info.design_name}': ${r.cards} card(s), ${r.width} × ${r.height} px`,
+								`Sheet ${k + 1} of '${info.design_name}': ${r.cards} card(s)${lastNote}, ${r.width} × ${r.height} px`,
 							);
-						};
-						for (const i of t.cards) {
-							if (!open) {
-								await engine.sheetBegin(st.sheetCols, st.sheetRows);
-								open = true;
-							}
-							const r = await engine.sheetCard({
-								set: t.set,
-								card: i,
-								...clock,
-								scale,
-							});
-							if (stop) {
-								await engine.sheetFinish();
-								return cancelled();
-							}
-							diagnostics.push(...r.diagnostics);
-							tick();
-							if (r.full) await close();
 						}
-						if (open) await close();
+						// The reserved card is not drawn as a front.
+						if (layout.reserved >= 0 && t.cards.includes(layout.reserved))
+							tick();
 					}
 				}
 				if (area === 1 && localPng && passes === 1)
@@ -4964,6 +5419,7 @@
 		qr: "QR code",
 		barcode: "Barcode / QR",
 		polygon: "Polygon",
+		path: "Path",
 	};
 </script>
 
@@ -4985,15 +5441,23 @@
 			caption="Design"
 			label="Design file"
 			title="The design (card layout) being edited, with its card set"
-			searchable={sets.length > 4}
+			searchable={sets.length + componentRows.length > 4}
 			options={[
 				...groupSets(sets).map((s) => ({
 					value: s.name,
 					label: s.design_name,
 					group: sets.some((o) => o.group !== sets[0].group)
 						? s.group
-						: undefined,
+						: componentRows.length
+							? "Designs"
+							: undefined,
 					detail: `${s.cards.length} card${s.cards.length === 1 ? "" : "s"} · ${s.cards_file ?? s.name}`,
+				})),
+				...componentRows.map((c) => ({
+					value: componentSetName(c.path),
+					label: c.name,
+					group: "Components",
+					detail: componentDetail(c),
 				})),
 				{
 					value: newDesignOption,
@@ -5002,10 +5466,34 @@
 					action: true,
 					divider: true,
 				},
+				{
+					value: newComponentOption,
+					label: "New component…",
+					detail: "layers to share between designs",
+					action: true,
+				},
+				{
+					value: manageComponentsOption,
+					label: "Manage components…",
+					detail: "rename, duplicate, delete",
+					action: true,
+				},
 			]}
 			onchange={(v) => {
 				if (v === newDesignOption) {
 					newDesign();
+					return;
+				}
+				if (v === newComponentOption) {
+					newComponentFile();
+					return;
+				}
+				if (v === manageComponentsOption) {
+					componentsOpen = true;
+					return;
+				}
+				if (v.startsWith("component:")) {
+					openComponent(v.slice("component:".length));
 					return;
 				}
 				setName = v;
@@ -5020,7 +5508,7 @@
 			qa={qaStatuses}
 			onbrowse={() => (browsing = true)}
 			index={cardIndex}
-			disabled={!currentSet?.cards.length}
+			disabled={!currentSet?.cards.length || !!editingComponent}
 			onpick={(i) => {
 				cardIndex = i;
 				cardIdError = "";
@@ -5085,10 +5573,13 @@
 		onupload={uploadTo}
 		onduplicate={duplicateFile}
 		ondropfiles={(list, folder) => importFiles(list, folder)}
+		oneditcomponent={openComponent}
+		onrenamecomponent={renameComponent}
 	/>
 	{#if mode === "build" && filesSelected && files.has(filesSelected)}
 		{@const f = filesSelected}
 		{@const n = fileUses.get(f) ?? 0}
+		{@const crow = componentRows.find((r) => r.path === f)}
 		<div class="file-info">
 			<div class="file-name mono" title={f}>{f}</div>
 			{#if fontFaces[f]}
@@ -5124,7 +5615,17 @@
 						>used by {n} file{n === 1 ? "" : "s"}</span
 					>{/if}
 			</div>
+			{#if crow}
+				<div class="muted small file-details component-info">
+					Component <b>{crow.name}</b> · <span>{componentDetail(crow)}</span>{#if !crow.standalone}{" · "}<span
+							title="It uses names of the design that includes it">needs host</span
+						>{/if}
+				</div>
+			{/if}
 			<div class="row-btns">
+				{#if crow}<button onclick={() => openComponent(f)}
+						title="Edit the component on its own">Edit component</button
+					>{/if}
 				<button
 					onclick={() => copyPath(f)}
 					title="Copy the path, for use in a field">Copy path</button
@@ -5138,6 +5639,63 @@
 					>{/if}
 			</div>
 		</div>
+	{/if}
+{/snippet}
+
+{#snippet componentPreview(path: string)}
+	{@const pv = previewOf(path)}
+	<div class="cards component-preview">
+		<div class="cards-head">
+			<span>Preview of <b>{currentSet?.design_name}</b></span>
+			<button
+				class="mini"
+				disabled={!Object.keys(pv.values).length}
+				onclick={() => setPreview(path, { ...pv, values: {} })}
+				title="Use the default of every param again">Defaults</button
+			>
+		</div>
+		<p class="muted small">
+			Values to see the component with. They are kept in this browser, not in
+			the project; an empty field uses the param's default.
+		</p>
+		<div class="preview-size">
+			<span>Preview size</span>
+			{#each ["width", "height"] as const as k}
+				<input
+					type="number"
+					min="1"
+					max="10000"
+					aria-label="Preview {k}"
+					value={pv[k]}
+					onchange={(e) => {
+						const n = Math.round(Number(e.currentTarget.value));
+						if (n >= 1 && n <= 10000) setPreview(path, { ...pv, [k]: n });
+						else e.currentTarget.value = String(pv[k]);
+					}}
+				/>{#if k === "width"}<span aria-hidden="true">×</span>{/if}
+			{/each}
+			<span class="muted">px</span>
+		</div>
+	</div>
+	{#if currentSet?.params.length}
+		<CardForm
+			params={currentSet.params}
+			card={currentCard}
+			editable
+			{imageFiles}
+			upload={uploadImage}
+			onchange={(name, value) => {
+				const values = { ...pv.values };
+				if (value === undefined) delete values[name];
+				else values[name] = value;
+				setPreview(path, { ...pv, values });
+			}}
+		/>
+	{:else}
+		<p class="muted pad">
+			This component has no params yet. Add them in the Params tab; each
+			include then gives their values with args.
+		</p>
 	{/if}
 {/snippet}
 
@@ -5255,7 +5813,7 @@
 					{#if cardIdError}<p class="err">{cardIdError}</p>{/if}
 				{/if}
 			{/if}
-			{#if currentCard}
+			{#if currentCard && !editingComponent}
 				<QaControl
 					status={qaStatuses[cardIndex] ?? "unreviewed"}
 					entry={qaEntry}
@@ -5378,11 +5936,11 @@
 						onclick={exportPng}
 						title="Export the card shown ({currentCard?.id ??
 							'none'}) as a PNG image, rendered in {hostWord()}"
-						disabled={!!busy || !currentSet?.ok || !currentCard}>PNG</button
+						disabled={!!busy || !currentSet?.ok || !currentCard || !!editingComponent}>PNG</button
 					>
 					<button
 						onclick={exportZip}
-						disabled={!!busy || !currentSet?.ok}
+						disabled={!!busy || !currentSet?.ok || !!editingComponent}
 						title="Export all {currentSet?.cards.length ??
 							0} cards of this design as PNG images in one ZIP{onServer
 							? ', rendered on the server'
@@ -5390,7 +5948,7 @@
 					>
 					<button
 						onclick={exportPdf}
-						disabled={!!busy || !currentSet?.ok}
+						disabled={!!busy || !currentSet?.ok || !!editingComponent}
 						title="Export all {currentSet?.cards.length ??
 							0} cards of this design in one PDF, one vector page per card, sharp at any zoom (with crop marks when the design has a bleed){onServer
 							? ', rendered on the server'
@@ -5399,7 +5957,7 @@
 					<button
 						bind:this={exportButton}
 						onclick={openExport}
-						disabled={!!busy || !sets.length}
+						disabled={!!busy || !sets.length || !!editingComponent}
 						aria-haspopup="dialog"
 						title="More formats and options: JPEG, WebP, SVG, vector PDF, 16-bit PNG, a higher resolution, crop marks, or every design at once"
 						>Export…</button
@@ -5519,6 +6077,8 @@
 						onrenameitemoption={renameItemOptionEverywhere}
 						focus={paramFocus}
 					/>
+				{:else if editingComponent && currentSet}
+					{@render componentPreview(editingComponent)}
 				{:else if currentSet}
 					{@render cardList()}
 					<CardForm
@@ -5685,7 +6245,10 @@
 						onopenfile={openFileInCode}
 						{componentUsers}
 						ondetach={detachComponent}
-						oncreatecomponent={createComponent}
+						oncreatecomponent={(id) => extractComponent([id])}
+						{componentInfo}
+						onopencomponent={openComponent}
+						component={!!editingComponent}
 						{diagnostics}
 						designFile={designPath ?? ""}
 						{editLayer}
@@ -5730,6 +6293,8 @@
 				</div>
 				{#if sidePanel === "files"}
 					{@render filesPanel()}
+				{:else if editingComponent && currentSet}
+					{@render componentPreview(editingComponent)}
 				{:else if currentSet}
 					<CardForm
 						params={currentSet.params}
@@ -5869,7 +6434,7 @@
 				focus={mode === "build" ? focus : null}
 				onclearfocus={() => (problemFocus = null)}
 				oncheckall={checkAllCards}
-				checkDisabled={!!busy || !currentSet?.ok}
+				checkDisabled={!!busy || !currentSet?.ok || !!editingComponent}
 				cardCount={currentSet?.cards.length ?? 0}
 			/>
 		</footer>
@@ -6045,6 +6610,27 @@
 		onclose={() => (fontsTarget = null)}
 	/>
 	{/key}
+{/if}
+
+{#if componentsOpen}
+	<ComponentsWindow
+		rows={componentRows}
+		current={editingComponent}
+		insertBlocker={(p) => {
+			if (!doc) return "no design open";
+			if (p === editingComponent) return "it is the component being edited";
+			const why = includeBlocker(doc, p, readText);
+			return why && !freePrefix(doc, p, readText, "x") ? why : "";
+		}}
+		onedit={(p) => openComponent(p)}
+		oninsert={(p) => includeComponent(p, null)}
+		onrename={renameComponent}
+		onduplicate={duplicateFile}
+		ondelete={deleteComponent}
+		onshow={showInFiles}
+		onnew={newComponentFile}
+		onclose={() => (componentsOpen = false)}
+	/>
 {/if}
 
 {#if telemetry.settingsOpen}
@@ -6723,6 +7309,18 @@
 	.card-tools {
 		display: flex;
 		gap: 4px;
+	}
+	.component-preview p {
+		margin: 0;
+	}
+	.preview-size {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 12px;
+	}
+	.preview-size input {
+		width: 72px;
 	}
 	.card-tools button {
 		min-width: 30px;

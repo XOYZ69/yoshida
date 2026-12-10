@@ -358,6 +358,60 @@ ok(
 	ok("sheet: stored grid is kept within 1 to 100", c.sheetCols === 1 && c.sheetRows === 100 && c.formats.join() === "sheet" && mod.cleanSettings({}).sheetCols === 10 && mod.cleanSettings({}).sheetRows === 7 && mod.cleanGrid("x", 4) === 4 && mod.cleanGrid(2.6, 4) === 3);
 }
 
+// Sheets with a kept last cell (--sheet-last): blank, back or a card of the set.
+{
+	const mod = await import("../src/lib/exportPlan.ts");
+	const sets = [
+		{ name: "numbers", label: "Numbers", ok: true, cards: Array.from({ length: 40 }, (_, i) => `n${i}`), sheet: { cols: 10, rows: 7, last: "back" }, back: "back" },
+		{ name: "back", label: "Back", ok: true, cards: ["red", "blue"] },
+		{ name: "empty", label: "Empty", ok: true, cards: [] },
+		{ name: "broken", label: "Broken", ok: false, cards: ["x"] },
+	];
+	const plan = (over, current = "numbers", card = 0) =>
+		mod.planExport({ scope: "design", formats: ["sheet"], sheetCols: 10, sheetRows: 7, ...over }, "poker", sets, current, card);
+	let pl = plan({ sheetLast: "back", sheetBack: "back" });
+	ok("last: 40 cards and the back fit one 10 x 7 sheet", pl.sheets === 1 && pl.files === 1 && pl.fileName === "poker-numbers.png" && pl.sheetIssue === "", JSON.stringify(pl));
+	pl = plan({ sheetCols: 5, sheetRows: 2, sheetLast: "blank" });
+	ok("last: blank keeps a cell, 9 cards a sheet: 40 cards take five", pl.sheets === 5 && mod.planSummary(pl) === "5 Sheet files in poker-numbers.zip", mod.planSummary(pl));
+	pl = plan({ sheetCols: 5, sheetRows: 2 });
+	ok("last: none fills every cell: four sheets", pl.sheets === 4);
+	pl = plan({ sheetCols: 3, sheetRows: 3, sheetLast: "card:n0" });
+	ok("last: card:ID leaves the card out of the fronts: 39 on 8 a sheet", pl.sheets === 5 && pl.sheetIssue === "", JSON.stringify(pl.sheets));
+	ok("last: 1 x 1 with a kept cell is refused", /1 x 1/.test(plan({ sheetCols: 1, sheetRows: 1, sheetLast: "blank" }).sheetIssue));
+	ok("last: 1 x 1 without is fine", plan({ sheetCols: 1, sheetRows: 1 }).sheetIssue === "" && plan({ sheetCols: 1, sheetRows: 1 }).sheets === 40);
+	ok("last: back needs a back", /choose the back/.test(plan({ sheetLast: "back", sheetBack: "" }).sheetIssue));
+	ok("last: an unknown back set", /'nope' is not a design/.test(plan({ sheetLast: "back", sheetBack: "nope" }).sheetIssue));
+	ok("last: an unknown back card", /Back has no card 'green'/.test(plan({ sheetLast: "back", sheetBack: "back:green" }).sheetIssue));
+	ok("last: a back without cards", /Empty has no cards/.test(plan({ sheetLast: "back", sheetBack: "empty" }).sheetIssue));
+	ok("last: a back with errors", /Broken has errors/.test(plan({ sheetLast: "back", sheetBack: "broken" }).sheetIssue));
+	ok("last: an unknown card:ID", /Numbers has no card 'zz'/.test(plan({ sheetLast: "card:zz" }).sheetIssue));
+	ok("last: a known back card", plan({ sheetLast: "back", sheetBack: "back:blue" }).sheetIssue === "");
+	pl = plan({ scope: "all", sheetLast: "back", sheetBack: "back" });
+	ok("last: the back design gets no sheets of its own", pl.noSheet.join() === "back" && pl.sheets === 1 && pl.files === 1 && pl.fileName === "poker-numbers.png", JSON.stringify(pl));
+	pl = plan({ scope: "all", sheetLast: "back", sheetBack: "back" }, "back");
+	ok("last: every design from the back's view too", pl.noSheet.join() === "back" && pl.sheets === 1);
+	pl = plan({ sheetLast: "back", sheetBack: "back" }, "back");
+	ok("last: the back design alone is drawn", pl.noSheet.length === 0 && pl.sheets === 1);
+	pl = plan({ scope: "all", sheetLast: "card:n0" });
+	ok("last: card:ID in every design needs the card in each", /Back has no card 'n0'/.test(pl.sheetIssue), pl.sheetIssue);
+	ok("last: the card itself alone gives no sheet", plan({ scope: "card", sheetLast: "card:n0" }).sheets === 0);
+	ok("last: settings keep a valid last and back", mod.cleanSettings({ sheetLast: "card:a", sheetBack: " back:blue " }).sheetLast === "card:a" && mod.cleanSettings({ sheetBack: " back:blue " }).sheetBack === "back:blue" && mod.cleanSettings({ sheetLast: "card:" }).sheetLast === "none" && mod.cleanSettings({ sheetLast: "Back" }).sheetLast === "none" && mod.cleanSettings({}).sheetBack === "");
+	ok("sheetCount with a kept cell", mod.sheetCount(69, 10, 7, true) === 1 && mod.sheetCount(70, 10, 7, true) === 2 && mod.sheetCount(5, 1, 1, true) === 0 && mod.sheetCount(5, 1, 1) === 5);
+	ok("parseBack", JSON.stringify(mod.parseBack("back")) === '{"set":"back","card":""}' && JSON.stringify(mod.parseBack("back:a:b")) === '{"set":"back","card":"a:b"}' && mod.parseBack("") === null && mod.parseBack(":a") === null && mod.parseBack("a:") === null);
+	ok("resolveBack", JSON.stringify(mod.resolveBack("back", sets)) === '{"set":"back","card":0}' && JSON.stringify(mod.resolveBack("back:blue", sets)) === '{"set":"back","card":1}' && mod.resolveBack("back:green", sets) === null && mod.resolveBack("empty", sets) === null);
+	// The slots each sheet gets, as core/sheetplan.zig places them.
+	let sp = mod.planSheets([0, 1, 2, 3, 4], ["a", "b", "c", "d", "e"], 2, 2, "back");
+	ok("planSheets: back, three fronts a sheet, last cell 3", JSON.stringify(sp.sheets) === "[[0,1,2],[3,4]]" && sp.per === 3 && sp.lastSlot === 3 && sp.reserved === -1, JSON.stringify(sp));
+	sp = mod.planSheets([0, 1, 2, 3, 4], ["a", "b", "c", "d", "e"], 2, 2, "card:b");
+	ok("planSheets: card:ID is skipped and reserved", JSON.stringify(sp.sheets) === "[[0,2,3],[4]]" && sp.reserved === 1, JSON.stringify(sp));
+	sp = mod.planSheets([0, 1, 2, 3, 4], ["a", "b", "c", "d", "e"], 2, 2, "none");
+	ok("planSheets: none fills every cell", JSON.stringify(sp.sheets) === "[[0,1,2,3],[4]]");
+	sp = mod.planSheets([0, 1], ["a", "b"], 1, 1, "blank");
+	ok("planSheets: 1 x 1 with a kept cell has no room", sp.sheets.length === 0 && sp.per === 0);
+	const est = mod.estimateSizes(plan({ scope: "all", sheetLast: "back", sheetBack: "back" }), [{ set: "numbers", size: { w: 100, h: 100 } }, { set: "back", size: { w: 100, h: 100 } }], { sheet: { bytes: 1000, w: 100, h: 100 } });
+	ok("estimate: the back design's cards are not counted as sheets", est.perFormat.sheet === 40000, JSON.stringify(est));
+}
+
 // The side limit follows the server's canvas limit (YOSHIDA_MAX_CANVAS).
 {
 	const mod = await import("../src/lib/exportPlan.ts");

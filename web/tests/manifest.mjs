@@ -25,6 +25,17 @@ ok("a set is appended and the rest is kept", b.name === "X" && b.sets.length ===
 const c = JSON.parse(withSet(JSON.stringify({ format: 1, sets: [{ name: "a", design: "d" }] }), { name: "a", design: "z" }));
 ok("a set of the same name is replaced", c.sets.length === 1 && c.sets[0].design === "z");
 
+const kept = JSON.parse(
+	withSet(
+		JSON.stringify({ format: 1, sets: [{ name: "a", design: "d", sheet: { cols: 10, rows: 7, last: "back" }, back: "backs" }] }),
+		{ name: "a", design: "z", cards: "c" },
+	),
+);
+ok(
+	"replacing a set keeps its sheet and back",
+	kept.sets[0].design === "z" && kept.sets[0].sheet.cols === 10 && kept.sets[0].back === "backs",
+);
+
 let threw = false;
 try {
 	withSet("[]", { name: "a", design: "d" });

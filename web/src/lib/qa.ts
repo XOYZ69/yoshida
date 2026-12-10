@@ -91,9 +91,26 @@ function normalized(text: string): string {
 	}
 }
 
+function parse(text: string): Record<string, unknown> | null {
+	try {
+		const v = JSON.parse(text);
+		return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+	} catch {
+		return null;
+	}
+}
+
+/** The files a design or component names in `import`. */
+function importsOf(text: string): string[] {
+	if (!text.includes('"import"')) return [];
+	const v = parse(text)?.import;
+	return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+}
+
 /**
  * The design inputs of a set's cards: the design file plus the component
- * files it includes (also through other components), and nothing else, so
+ * files it includes (also through other components), the definitions files
+ * it imports that hold functions or fonts, and nothing else, so
  * editing a component only touches the designs that use it. Files are
  * compared by their parsed content, so reformatting changes nothing. Images
  * and fonts are not included. `usesId` is true when any of these files reads
@@ -119,6 +136,14 @@ export function designFingerprint(
 		parts.push(path, normalized(text));
 		if (/\bcard\.id\b/.test(text)) usesId = true;
 		for (const m of text.matchAll(/"include"\s*:\s*"([^"]+)"/g)) visit(m[1]);
+		// Definitions files count only when they bring functions or fonts
+		// (their params and constants never did).
+		for (const p of importsOf(text)) {
+			const t = files.get(p);
+			if (!t || seen.has(p)) continue;
+			const d = parse(dec.decode(t));
+			if (d && (d.functions !== undefined || d.fonts !== undefined)) visit(p);
+		}
 	};
 	visit(designPath);
 	return { print: hashText(parts.join("\0")), usesId };

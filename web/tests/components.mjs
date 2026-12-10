@@ -1,11 +1,25 @@
 // Checks the component helpers of the builder (src/lib/components.ts):
 // filling a design's including groups in, splitting an edited design back
-// into the design and component files, detached copies and the include checks.
+// into the design and component files, detached copies, the include checks,
+// args (quoting fixed text), the list of components, renaming an arg in
+// every include, extracting a group with its params, and renaming a design
+// param without touching components that declare a param of that name.
 //
 //   node --experimental-strip-types tests/components.mjs
 import {
+	argText,
 	componentAround,
+	componentDetail,
+	componentIds,
 	componentPath,
+	componentSummaries,
+	extractPlan,
+	freePrefix,
+	newComponent,
+	quoteArg,
+	renameArgEverywhere,
+	sharedNeeds,
+	unquoteArg,
 	detached,
 	expandIncludes,
 	includeBlocker,
@@ -14,7 +28,7 @@ import {
 	isComponentFile,
 	splitIncludes,
 } from "../src/lib/components.ts";
-import { findLayer, moveLayer } from "../src/lib/design.ts";
+import { findLayer, moveLayer, renameParam, usesName } from "../src/lib/design.ts";
 
 let failed = 0;
 const ok = (name, cond, extra = "") => {
@@ -168,5 +182,99 @@ ok(
 ok("a fitting component is allowed", includeBlocker({ layers: [{ id: "x", type: "rect" }] }, "c/icon.component.json", read) === "");
 ok("component paths are slugs", componentPath("Effect Row!", () => false) === "components/effect-row.component.json");
 ok("component paths avoid files", componentPath("a", (p) => p === "components/a.component.json") === "components/a-2.component.json");
+
+// --- Args: fixed text is quoted, and unquoted again for the form.
+for (const t of ["Fire", "it's", 'say "hi"', "back\\slash", "two\nlines", ""])
+	ok(`quote round trip: ${JSON.stringify(t)}`, unquoteArg(quoteArg(t)) === t, quoteArg(t));
+ok("quoting escapes quotes", quoteArg("it's") === "'it\\'s'");
+ok("an expression is not fixed text", unquoteArg("upper(kind)") === null && unquoteArg("'a' + 'b'") === null);
+ok("double quotes are fixed text too", unquoteArg('"Fire"') === "Fire");
+ok("a bad escape is not fixed text", unquoteArg("'a\\q'") === null);
+ok("arg text", argText(3) === "3" && argText(true) === "true" && argText("x") === "x" && argText([1]) === "[1]" && argText(undefined) === "");
+
+// --- A second include with an id_prefix.
+ok("a prefix lets a used component in again", includeBlocker(full, "c/row.component.json", read, "two_") === "");
+ok("a prefix that clashes is refused", /two_bg/.test(includeBlocker({ ...full, layers: [...full.layers, { id: "two_bg", type: "rect" }] }, "c/row.component.json", read, "two_")));
+ok("component ids include nested components", same(componentIds("c/row.component.json", read), ["bg", "inner", "dot"]));
+const pre = freePrefix(full, "c/row.component.json", read, "effects");
+ok("a free prefix", pre === "effects_", String(pre));
+const twice = structuredClone(full);
+twice.layers.push({ id: "effects2", type: "group", include: "c/row.component.json", id_prefix: "effects_" });
+ok("a free prefix skips one in use", freePrefix(twice, "c/row.component.json", read, "effects") === "effects2_", String(freePrefix(twice, "c/row.component.json", read, "effects")));
+
+// --- The project's components.
+const lib = {
+	...files,
+	"c/zeta.component.json": JSON.stringify({ format: 1, name: "Zeta", params: { a: { type: "text" } }, layers: [] }),
+	"c/alpha.component.json": JSON.stringify({ format: 1, name: "alpha", layers: [] }),
+};
+const libRead = (p) => lib[p];
+const rows = componentSummaries(Object.keys(lib), libRead, [
+	{ path: "c/row.component.json", name: "Effect row", ok: false, params: [], functions: [], fonts: [] },
+]);
+ok("components are sorted by name", same(rows.map((r) => r.name), ["alpha", "Effect row", "icon", "Zeta"]), rows.map((r) => r.name).join());
+ok("unused components are marked", rows.find((r) => r.name === "Zeta").unused && !rows.find((r) => r.name === "icon").unused);
+ok("users are listed", same(rows.find((r) => r.name === "Effect row").usedBy, ["designs/a.design.json"]));
+ok("the core says when a component needs a host", rows.find((r) => r.name === "Effect row").standalone === false);
+ok("without the core, the file's params are counted", rows.find((r) => r.name === "Zeta").params === 1);
+ok("detail", componentDetail(rows.find((r) => r.name === "Zeta")) === "1 param · unused" && componentDetail(rows.find((r) => r.name === "icon")) === "no params · used by 1");
+ok("a new component", same(newComponent(" Pill "), { format: 1, name: "Pill", params: {}, layers: [] }));
+
+// --- Renaming an arg in every include.
+const pill = "c/pill.component.json";
+const argFiles = {
+	"d/a.design.json": JSON.stringify({ format: 1, layers: [{ id: "g", type: "group", include: pill, args: { label: "'A'", size: 3 } }, { id: "h", type: "group", include: "c/other.component.json", args: { label: "x" } }] }),
+	"d/b.design.json": JSON.stringify({ format: 1, layers: [{ id: "g", type: "group", layers: [{ id: "k", type: "group", include: pill, args: { size: 2, label: "name" } }] }] }),
+	"d/c.design.json": JSON.stringify({ format: 1, layers: [{ id: "g", type: "group", include: pill }] }),
+	[pill]: JSON.stringify({ format: 1, params: { label: { type: "text" } }, layers: [] }),
+};
+const renamed = renameArgEverywhere(Object.keys(argFiles), (p) => argFiles[p], pill, "label", "title");
+ok("rename arg: files with the arg change", same([...renamed.keys()].sort(), ["d/a.design.json", "d/b.design.json"]));
+ok("rename arg: the key is renamed, in place", same(Object.keys(renamed.get("d/a.design.json").layers[0].args), ["title", "size"]) && renamed.get("d/a.design.json").layers[0].args.title === "'A'");
+ok("rename arg: other components keep theirs", renamed.get("d/a.design.json").layers[1].args.label === "x");
+ok("rename arg: nested groups too", renamed.get("d/b.design.json").layers[0].layers[0].args.title === "name");
+
+// --- Extract: names the layers use become params.
+const host = {
+	format: 1,
+	params: { title: { type: "text", default: "T", max_length: 9, group: "Text" }, cost: { type: "integer", default: 1 }, unused: { type: "bool" } },
+	consts: { pad: 4, tint: "#FF0000", formula: "pad * 2" },
+	fonts: { body: "assets/b.ttf", other: "assets/o.ttf" },
+	functions: { half: { args: { x: "number" }, expr: "x / 2" }, quarter: { args: { x: "number" }, expr: "half(half(x))" }, never: { args: {}, expr: "1" } },
+	layers: [],
+};
+const grp = {
+	id: "g",
+	type: "group",
+	layers: [
+		{ id: "t", type: "text", text: "{title} x{i}", font: "body", at: { x: "pad", y: "quarter(cost)" }, color: "tint" },
+		{ id: "r", type: "rect", repeat: { count: 3, index: "cost" }, box: { x: "cost", y: 0, w: 1, h: 1 } },
+	],
+};
+const plan = extractPlan(grp, host, ["i"], usesName);
+ok("extract: loop names, params and fixed constants", same(plan.map((c) => c.name), ["i", "title", "cost", "pad", "tint"]), plan.map((c) => c.name).join());
+ok("extract: a param keeps its type and default, not its group", same(plan.find((c) => c.name === "title").decl, { type: "text", default: "T", max_length: 9 }));
+ok("extract: params are checked, constants are not", plan.find((c) => c.name === "title").checked && !plan.find((c) => c.name === "pad").checked);
+ok("extract: constant types", plan.find((c) => c.name === "tint").decl.type === "color" && plan.find((c) => c.name === "pad").decl.type === "number");
+const needs = sharedNeeds(grp.layers, host, usesName);
+ok("extract: the fonts the layers use come along", same(needs.fonts, { body: "assets/b.ttf" }));
+ok("extract: the functions they call, and those those call", same(Object.keys(needs.functions), ["half", "quarter"]));
+
+// --- Renaming a design param leaves components that declare it alone.
+const shadow = expandIncludes(
+	{
+		format: 1,
+		params: { label: { type: "text" } },
+		layers: [
+			{ id: "own", type: "text", text: "{label}" },
+			{ id: "inc", type: "group", include: pill, args: { label: "label + '!'" } },
+		],
+	},
+	(p) => (p === pill ? JSON.stringify({ format: 1, params: { label: { type: "text" } }, layers: [{ id: "in", type: "text", text: "{label}" }] }) : undefined),
+);
+renameParam(shadow, "label", "name", (p) => p === pill);
+ok("rename param: the design's own uses", shadow.layers[0].text === "{name}");
+ok("rename param: the args of the include", shadow.layers[1].args.label === "name + '!'", JSON.stringify(shadow.layers[1].args));
+ok("rename param: not inside a component that declares it", shadow.layers[1].layers[0].text === "{label}");
 
 process.exit(failed ? 1 : 0);

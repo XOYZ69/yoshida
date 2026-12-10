@@ -726,6 +726,8 @@ export const LAYER_FIELDS: Record<string, FieldDoc[]> = {
 	],
 	ellipse: [...common, ...box, ...paint],
 	polygon: [...common, ...paint],
+	// box.* only reads on a path that has a box (error 3002 otherwise).
+	path: [...common, ...box, ...paint],
 	text: [
 		...common,
 		{ name: "at.x", type: "number", doc: "Anchor x in pixels." },
@@ -742,6 +744,11 @@ export const LAYER_FIELDS: Record<string, FieldDoc[]> = {
 			name: "line_spacing",
 			type: "number",
 			doc: "Extra pixels between lines.",
+		},
+		{
+			name: "tracking",
+			type: "number",
+			doc: "Letter spacing in ems, added between characters.",
 		},
 		{ name: "max_lines", type: "number", doc: "Most lines shown." },
 	],

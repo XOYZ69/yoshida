@@ -24,8 +24,14 @@ let {
 	onclose: () => void;
 	/** Filter text to start with. */
 	query?: string;
-	/** The functions this design defines: name, argument names and body. */
-	userFunctions?: { name: string; args: string; expr: string; note?: string }[];
+	/** The functions this design defines: name, argument names and body; `source` for those from a shared file. */
+	userFunctions?: {
+		name: string;
+		args: string;
+		expr: string;
+		note?: string;
+		source?: string;
+	}[];
 } = $props();
 
 /** Function groups in list order. Every function of FUNCTIONS is in one of them, or in OTHER. */
@@ -145,7 +151,7 @@ function matches(text: string): boolean {
 
 const design = $derived(
 	userFunctions.filter((u) =>
-		matches(`${u.name} ${u.args} ${u.expr} ${u.note ?? ""}`),
+		matches(`${u.name} ${u.args} ${u.expr} ${u.note ?? ""} ${u.source ?? ""}`),
 	),
 );
 
@@ -303,7 +309,7 @@ onDestroy(() => clearTimeout(timer));
               <h3>This design</h3>
               {#each design as u}
                 <article class="entry">
-                  <div class="sig"><code><span class="fname">{u.name}</span>({u.args})</code></div>
+                  <div class="sig"><code><span class="fname">{u.name}</span>({u.args})</code>{#if u.source}<span class="source" title="Defined in this file; edit it there">from {u.source}</span>{/if}</div>
                   {#if u.note}<p class="doc">{u.note}</p>{/if}
                   <div class="ex"><span class="eq">=</span><code>{#each highlight(u.expr) as s}<span class={s.k}>{s.t}</span>{/each}</code></div>
                 </article>
@@ -440,6 +446,11 @@ onDestroy(() => clearTimeout(timer));
     font-size: 13px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+  .source {
+    margin-left: 8px;
+    color: var(--muted);
+    font-size: 11px;
   }
   .fname {
     color: var(--syn-keyword);

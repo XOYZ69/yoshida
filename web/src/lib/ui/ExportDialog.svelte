@@ -23,6 +23,8 @@ import {
 	printSummary,
 	MAX_SIDE,
 	cleanGrid,
+	cleanLast,
+	parseBack,
 	sheetProblem,
 	MIN_SCALE,
 	type PlanSet,
@@ -96,6 +98,17 @@ let s = $state<ExportSettings>({ ...initial, formats: [...initial.formats] });
 // svelte-ignore state_referenced_locally
 if (s.scope !== "all" && !sets.find((x) => x.name === current)?.ok)
 	s.scope = "all";
+// The sheet starts from the shown design's sheet and back in yoshida.json.
+{
+	// svelte-ignore state_referenced_locally
+	const own = sets.find((x) => x.name === current);
+	if (own?.sheet) {
+		s.sheetCols = cleanGrid(own.sheet.cols, s.sheetCols);
+		s.sheetRows = cleanGrid(own.sheet.rows, s.sheetRows);
+		s.sheetLast = cleanLast(own.sheet.last, "none");
+	}
+	if (own?.back) s.sheetBack = own.back;
+}
 let box: HTMLDivElement | undefined = $state();
 /** The dpi field's text while it is typed in; otherwise it shows the dpi the resolution gives. */
 let dpiText = $state<string | null>(null);
@@ -144,6 +157,54 @@ const backOptions = $derived([
 	...okSets.map((x) => ({ value: x.name, label: x.label })),
 ]);
 const printing = $derived(chosen("pdf") && s.pdfLayout === "print");
+/** The last cell: its kind, and the card of "card:ID". */
+const lastKind = $derived(
+	s.sheetLast.startsWith("card:") ? "card" : cleanLast(s.sheetLast, "none"),
+);
+const lastCard = $derived(
+	s.sheetLast.startsWith("card:") ? s.sheetLast.slice("card:".length) : "",
+);
+/** The cards a "card:ID" last cell can name: those of the shown design. */
+const lastCardOptions = $derived(
+	(set ?? okSets[0])?.cards.map((c) => ({ value: c, label: c })) ?? [],
+);
+function setLastKind(v: string) {
+	if (v === "card") {
+		const own = s.sheetLast.startsWith("card:") ? lastCard : "";
+		s.sheetLast = `card:${own || (lastCardOptions[0]?.value ?? "back")}`;
+	} else s.sheetLast = v;
+	if (v === "back" && !s.sheetBack) {
+		const other = okSets.find((x) => x.name !== current && x.cards.length);
+		if (other) s.sheetBack = other.name;
+	}
+}
+/** The back of a "back" last cell: its design and card ("" for its first). */
+const sheetBack = $derived(parseBack(s.sheetBack));
+const backSetOptions = $derived(
+	okSets.filter((x) => x.cards.length).map((x) => ({ value: x.name, label: x.label })),
+);
+const backCardOptions = $derived([
+	{ value: "", label: "First card" },
+	...(okSets
+		.find((x) => x.name === sheetBack?.set)
+		?.cards.map((c) => ({ value: c, label: c })) ?? []),
+]);
+const setBack = (set: string, card: string) =>
+	(s.sheetBack = set ? (card ? `${set}:${card}` : set) : "");
+/** "69 cards a sheet, the back in the last cell". */
+const sheetNote = $derived.by(() => {
+	const cells =
+		cleanGrid(s.sheetCols, defaultExportSettings.sheetCols) *
+		cleanGrid(s.sheetRows, defaultExportSettings.sheetRows);
+	if (lastKind === "none") return `${plural(cells, "card")} a sheet`;
+	const what =
+		lastKind === "blank"
+			? "the last cell left empty"
+			: lastKind === "back"
+				? `the back${sheetBack ? ` (${sets.find((x) => x.name === sheetBack.set)?.label ?? sheetBack.set}${sheetBack.card ? `, ${sheetBack.card}` : ""})` : ""} in the last cell`
+				: `card ${lastCard} in the last cell of each`;
+	return `${plural(Math.max(0, cells - 1), "card")} a sheet, ${what}`;
+});
 const plan = $derived(
 	planExport(
 		{
@@ -151,6 +212,8 @@ const plan = $derived(
 			formats,
 			sheetCols: cleanGrid(s.sheetCols, defaultExportSettings.sheetCols),
 			sheetRows: cleanGrid(s.sheetRows, defaultExportSettings.sheetRows),
+			sheetLast: s.sheetLast,
+			sheetBack: s.sheetBack,
 			pdfLayout: s.pdfLayout,
 			printBack: backName,
 		},
@@ -392,6 +455,7 @@ const blocked = $derived.by(() => {
 	if (over.length)
 		return `Over the limit of ${MAX_SIDE} px on each side: lower the resolution.`;
 	if (sheetOver) return `Sheet too large: ${sheetOver}.`;
+	if (plan.sheetIssue) return `Sheet: ${plan.sheetIssue}.`;
 	if (printFit.problem) return `Print layout: ${printFit.problem}.`;
 	return "";
 });
@@ -630,6 +694,8 @@ function submit() {
 		formats,
 		sheetCols: cleanGrid(s.sheetCols, defaultExportSettings.sheetCols),
 		sheetRows: cleanGrid(s.sheetRows, defaultExportSettings.sheetRows),
+		sheetLast: cleanLast(s.sheetLast, "none"),
+		sheetBack: s.sheetLast === "back" ? s.sheetBack : "",
 		printBack: backName,
 		...cleanPrint(),
 		webpLossless: s.webpLossless && lossless,
@@ -881,6 +947,24 @@ $effect(() => {
                 <input type="number" min="1" max={MAX_SHEET_GRID} aria-label="Sheet rows" title="Rows per sheet, 1 to {MAX_SHEET_GRID}; a design with more cards gets several sheets" bind:value={s.sheetRows} onchange={() => (s.sheetRows = cleanGrid(s.sheetRows, defaultExportSettings.sheetRows))} />
               </span>
             </span>
+            <div class="sheet-last">
+              <span class="ctl">Last cell
+                <Select label="Last cell" title="The bottom-right cell of every sheet: some simulators show it for a hidden card" value={lastKind} options={[{ value: "none", label: "A card", detail: "like the others" }, { value: "blank", label: "Empty" }, { value: "back", label: "The back", detail: "a card of another design" }, { value: "card", label: "One card", detail: "of the design, kept out of the others" }]} onchange={setLastKind} />
+              </span>
+              {#if lastKind === "card"}
+                <span class="ctl">Card
+                  <Select label="Last cell card" value={lastCard} options={lastCardOptions} onchange={(v) => (s.sheetLast = `card:${v}`)} />
+                </span>
+              {:else if lastKind === "back"}
+                <span class="ctl">Back
+                  <Select label="Sheet back" title="The design whose card goes into the last cell" value={sheetBack?.set ?? ""} placeholder="Choose…" options={backSetOptions} onchange={(v) => setBack(v, "")} />
+                  {#if sheetBack}
+                    <Select label="Sheet back card" value={sheetBack.card} options={backCardOptions} onchange={(v) => setBack(sheetBack.set, v)} />
+                  {/if}
+                </span>
+              {/if}
+              <span class="sheet-sum muted">{sheetNote}.</span>
+            </div>
           {:else}
             <span class="more muted" id="export-about-sheet">For tabletop simulators: the cards of a design tiled into one PNG</span>
           {/if}
@@ -1181,6 +1265,19 @@ $effect(() => {
     gap: 4px 14px;
     min-width: 0;
   }
+  /* The sheet's last cell: one block under the grid, like the print options. */
+  .sheet-last {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    min-width: 0;
+  }
+  .sheet-sum {
+    flex-basis: 100%;
+    font-size: 12px;
+  }
   .print-sum {
     font-size: 13px;
     font-weight: 500;
@@ -1217,12 +1314,14 @@ $effect(() => {
       grid-column: 2 / 4;
       grid-row: 1;
     }
-    .print {
+    .print,
+    .sheet-last {
       grid-column: 2 / -1;
     }
     /* Text and the print options fill the columns the settings make; they do
        not make the columns wider (the text wraps instead). */
     .print,
+    .sheet-last,
     .more.muted {
       contain: inline-size;
     }

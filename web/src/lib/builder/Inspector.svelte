@@ -30,7 +30,12 @@ import {
 	setPath,
 	textAnchors,
 } from "../design";
-import type { BarcodeInfo, BarcodeRequest, Diagnostic } from "../engine";
+import type {
+	BarcodeInfo,
+	BarcodeRequest,
+	ComponentSummary,
+	Diagnostic,
+} from "../engine";
 import {
 	fontEntry,
 	fontEntryNote,
@@ -48,6 +53,7 @@ import { chooseAction, confirmAction } from "../ui/overlay.svelte";
 import type { CompletionContext } from "./complete";
 import { BARCODE_FORMATS, ignores, minWidth, quietZone } from "../barcode";
 import BarcodePicker from "./BarcodePicker.svelte";
+import ComponentArgs from "./ComponentArgs.svelte";
 import Field from "./Field.svelte";
 import Scope from "./Scope.svelte";
 
@@ -65,6 +71,9 @@ let {
 	componentUsers = () => [],
 	ondetach = () => {},
 	oncreatecomponent = () => {},
+	componentInfo = () => undefined,
+	onopencomponent = () => {},
+	component = false,
 	diagnostics,
 	designFile,
 	editLayer,
@@ -105,6 +114,12 @@ let {
 	ondetach?: (id: string) => void;
 	/** Moves a group's layers into a new component file. */
 	oncreatecomponent?: (id: string) => void;
+	/** What the core knows about a component file: its params (undefined before the first check). */
+	componentInfo?: (path: string) => ComponentSummary | undefined;
+	/** Opens a component on its own. */
+	onopencomponent?: (path: string) => void;
+	/** The file is a component edited on its own: no canvas and no constants. */
+	component?: boolean;
 	diagnostics: Diagnostic[];
 	designFile: string;
 	editLayer: (fn: (own: Obj) => void, key?: string) => void;
@@ -320,6 +335,18 @@ const completion = $derived.by((): CompletionContext => {
 			detail: `${whose} index`,
 			source,
 		});
+		// A grid adds the cell of the iteration (docs: repeat.md#grids).
+		if (rep.columns !== undefined) {
+			locals.push({ name: "col", detail: `${whose} column`, source });
+			locals.push({ name: "row", detail: `${whose} row`, source });
+			if (isObj(rep.cell))
+				locals.push({
+					name: "cell",
+					detail: `${whose} cell`,
+					fields: { x: "number", y: "number", w: "number", h: "number" },
+					source,
+				});
+		}
 		if (typeof rep.item === "string") {
 			const each = String(rep.each ?? "");
 			const p = params.find(([n]) => n === each.trim())?.[1];
@@ -402,13 +429,21 @@ $effect(() => {
 
 // Problems are listed once, in the problems panel; fields only show a
 // short note for their own errors.
+// A layer inside a component has its problems in the component file, at
+// its place in that file.
+const diagFile = $derived(
+	around && typeof around.include === "string" ? around.include : designFile,
+);
+const diagPtr = $derived(
+	around && id ? layerPointer(around, id) : ptr,
+);
 const myDiags = $derived(
 	diagnostics.filter(
 		(d) =>
-			d.file === designFile &&
-			(ptr
-				? (d.path === ptr || d.path.startsWith(`${ptr}/`)) &&
-					!d.path.startsWith(`${ptr}/layers/`)
+			d.file === diagFile &&
+			(diagPtr
+				? (d.path === diagPtr || d.path.startsWith(`${diagPtr}/`)) &&
+					!d.path.startsWith(`${diagPtr}/layers/`)
 				: !d.path.startsWith("/layers/")),
 	),
 );
@@ -425,11 +460,30 @@ function pathOf(path: string[]): string {
 	return ptr ? `${ptr}/${segs.join("/")}` : `/${segs.join("/")}`;
 }
 
+/** JSON pointer of a field in the file the layer is written in (problems are reported there). */
+function diagPathOf(path: string[]): string {
+	const segs = path.map((s) => s.replace(/~/g, "~0").replace(/\//g, "~1"));
+	return diagPtr ? `${diagPtr}/${segs.join("/")}` : `/${segs.join("/")}`;
+}
+
 function errorAt(path: string[]) {
-	const p = pathOf(path);
+	const p = diagPathOf(path);
 	const d = myDiags.find(
 		(x) =>
 			x.severity === "error" && (x.path === p || x.path.startsWith(`${p}/`)),
+	);
+	return d ? d.message.replace(/^layer '[^']*': /, "") : "";
+}
+
+/** The first error of a group's arg: at args/<name>, or a missing required arg (1118) that names it. */
+function argError(name: string): string {
+	const p = diagPathOf(["args", name]);
+	const d = myDiags.find(
+		(x) =>
+			x.severity === "error" &&
+			(x.path === p ||
+				x.path.startsWith(`${p}/`) ||
+				(x.code === 1118 && x.message.includes(`'${name}'`))),
 	);
 	return d ? d.message.replace(/^layer '[^']*': /, "") : "";
 }
@@ -467,7 +521,10 @@ const clipIds = $derived(
 	layersOf(doc)
 		.filter(
 			(l) =>
-				(l.type === "rect" || l.type === "ellipse" || l.type === "polygon") &&
+				(l.type === "rect" ||
+					l.type === "ellipse" ||
+					l.type === "polygon" ||
+					l.type === "path") &&
 				l.id !== id,
 		)
 		.map((l) => String(l.id)),
@@ -520,21 +577,69 @@ function newEffect(t: string): Obj {
 
 // ------------------------------------------------------------ repeat
 
+/** `grid`: columns x rows cells, without count or each (docs: repeat.md#grids). */
 const repeatMode = $derived(
 	isObj(eff?.repeat)
 		? (eff!.repeat as Obj).each !== undefined
 			? "each"
-			: "count"
+			: (eff!.repeat as Obj).count === undefined &&
+				  (eff!.repeat as Obj).columns !== undefined
+				? "grid"
+				: "count"
 		: "none",
 );
+const repeatGrid = $derived(
+	isObj(eff?.repeat) && (eff!.repeat as Obj).columns !== undefined,
+);
+const repeatCell = $derived(
+	isObj(eff?.repeat) && isObj((eff!.repeat as Obj).cell),
+);
+const gridOrigins = ["top-left", "top-right", "bottom-left", "bottom-right"];
+
+/** The grid fields of a repeat, kept when the mode changes. */
+function gridPart(r: Json | undefined): Obj {
+	const out: Obj = {};
+	if (!isObj(r)) return out;
+	for (const k of ["columns", "rows", "cell", "origin"])
+		if (r[k] !== undefined) out[k] = r[k];
+	return out;
+}
 
 function setRepeat(mode: string) {
 	editLayer((l) => {
+		const grid = gridPart(l.repeat);
 		if (mode === "none") delete l.repeat;
 		else if (mode === "count")
-			l.repeat = { count: numberParams[0] ?? 3, index: "i" };
+			l.repeat = { count: numberParams[0] ?? 3, index: "i", ...grid };
+		else if (mode === "grid")
+			l.repeat = { columns: 3, rows: 2, index: "i", ...grid };
 		else
-			l.repeat = { each: listParams[0] ?? "items", item: "item", index: "i" };
+			l.repeat = {
+				each: listParams[0] ?? "items",
+				item: "item",
+				index: "i",
+				...grid,
+			};
+	});
+}
+
+/** Turns the grid of a count or each repeat on (3 columns) or off. */
+function setGrid(on: boolean) {
+	editLayer((l) => {
+		if (!isObj(l.repeat)) return;
+		const r = l.repeat as Obj;
+		if (on) r.columns = 3;
+		else for (const k of ["columns", "rows", "cell", "origin"]) delete r[k];
+	});
+}
+
+/** Turns the cell size on (a square of 100) or off. */
+function setCell(on: boolean) {
+	editLayer((l) => {
+		if (!isObj(l.repeat)) return;
+		const r = l.repeat as Obj;
+		if (on) r.cell = { w: 100, h: 100 };
+		else delete r.cell;
 	});
 }
 
@@ -549,7 +654,13 @@ function setRepeatMode(mode: string) {
 		for (let n = 2; ps[name] !== undefined; n++) name = `items${n}`;
 		ps[name] = newParam("list", imageFiles);
 		const l = findIn(d, target);
-		if (l) l.repeat = { each: name, item: "item", index: "i" };
+		if (l)
+			l.repeat = {
+				each: name,
+				item: "item",
+				index: "i",
+				...gridPart(l.repeat),
+			};
 	});
 }
 
@@ -666,6 +777,56 @@ function shapeBox(): Obj {
 		w: Math.max(1, Math.max(...xs) - x),
 		h: Math.max(1, Math.max(...ys) - y),
 	};
+}
+
+// ------------------------------------------------------------ path
+
+/** Places a path in a box (centred on the canvas) or in canvas coordinates. */
+function setPathBox(mode: string) {
+	editLayer((l) => {
+		if (mode === "box") {
+			const cw = getPath(doc, ["canvas", "width"]);
+			const ch = getPath(doc, ["canvas", "height"]);
+			const w = typeof cw === "number" ? cw : 600;
+			const h = typeof ch === "number" ? ch : 600;
+			const side = Math.round(Math.min(w, h) * 0.3);
+			l.anchor = "center";
+			l.box = { x: Math.round(w / 2), y: Math.round(h / 2), w: side, h: side };
+		} else {
+			// fit and view_box need a box (error 1101 without one).
+			for (const k of ["box", "anchor", "fit", "view_box"]) delete l[k];
+		}
+	});
+}
+
+const viewBox = $derived(
+	Array.isArray(eff?.view_box) ? (eff!.view_box as Json[]) : null,
+);
+
+/** Sets one number of view_box; a new frame starts as [0, 0, 24, 24]. */
+function setViewBox(i: number, raw: string) {
+	editLayer((l) => {
+		const vb = structuredClone(
+			Array.isArray(l.view_box) ? (l.view_box as Json[]) : (viewBox ?? [0, 0, 24, 24]),
+		);
+		vb[i] = parseCoord(raw);
+		l.view_box = vb;
+	}, `view_box.${i}`);
+}
+
+// ------------------------------------------------------------ gradients
+
+/**
+ * A gradient in one line: "conic at 45°, 4 stops". Gradients have no
+ * editor here: they are edited in the design file.
+ */
+function gradientText(g: Json | undefined): string {
+	if (!isObj(g)) return "";
+	const type = typeof g.type === "string" ? g.type : "linear";
+	const n = Array.isArray(g.stops) ? g.stops.length : 0;
+	const angle =
+		type !== "radial" && g.angle !== undefined ? ` at ${g.angle}°` : "";
+	return `${type}${angle}, ${n} stop${n === 1 ? "" : "s"}`;
 }
 
 /** `[12, 6]` ⇄ "12, 6". */
@@ -802,6 +963,8 @@ const fontOptions = $derived([
 	{ value: BROWSE, label: "Browse fonts…", divider: true, action: true },
 	{ value: UPLOAD, label: "Upload font file…", action: true },
 ]);
+/** Fonts for font_bold, font_italic and font_bold_italic: no browse or upload actions. */
+const styleFontOptions = $derived(fontOptions.filter((o) => !("action" in o)));
 function pickFont(v: unknown) {
 	if (v === BROWSE) onfonts();
 	else if (v === UPLOAD) onfonts({ upload: true });
@@ -870,6 +1033,7 @@ let newFunction = $state("");
             { value: 'none', label: 'none' },
             { value: 'count', label: 'count', detail: 'n times' },
             { value: 'each', label: 'each', detail: listParams.length ? 'once per list item' : 'adds a list param “items”' },
+            { value: 'grid', label: 'grid', detail: 'once per cell of columns × rows' },
           ]}
           onchange={setRepeatMode} />
       </div>
@@ -879,12 +1043,52 @@ let newFunction = $state("");
         <Field label="each" kind="expr" expect="list" value={effVal(['repeat', 'each'])} bindings={listParams} error={errorAt(['repeat', 'each'])} path={pathOf(['repeat', 'each'])} onchange={(v) => set(['repeat', 'each'], v)} />
         <Field label="item" kind="text" value={effVal(['repeat', 'item'])} placeholder="item" error={errorAt(['repeat', 'item'])} onchange={(v) => set(['repeat', 'item'], v)} />
       {/if}
+      {#if repeatMode === 'count' || repeatMode === 'each'}
+        <div class="field-like">
+          <span class="lbl">grid</span>
+          <input type="checkbox" aria-label="Fill a grid" title="Fill the iterations into a grid, row by row: adds the names col and row" checked={repeatGrid} onchange={(e) => setGrid(e.currentTarget.checked)} />
+        </div>
+      {/if}
+      {#if repeatGrid}
+        <Field label="columns" kind="number" value={effVal(['repeat', 'columns'])} title="Cells per row" bindings={numberParams} error={errorAt(['repeat', 'columns'])} path={pathOf(['repeat', 'columns'])} onchange={(v) => set(['repeat', 'columns'], v ?? 1)} />
+        {#if repeatMode === 'grid'}
+          <Field label="rows" kind="number" value={effVal(['repeat', 'rows'])} title="Rows: the layer is drawn once per cell, columns × rows times" bindings={numberParams} error={errorAt(['repeat', 'rows'])} path={pathOf(['repeat', 'rows'])} onchange={(v) => set(['repeat', 'rows'], v ?? 1)} />
+        {:else}
+          <Field label="rows" kind="number" optional value={ownVal(['repeat', 'rows'])} fallback={effVal(['repeat', 'rows'])} placeholder="no limit" title="The most rows there is room for; iterations past the last cell are left out" bindings={numberParams} error={errorAt(['repeat', 'rows'])} path={pathOf(['repeat', 'rows'])} onchange={(v) => set(['repeat', 'rows'], v)} />
+        {/if}
+        <Field label="origin" kind="enum" optional value={ownVal(['repeat', 'origin'])} fallback={String(effVal(['repeat', 'origin']) ?? 'top-left')} options={gridOrigins} title="The corner the first iteration sits in" error={errorAt(['repeat', 'origin'])} onchange={(v) => set(['repeat', 'origin'], v === 'top-left' ? undefined : v)} />
+        <div class="field-like">
+          <span class="lbl">cell</span>
+          <input type="checkbox" aria-label="Cell size" title="Give the cells a size: adds the name cell, with cell.x, cell.y, cell.w and cell.h" checked={repeatCell} onchange={(e) => setCell(e.currentTarget.checked)} />
+        </div>
+        {#if repeatCell}
+          <Field label="cell.w" kind="number" value={effVal(['repeat', 'cell', 'w'])} bindings={numberParams} error={errorAt(['repeat', 'cell', 'w'])} path={pathOf(['repeat', 'cell', 'w'])} onchange={(v) => set(['repeat', 'cell', 'w'], v ?? 0)} />
+          <Field label="cell.h" kind="number" value={effVal(['repeat', 'cell', 'h'])} bindings={numberParams} error={errorAt(['repeat', 'cell', 'h'])} path={pathOf(['repeat', 'cell', 'h'])} onchange={(v) => set(['repeat', 'cell', 'h'], v ?? 0)} />
+          <Field label="cell.gap" kind="number" optional value={ownVal(['repeat', 'cell', 'gap'])} fallback={effVal(['repeat', 'cell', 'gap']) ?? 0} title="Space between columns" bindings={numberParams} error={errorAt(['repeat', 'cell', 'gap'])} path={pathOf(['repeat', 'cell', 'gap'])} onchange={(v) => set(['repeat', 'cell', 'gap'], v)} />
+          <Field label="cell.row_gap" kind="number" optional value={ownVal(['repeat', 'cell', 'row_gap'])} fallback={effVal(['repeat', 'cell', 'row_gap']) ?? effVal(['repeat', 'cell', 'gap']) ?? 0} title="Space between rows; the same as gap when empty" bindings={numberParams} error={errorAt(['repeat', 'cell', 'row_gap'])} path={pathOf(['repeat', 'cell', 'row_gap'])} onchange={(v) => set(['repeat', 'cell', 'row_gap'], v)} />
+        {/if}
+      {/if}
       {#if repeatMode !== 'none'}
         <Field label="index" kind="text" optional value={effVal(['repeat', 'index'])} fallback="i" error={errorAt(['repeat', 'index'])} onchange={(v) => set(['repeat', 'index'], v)} />
         <p class="hint">{isGroupLayer ? 'The layers inside are drawn once per iteration and can use the index (and item) names, for example translate.x: 100 + i * 60. Read one iteration from elsewhere with @layer[i].' : "Use the index (and item) names in this layer's fields, for example x: 100 + i * 60. Read one iteration from elsewhere with @layer[i]."}</p>
+        {#if repeatGrid}
+          <p class="hint">In a grid, col and row count the cells from 0{repeatCell ? ', and cell.x, cell.y, cell.w and cell.h give the place and size of the cell, measured from the grid\'s corner: for example x: 60 + cell.x' : ''}. Nothing moves by itself: use them in the fields.</p>
+        {/if}
       {/if}
     </section>
 
+{/snippet}
+
+{#snippet gradientRow(at: string[], instead: string)}
+  {@const g = effVal(at)}
+  {#if g !== undefined}
+    <div class="field-like gradient" data-goto={at.join('.')}>
+      <span class="lbl">{at.join('.')}</span>
+      <span class="grad-text mono" title="Gradients are edited in the design file; {instead} is not used while one is set">{gradientText(g)}</span>
+      <button class="mini" title="Remove the gradient: {instead} is used again" aria-label="Remove {at.join('.')}" onclick={() => set(at, undefined)}>×</button>
+    </div>
+    {#if errorAt(at)}<div class="err">{errorAt(at)}</div>{/if}
+  {/if}
 {/snippet}
 
 {#snippet problemChip()}
@@ -969,8 +1173,9 @@ let newFunction = $state("");
       <h3>Group contents</h3>
       {#if typeof eff.include === 'string'}
         <div class="component-note">
-          <p><strong><Icon name="component" /> Component.</strong> The layers inside are shared: they live in <code>{eff.include}</code> ({usedBy(String(eff.include))}). Select one in the layer list or double-click it on the card to change it; the change shows in every design that includes the component. Moving, hiding, repeating or laying out this group only affects this design.</p>
+          <p><strong><Icon name="component" /> Component.</strong> The layers inside are shared: they live in <code>{eff.include}</code> ({usedBy(String(eff.include))}). Select one in the layer list or double-click it on the card to change it; the change shows in every design that includes the component. Moving, hiding, repeating or laying out this group only affects this design, and its args (below) give the component's params their values here.</p>
           <div class="row">
+            <button onclick={() => onopencomponent(String(eff.include))} title="Edit the component on its own, with its params">Edit component</button>
             <button onclick={() => ondetach(id)} title="Keep a copy of the layers in this design and stop following the component">Detach</button>
             <button onclick={() => onopenfile(String(eff.include))}>Open component file</button>
           </div>
@@ -982,14 +1187,37 @@ let newFunction = $state("");
       <Field label="rotate" kind="number" optional value={ownVal(['rotate'])} fallback={0} title="Degrees clockwise around the group's centre" bindings={numberParams} error={errorAt(['rotate'])} path={pathOf(['rotate'])} onchange={(v) => set(['rotate'], v)} />
       <Field label="visible" kind="bool" optional value={ownVal(['visible'])} fallback={true} bindings={boolParams} error={errorAt(['visible'])} path={pathOf(['visible'])} onchange={(v) => set(['visible'], v === true ? undefined : v)} />
       <Field label="opacity" kind="number" optional value={ownVal(['opacity'])} fallback={1} bindings={numberParams} error={errorAt(['opacity'])} path={pathOf(['opacity'])} onchange={(v) => set(['opacity'], v)} />
-      <Field label="clip_to" kind="enum" optional value={ownVal(['clip_to'])} options={clipIds} title="Draw only inside the shape of this rect, ellipse or polygon layer; hide that layer to use it only as a clip" error={errorAt(['clip_to'])} onchange={(v) => set(['clip_to'], v)} />
+      <Field label="clip_to" kind="enum" optional value={ownVal(['clip_to'])} options={clipIds} title="Draw only inside the shape of this rect, ellipse, polygon or path layer; hide that layer to use it only as a clip" error={errorAt(['clip_to'])} onchange={(v) => set(['clip_to'], v)} />
       {#if typeof eff.include !== 'string'}
         <div class="row">
           <button onclick={onungroup} title="Ctrl+Shift+G">Ungroup</button>
-          <button disabled={!childCount} onclick={() => oncreatecomponent(id)} title="Move these layers into a component file that other designs can include"><Icon name="component" /> Create component</button>
+          <button disabled={!childCount} onclick={() => oncreatecomponent(id)} title="Move these layers into a component file that other designs can include"><Icon name="component" /> Extract component</button>
         </div>
       {/if}
     </section>
+    {#if typeof eff.include === 'string'}
+      {@const inc = String(eff.include)}
+      <section data-goto="args">
+        <h3>Args</h3>
+        <ComponentArgs
+          params={componentInfo(inc)?.params ?? null}
+          args={own.args}
+          idPrefix={own.id_prefix}
+          {imageFiles}
+          {upload}
+          errorFor={argError}
+          {pathOf}
+          onset={(name, v) => editLayer((l) => {
+            const a = isObj(l.args) ? { ...(l.args as Obj) } : {};
+            if (v === undefined) delete a[name];
+            else a[name] = v;
+            if (Object.keys(a).length) l.args = a;
+            else delete l.args;
+          }, `args.${name}`)}
+          onprefix={(v) => set(['id_prefix'], v)}
+        />
+      </section>
+    {/if}
     <section>
       <h3>Origin</h3>
       <Field label="translate.x" kind="number" optional value={ownVal(['translate', 'x'])} fallback={0} title="Moves everything inside; coordinates inside the group are relative to this point" bindings={numberParams} error={errorAt(['translate', 'x'])} path={pathOf(['translate', 'x'])} onchange={(v) => set(['translate', 'x'], v)} />
@@ -1016,7 +1244,22 @@ let newFunction = $state("");
             onchange={setShapeMode} />
         </div>
       {/if}
-      {#if type === 'polygon' && !isShape}
+      {#if type === 'path'}
+        <div class="field-like">
+          <span class="lbl">placed</span>
+          <Select
+            value={isObj(eff.box) ? 'box' : 'canvas'}
+            label="Path placed"
+            options={[
+              { value: 'box', label: 'in a box', detail: 'fitted into it' },
+              { value: 'canvas', label: 'on the canvas', detail: 'the coordinates of d' },
+            ]}
+            onchange={setPathBox} />
+        </div>
+      {/if}
+      {#if type === 'path' && !isObj(eff.box)}
+        <p class="hint">The numbers in d are canvas pixels. Put the path in a box to move and size it on the canvas.</p>
+      {:else if type === 'polygon' && !isShape}
         <div class="points">
           {#each points as p, i}
             {#if Array.isArray(p)}
@@ -1092,7 +1335,7 @@ let newFunction = $state("");
           <Field label="wrap" kind="number" optional value={ownVal(['wrap'])} fallback={effVal(['wrap'])} placeholder="no wrapping" bindings={numberParams} error={errorAt(['wrap'])} path={pathOf(['wrap'])} onchange={(v) => set(['wrap'], v)} />
         {/if}
       {/if}
-      <Field label="rotate" kind="number" optional value={ownVal(['rotate'])} fallback={effVal(['rotate']) ?? 0} title="Degrees clockwise around the anchor point (polygons with a point list and groups: their centre)" bindings={numberParams} error={errorAt(['rotate'])} path={pathOf(['rotate'])} onchange={(v) => set(['rotate'], v)} />
+      <Field label="rotate" kind="number" optional value={ownVal(['rotate'])} fallback={effVal(['rotate']) ?? 0} title="Degrees clockwise around the anchor point (polygons with a point list, paths without a box and groups: their centre)" bindings={numberParams} error={errorAt(['rotate'])} path={pathOf(['rotate'])} onchange={(v) => set(['rotate'], v)} />
     </section>
 
     <section>
@@ -1107,8 +1350,24 @@ let newFunction = $state("");
         </Field>
         <Field label="size" kind="number" optional value={ownVal(['size'])} fallback={effVal(['size']) ?? 16} bindings={numberParams} error={errorAt(['size'])} path={pathOf(['size'])} onchange={(v) => set(['size'], v)} />
         <Field label="color" kind="color" optional value={ownVal(['color'])} fallback={effVal(['color']) ?? '#000000FF'} bindings={colorParams} error={errorAt(['color'])} path={pathOf(['color'])} onchange={(v) => set(['color'], v)} />
+        {@render gradientRow(['gradient'], 'color')}
         <Field label="align" kind="enum" optional value={ownVal(['align'])} fallback={String(effVal(['align']) ?? 'left')} options={['left', 'center', 'right', 'justify']} onchange={(v) => set(['align'], v)} />
+        <Field label="bold" kind="bool" optional value={ownVal(['bold'])} fallback={effVal(['bold']) ?? false} bindings={boolParams} error={errorAt(['bold'])} path={pathOf(['bold'])} title="Draw the whole text bold: with font_bold, or with thickened letters without it" onchange={(v) => set(['bold'], v === false ? undefined : v)} />
+        <Field label="italic" kind="bool" optional value={ownVal(['italic'])} fallback={effVal(['italic']) ?? false} bindings={boolParams} error={errorAt(['italic'])} path={pathOf(['italic'])} title="Draw the whole text italic: needs font_italic, without it the letters stay upright" onchange={(v) => set(['italic'], v === false ? undefined : v)} />
+        {@const markupOn = effVal(['markup']) === true}
+        {@const boldOn = markupOn || (effVal(['bold']) !== undefined && effVal(['bold']) !== false)}
+        {@const italicOn = markupOn || (effVal(['italic']) !== undefined && effVal(['italic']) !== false)}
+        {#if boldOn || effVal(['font_bold']) !== undefined}
+          <Field label="font_bold" kind="enum" optional value={ownVal(['font_bold'])} fallback={effVal(['font_bold']) ?? 'thickened letters'} options={styleFontOptions} error={errorAt(['font_bold'])} title="Font for bold text" onchange={(v) => set(['font_bold'], v)} />
+        {/if}
+        {#if italicOn || effVal(['font_italic']) !== undefined}
+          <Field label="font_italic" kind="enum" optional value={ownVal(['font_italic'])} fallback={effVal(['font_italic']) ?? 'upright'} options={styleFontOptions} error={errorAt(['font_italic'])} title="Font for italic text" onchange={(v) => set(['font_italic'], v)} />
+        {/if}
+        {#if (boldOn && italicOn) || effVal(['font_bold_italic']) !== undefined}
+          <Field label="font_bold_italic" kind="enum" optional value={ownVal(['font_bold_italic'])} fallback={effVal(['font_bold_italic']) ?? 'font_bold, then font_italic'} options={styleFontOptions} error={errorAt(['font_bold_italic'])} title="Font for text that is both bold and italic" onchange={(v) => set(['font_bold_italic'], v)} />
+        {/if}
         <Field label="line_spacing" kind="number" optional value={ownVal(['line_spacing'])} fallback={effVal(['line_spacing']) ?? 4} bindings={numberParams} error={errorAt(['line_spacing'])} path={pathOf(['line_spacing'])} onchange={(v) => set(['line_spacing'], v)} />
+        <Field label="tracking" kind="number" optional value={ownVal(['tracking'])} fallback={effVal(['tracking']) ?? 0} bindings={numberParams} error={errorAt(['tracking'])} path={pathOf(['tracking'])} title="Letter spacing in ems (font sizes), added between characters: 0.1 at size 40 is 4 pixels. May be negative" onchange={(v) => set(['tracking'], v)} />
         <p class="sub">Auto-shrink needs max_width (or max_height): without a width to fit to, nothing is squeezed. The letters squeeze sideways (min_squeeze) first, then the size goes down (min_size), until the text fits.</p>
         <Field label="max_width" kind="number" optional value={ownVal(['max_width'])} fallback={effVal(['max_width'])} placeholder="no limit" bindings={numberParams} error={errorAt(['max_width'])} path={pathOf(['max_width'])} onchange={(v) => set(['max_width'], v)} />
         <Field label="max_height" kind="number" optional value={ownVal(['max_height'])} fallback={effVal(['max_height'])} placeholder="no limit" bindings={numberParams} error={errorAt(['max_height'])} path={pathOf(['max_height'])} onchange={(v) => set(['max_height'], v)} />
@@ -1177,8 +1436,29 @@ let newFunction = $state("");
         </div>
         <Field label="fit" kind="enum" optional value={ownVal(['fit'])} fallback={String(effVal(['fit']) ?? 'fill')} options={['fill', 'contain', 'cover']} onchange={(v) => set(['fit'], v)} />
         <Field label="smoothing" kind="enum" optional value={ownVal(['smoothing'])} fallback={String(effVal(['smoothing']) ?? 'bilinear')} options={['bilinear', 'nearest']} onchange={(v) => set(['smoothing'], v)} />
+        <Field label="tint" kind="color" optional value={ownVal(['tint'])} fallback={effVal(['tint'])} placeholder="none" bindings={colorParams} error={errorAt(['tint'])} path={pathOf(['tint'])} title="Recolours the picture: every pixel takes this color and keeps its alpha; an SVG that uses currentColor gets it there instead" onchange={(v) => set(['tint'], v)} />
+        {#if effVal(['tint']) !== undefined}
+          <Field label="tint_strength" kind="number" min={0} max={1} optional value={ownVal(['tint_strength'])} fallback={effVal(['tint_strength']) ?? 1} bindings={numberParams} error={errorAt(['tint_strength'])} path={pathOf(['tint_strength'])} title="0 to 1: how much of the tint (not for currentColor SVGs)" onchange={(v) => set(['tint_strength'], v)} />
+        {/if}
       {:else}
+        {#if type === 'path'}
+          <Field label="d" kind="template" value={ownVal(['d']) ?? effVal(['d'])} bindings={numberParams} error={errorAt(['d'])} path={pathOf(['d'])} title="SVG path data: M, L, H, V, C, S, Q, T, A and Z, as in the d of an SVG path. {'{…}'} computes a number per card" onchange={(v) => set(['d'], v ?? '')} />
+          {#if isObj(eff.box)}
+            <Field label="fit" kind="enum" optional value={ownVal(['fit'])} fallback={String(effVal(['fit']) ?? 'contain')} options={['contain', 'fill', 'cover', 'none']} title="How the frame (view_box, else the path's bounds) goes into the box" error={errorAt(['fit'])} onchange={(v) => set(['fit'], v)} />
+            <div class="field-like">
+              <span class="lbl">view_box</span>
+              <span class="vb">
+                {#each ['x', 'y', 'w', 'h'] as part, i}
+                  <input class="mono" aria-label="view_box {part}" placeholder={viewBox ? '' : part} title="The frame in the path's own coordinates, as the viewBox of the SVG file it came from; empty: the path's bounds" value={viewBox ? String(viewBox[i] ?? '') : ''} onchange={(e) => setViewBox(i, e.currentTarget.value)} />
+                {/each}
+                {#if viewBox}<button class="mini" title="Use the path's bounds" aria-label="Remove view_box" onclick={() => set(['view_box'], undefined)}>×</button>{/if}
+              </span>
+            </div>
+            {#if errorAt(['view_box'])}<div class="err">{errorAt(['view_box'])}</div>{/if}
+          {/if}
+        {/if}
         <Field label="fill" kind="color" optional value={ownVal(['fill'])} fallback={effVal(['fill']) ?? '#FFFFFFFF'} bindings={colorParams} error={errorAt(['fill'])} path={pathOf(['fill'])} onchange={(v) => set(['fill'], v)} />
+        {@render gradientRow(['gradient'], 'fill')}
         {#if type === 'rect'}
           <Field label="radius" kind="number" optional value={ownVal(['radius'])} fallback={effVal(['radius']) ?? 0} bindings={numberParams} error={errorAt(['radius'])} path={pathOf(['radius'])} onchange={(v) => set(['radius'], v)} />
         {/if}
@@ -1202,6 +1482,7 @@ let newFunction = $state("");
         {#if isObj(eff.stroke)}
           <Field label="stroke.color" kind="color" value={ownVal(['stroke', 'color']) ?? effVal(['stroke', 'color'])} bindings={colorParams} error={errorAt(['stroke', 'color'])} path={pathOf(['stroke', 'color'])} onchange={(v) => set(['stroke', 'color'], v)} />
           <Field label="stroke.width" kind="number" value={ownVal(['stroke', 'width']) ?? effVal(['stroke', 'width'])} bindings={numberParams} error={errorAt(['stroke', 'width'])} path={pathOf(['stroke', 'width'])} onchange={(v) => set(['stroke', 'width'], v)} />
+          {@render gradientRow(['stroke', 'gradient'], 'stroke.color')}
           {#if type !== 'text'}
             <div class="field-like">
               <span class="lbl">stroke.dash</span>
@@ -1216,13 +1497,22 @@ let newFunction = $state("");
       {/if}
       <Field label="visible" kind="bool" optional value={ownVal(['visible'])} fallback={effVal(['visible']) ?? true} bindings={boolParams} error={errorAt(['visible'])} path={pathOf(['visible'])} onchange={(v) => set(['visible'], v === true ? undefined : v)} />
       <Field label="opacity" kind="number" optional value={ownVal(['opacity'])} fallback={effVal(['opacity']) ?? 1} bindings={numberParams} error={errorAt(['opacity'])} path={pathOf(['opacity'])} onchange={(v) => set(['opacity'], v)} />
-      <Field label="clip_to" kind="enum" optional value={ownVal(['clip_to'])} fallback={effVal(['clip_to'])} options={clipIds} title="Draw only inside the shape of this rect, ellipse or polygon layer; hide that layer to use it only as a clip" error={errorAt(['clip_to'])} onchange={(v) => set(['clip_to'], v)} />
+      <Field label="clip_to" kind="enum" optional value={ownVal(['clip_to'])} fallback={effVal(['clip_to'])} options={clipIds} title="Draw only inside the shape of this rect, ellipse, polygon or path layer; hide that layer to use it only as a clip" error={errorAt(['clip_to'])} onchange={(v) => set(['clip_to'], v)} />
     </section>
 
     {@render repeatSection()}
 
     {@render effectsSection()}
   {:else if !ids.length}
+    {#if component}
+    <section>
+      <h3>Component</h3>
+      <Field label="name" kind="text" value={doc.name} error={errorAt(['name'])} onchange={(v) => setDoc(['name'], v ?? '')} />
+      <Field label="note" kind="text" optional value={doc.note} onchange={(v) => setDoc(['note'], v)} />
+      <p class="hint">A component has no canvas of its own: it is drawn where a group includes it. The size of the preview is set in the Card data tab. Params are edited in the Params tab.</p>
+      {@render problemChip()}
+    </section>
+    {:else}
     <section>
       <h3>Design</h3>
       <Field label="name" kind="text" value={doc.name} error={errorAt(['name'])} onchange={(v) => setDoc(['name'], v ?? '')} />
@@ -1251,6 +1541,7 @@ let newFunction = $state("");
       </div>
       <p class="hint">A value every layer can use by name, such as a tile size. It can use params and the constants above it.</p>
     </section>
+    {/if}
     <section>
       <h3>Functions</h3>
       {#each functions as [name, fn]}
@@ -1393,6 +1684,25 @@ let newFunction = $state("");
   }
   .field-like > input[type='checkbox'] {
     justify-self: start;
+  }
+  .field-like.gradient {
+    grid-template-columns: 84px minmax(0, 1fr) auto;
+  }
+  .grad-text {
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .vb {
+    display: flex;
+    gap: 4px;
+    min-width: 0;
+  }
+  .vb input {
+    flex: 1 1 0;
+    width: 0;
+    min-width: 0;
   }
   .lbl {
     font-size: 12px;

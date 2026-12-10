@@ -8,6 +8,7 @@ let input: HTMLInputElement | undefined = $state();
 let okButton: HTMLButtonElement | undefined = $state();
 let text = $state("");
 let error = $state("");
+let checked = $state<boolean[]>([]);
 
 const d = $derived(overlay.dialog);
 // Offset from the centred place and the size, both reset for each dialog.
@@ -41,6 +42,7 @@ $effect(() => {
 	const cur = d;
 	if (!cur) return;
 	text = cur.kind === "text" ? cur.value : "";
+	checked = cur.kind === "text" ? (cur.checks ?? []).map((c) => c.checked) : [];
 	error = "";
 	dx = dy = 0;
 	size = null;
@@ -56,8 +58,11 @@ function close(result: string | boolean | null) {
 	const cur = overlay.dialog;
 	overlay.dialog = null;
 	if (!cur) return;
-	if (cur.kind === "text")
+	if (cur.kind === "text") {
+		if (typeof result === "string")
+			cur.checks?.forEach((c, i) => (c.checked = checked[i] ?? c.checked));
 		cur.resolve(typeof result === "string" ? result : null);
+	}
 	else cur.resolve(result === "alt" ? "alt" : result === true);
 }
 
@@ -105,6 +110,14 @@ function onkeydown(e: KeyboardEvent) {
       {#if d.kind === 'text'}
         <input bind:this={input} bind:value={text} placeholder={d.placeholder ?? ''} oninput={() => (error = '')} aria-invalid={!!error} />
         {#if error}<p class="err">{error}</p>{/if}
+        {#if d.checks?.length}
+          <fieldset class="checks">
+            {#if d.checksTitle}<legend>{d.checksTitle}</legend>{/if}
+            {#each d.checks as c, i}
+              <label><input type="checkbox" bind:checked={checked[i]} /> <span class="mono">{c.label}</span>{#if c.detail}<span class="detail">{c.detail}</span>{/if}</label>
+            {/each}
+          </fieldset>
+        {/if}
       {/if}
       <div class="actions">
         <button class="ghost" onclick={() => close(null)}>Cancel</button>
@@ -182,6 +195,37 @@ function onkeydown(e: KeyboardEvent) {
   input:focus {
     outline: 2px solid var(--accent);
     outline-offset: -1px;
+  }
+  .checks {
+    margin: 0;
+    padding: 6px 10px 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 240px;
+    overflow: auto;
+    font-size: 13px;
+  }
+  .checks legend {
+    padding: 0 4px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .checks label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .checks input {
+    padding: 0 !important;
+    width: auto;
+  }
+  .checks .detail {
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 12px;
   }
   .err {
     margin: -4px 0 0;

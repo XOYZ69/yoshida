@@ -73,13 +73,50 @@ export type SetInfo = {
 	group: string;
 	cards_file: string | null;
 	ok: boolean;
+	/**
+	 * Its sheet in yoshida.json (`last`: "none", "blank", "back" or
+	 * "card:ID") and its back ("SET" or "SET:ID"); null without (older
+	 * cores leave them out).
+	 */
+	sheet?: { cols: number; rows: number; last: string } | null;
+	back?: string | null;
 	params: Param[];
 	cards: CardInfo[];
 };
 
 export type ProjectInfo = { name: string; sets: SetInfo[] };
 
-export type CheckResult = { diagnostics: Diagnostic[]; project: ProjectInfo };
+/** A component file of the project, from the `check` op. */
+export type ComponentSummary = {
+	path: string;
+	name: string;
+	/** False when it has errors on its own (it uses names of the design that includes it). */
+	ok: boolean;
+	params: Param[];
+	/** Names of the functions and fonts it brings. */
+	functions: string[];
+	fonts: string[];
+};
+
+export type CheckResult = {
+	diagnostics: Diagnostic[];
+	project: ProjectInfo;
+	/** Every *.component.json, sorted by path (cores before 0.10 leave it out). */
+	components?: ComponentSummary[];
+};
+
+/**
+ * How a component is shown on its own (set name "component:<path>"): the
+ * size of the empty card and the params' values (left out: the defaults).
+ */
+export type ComponentPreview = {
+	width: number;
+	height: number;
+	values: Record<string, unknown>;
+};
+
+/** The set name that shows a component file on its own. */
+export const componentSetName = (path: string) => `component:${path}`;
 
 export type RenderResult = {
 	/** Size of the bitmap in `bin`; smaller than the canvas for a proxy render. */
@@ -134,6 +171,8 @@ export type RenderArgs = {
 	only?: string[];
 	/** Draw everything but these layer ids. */
 	except?: string[];
+	/** For a component set ("component:<path>"). */
+	component_preview?: ComponentPreview;
 };
 
 export type SvgArgs = {
@@ -143,6 +182,7 @@ export type SvgArgs = {
 	now: string;
 	/** Pixels per canvas pixel for the parts that stay pixels (1 to 4, default 2). */
 	scale?: number;
+	component_preview?: ComponentPreview;
 };
 
 export type SvgResult = {
@@ -306,7 +346,7 @@ export class Engine {
 	async check() {
 		const r = await this.call<CheckResult>({ op: "check" });
 		// Item fields come as "text" or { type, options, default }.
-		for (const s of r.project?.sets ?? [])
+		for (const s of [...(r.project?.sets ?? []), ...(r.components ?? [])])
 			for (const p of s.params) {
 				if (!p.item) continue;
 				const raw = p.item as Record<string, unknown>;
@@ -345,10 +385,17 @@ export class Engine {
 	 * What the expression field at JSON pointer `path` of the set's design can
 	 * use; null when there is no such field (or the design does not load).
 	 */
-	scope(set: string, path: string): Promise<ScopeResult | null> {
-		return this.call<ScopeResult>({ op: "scope", set, path }).catch(
-			() => null,
-		);
+	scope(
+		set: string,
+		path: string,
+		preview?: ComponentPreview,
+	): Promise<ScopeResult | null> {
+		return this.call<ScopeResult>({
+			op: "scope",
+			set,
+			path,
+			component_preview: preview,
+		}).catch(() => null);
 	}
 
 	/**
@@ -361,6 +408,7 @@ export class Engine {
 		src: string,
 		card: number,
 		clock: Clock,
+		preview?: ComponentPreview,
 	): Promise<EvalResult | null> {
 		return this.call<EvalResult>({
 			op: "eval",
@@ -369,6 +417,7 @@ export class Engine {
 			src,
 			card,
 			...clock,
+			component_preview: preview,
 		}).catch(() => null);
 	}
 
@@ -490,8 +539,9 @@ export class Engine {
 
 	/**
 	 * A sheet: the cards tiled left to right, top to bottom into one PNG
-	 * (sheetBegin, sheetCard per card until `full`, sheetFinish). A set with
-	 * more cards than one sheet holds begins again for the next sheet.
+	 * (sheetBegin, sheetCard per card, sheetFinish). A set with more cards
+	 * than one sheet holds begins again for the next sheet. `slot` puts a
+	 * card into that cell instead of the next free one (the kept last cell).
 	 */
 	sheetBegin(cols: number, rows: number) {
 		return this.call<{ cards: number }>({ op: "sheetBegin", cols, rows });
@@ -504,10 +554,15 @@ export class Engine {
 		now: string;
 		/** Pixels per canvas pixel (default 1). */
 		scale?: number;
+		/** The cell, 0 to cols * rows - 1; the next free cell when left out. */
+		slot?: number;
 	}) {
 		return this.call<{
+			/** Cards placed in order (not those put into a `slot`). */
 			cards: number;
-			/** Every cell is taken: finish this sheet. */
+			/** Every filled cell. */
+			filled?: number;
+			/** Every cell is taken. */
 			full: boolean;
 			diagnostics: Diagnostic[];
 		}>({ op: "sheetCard", args });
@@ -516,6 +571,7 @@ export class Engine {
 	sheetFinish() {
 		return this.call<{
 			cards: number;
+			filled?: number;
 			width: number;
 			height: number;
 			bin: Uint8Array;

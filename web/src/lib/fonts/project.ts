@@ -169,6 +169,9 @@ export function nameForFile(path: string, info: FontInfo) {
 	).replace(/[-\s]+/g, "_");
 }
 
+/** The layer fields that name a font: the regular one and the styled ones. */
+const fontFields = ["font", "font_bold", "font_italic", "font_bold_italic"] as const;
+
 /** Layers (by id) in a design that use font `name`, searched through groups. */
 export function layersUsing(doc: unknown, name: string): string[] {
 	const out: string[] = [];
@@ -178,7 +181,7 @@ export function layersUsing(doc: unknown, name: string): string[] {
 			if (!l || typeof l !== "object") continue;
 			const o = l as Record<string, unknown>;
 			if (
-				o.font === name ||
+				fontFields.some((k) => o[k] === name) ||
 				(name === "default" && o.type === "text" && o.font === undefined)
 			)
 				out.push(String(o.id ?? "?"));
@@ -216,8 +219,9 @@ export function fontEntry(path: string, note = ""): string | { path: string; not
 /**
  * Renames font `from` to `to` in a design, in place (for use inside editDoc):
  * the entry keeps its place in `fonts`. Layers (also in groups) that use it
- * by name follow the rename, or with `updateLayers: false` lose their
- * `font` and draw with the default font.
+ * by name (as `font`, `font_bold`, `font_italic` or `font_bold_italic`)
+ * follow the rename, or with `updateLayers: false` lose that field and draw
+ * with the default font.
  */
 export function renameFont(
 	doc: Record<string, unknown>,
@@ -238,10 +242,11 @@ export function renameFont(
 		for (const l of layers) {
 			if (!l || typeof l !== "object") continue;
 			const o = l as Record<string, unknown>;
-			if (o.font === from) {
-				if (updateLayers) o.font = to;
-				else delete o.font;
-			}
+			for (const k of fontFields)
+				if (o[k] === from) {
+					if (updateLayers) o[k] = to;
+					else delete o[k];
+				}
 			walk(o.layers);
 		}
 	};
@@ -250,7 +255,8 @@ export function renameFont(
 
 /**
  * Removes font `name` from a design, in place (for use inside editDoc):
- * layers that used it lose their `font`, so they draw with the default font.
+ * layers that used it lose that font field (`font`, `font_bold`, ...), so they
+ * draw with the default font (or faux bold for a bold style).
  */
 export function removeFont(doc: Record<string, unknown>, name: string) {
 	const fonts = doc.fonts as Record<string, unknown> | undefined;
@@ -260,7 +266,7 @@ export function removeFont(doc: Record<string, unknown>, name: string) {
 		for (const l of layers) {
 			if (!l || typeof l !== "object") continue;
 			const o = l as Record<string, unknown>;
-			if (o.font === name) delete o.font;
+			for (const k of fontFields) if (o[k] === name) delete o[k];
 			walk(o.layers);
 		}
 	};
