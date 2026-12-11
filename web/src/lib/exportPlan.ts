@@ -3,10 +3,12 @@
 
 export type ExportScope = "card" | "design" | "all";
 /**
- * "sheet": the cards of a design tiled into PNG sheets (a deck image for a
+ * "sheet": the cards of a design tiled into sheets (a deck image for a
  * tabletop simulator), like `yoshida render --sheet`.
  */
 export type ExportFormat = "png" | "jpeg" | "webp" | "svg" | "pdf" | "sheet";
+/** The image file type of the sheets, like `--sheet` with `--jpg` or `--webp`. */
+export type SheetFormat = "png" | "jpeg" | "webp";
 export type PngCompression = "fast" | "default" | "smallest";
 export type CropMarks = "auto" | "on" | "off";
 /**
@@ -42,17 +44,23 @@ export type ExportSettings = {
 	resolution: "scale" | "dpi";
 	pngDepth: 8 | 16;
 	pngCompression: PngCompression;
+	/** JPEG and WebP quality, 1 to 100 (`--quality`); a WebP at 100 is lossless. */
 	jpegQuality: number;
 	/** JPEG has no transparency: transparent pixels are shown on this color. */
 	jpegBackground: string;
 	webpQuality: number;
-	webpLossless: boolean;
+	/** The opaque color under a WebP's transparent pixels; "" keeps the transparency. */
+	webpBackground: string;
 	cropMarks: CropMarks;
 	/** PDF pages as vector drawing or as one image per page. */
 	pdfVector: boolean;
 	/** Cards per row and rows per sheet. */
 	sheetCols: number;
 	sheetRows: number;
+	/** The sheets' file type, its quality and the color under its transparent pixels ("" for none: white for JPEG). */
+	sheetFormat: SheetFormat;
+	sheetQuality: number;
+	sheetBackground: string;
 	/**
 	 * The bottom-right cell of every sheet: "none" (a card like the others),
 	 * "blank", "back" (the card `sheetBack` names) or "card:ID" (that card of
@@ -89,6 +97,8 @@ export const EXPORT_FORMATS: ExportFormat[] = [
 export const MAX_SHEET_GRID = 100;
 /** The core's limit for each side of a sheet, in pixels. */
 export const SHEET_MAX_SIDE = 20000;
+/** The WebP format's limit for each side of an image, in pixels. */
+export const WEBP_MAX_SIDE = 16383;
 
 /** The scales an export renders at (what the server and the CLI accept). */
 export const MIN_SCALE = 1;
@@ -126,12 +136,15 @@ export const defaultExportSettings: ExportSettings = {
 	jpegQuality: 90,
 	jpegBackground: "#ffffff",
 	webpQuality: 90,
-	webpLossless: false,
+	webpBackground: "",
 	cropMarks: "auto",
 	pdfVector: true,
 	// Ten by seven: the largest deck image the common tabletop simulators take.
 	sheetCols: 10,
 	sheetRows: 7,
+	sheetFormat: "png",
+	sheetQuality: 90,
+	sheetBackground: "",
 	sheetLast: "none",
 	sheetBack: "",
 	pdfLayout: "card",
@@ -183,6 +196,12 @@ const extensions: Record<ExportFormat, string> = {
 	sheet: "png",
 };
 
+export const sheetFormatLabels: Record<SheetFormat, string> = {
+	png: "PNG",
+	jpeg: "JPEG",
+	webp: "WebP",
+};
+
 export const formatLabels: Record<ExportFormat, string> = {
 	png: "PNG",
 	jpeg: "JPEG",
@@ -203,6 +222,17 @@ const within = (v: unknown, lo: number, hi: number, fallback: number) =>
 /** A typed quality, 1 to 100: out of range is clamped, anything else gives `fallback`. */
 export const cleanQuality = (v: unknown, fallback: number) =>
 	clampInt(v, 1, 100, fallback);
+
+/**
+ * A color as `#rrggbb` (lower case), or "" when `empty` allows none;
+ * anything else gives `fallback`.
+ */
+export const cleanColor = (v: unknown, fallback: string, empty = false) =>
+	typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v)
+		? v.toLowerCase()
+		: empty && v === ""
+			? ""
+			: fallback;
 
 /** A typed number of columns or rows: 1 to 100, anything else gives `fallback`. */
 export const cleanGrid = (v: unknown, fallback: number) =>
@@ -246,18 +276,24 @@ export function cleanSettings(raw: unknown): ExportSettings {
 			d.pngCompression,
 		),
 		jpegQuality: clampInt(r.jpegQuality, 1, 100, d.jpegQuality),
-		jpegBackground:
-			typeof r.jpegBackground === "string" &&
-			/^#[0-9a-f]{6}$/i.test(r.jpegBackground)
-				? r.jpegBackground
-				: d.jpegBackground,
-		webpQuality: clampInt(r.webpQuality, 1, 100, d.webpQuality),
-		webpLossless:
-			typeof r.webpLossless === "boolean" ? r.webpLossless : d.webpLossless,
+		jpegBackground: cleanColor(r.jpegBackground, d.jpegBackground),
+		// The Lossless switch of older versions is quality 100.
+		webpQuality:
+			r.webpLossless === true
+				? 100
+				: clampInt(r.webpQuality, 1, 100, d.webpQuality),
+		webpBackground: cleanColor(r.webpBackground, d.webpBackground, true),
 		cropMarks: pick(r.cropMarks, ["auto", "on", "off"] as const, d.cropMarks),
 		pdfVector: typeof r.pdfVector === "boolean" ? r.pdfVector : d.pdfVector,
 		sheetCols: cleanGrid(r.sheetCols, d.sheetCols),
 		sheetRows: cleanGrid(r.sheetRows, d.sheetRows),
+		sheetFormat: pick(
+			r.sheetFormat,
+			["png", "jpeg", "webp"] as const,
+			d.sheetFormat,
+		),
+		sheetQuality: clampInt(r.sheetQuality, 1, 100, d.sheetQuality),
+		sheetBackground: cleanColor(r.sheetBackground, d.sheetBackground, true),
 		sheetLast: cleanLast(r.sheetLast, d.sheetLast),
 		sheetBack:
 			typeof r.sheetBack === "string" ? r.sheetBack.trim() : d.sheetBack,
@@ -573,27 +609,100 @@ export function sheetLastProblem(
 /**
  * Path of sheet `n` (from 1) of a set inside the ZIP: `<set>.png`, or
  * `<set>-<n>.png` when the set takes `many` sheets (the names the command
- * line writes).
+ * line writes), with `.jpg` or `.webp` for those formats.
  */
-export const sheetPath = (set: string, n: number, many: boolean) =>
-	many ? `${set}-${n}.png` : `${set}.png`;
+export const sheetPath = (
+	set: string,
+	n: number,
+	many: boolean,
+	format: SheetFormat = "png",
+) => {
+	const ext = extensions[format];
+	return many ? `${set}-${n}.${ext}` : `${set}.${ext}`;
+};
 
 /**
  * Why a sheet of `cols` x `rows` cards of `size` pixels cannot be made
- * (the core's limits for a sheet), or "" when it can.
+ * (the core's limits for a sheet, the WebP format's for a WebP sheet), or ""
+ * when it can.
  */
 export function sheetProblem(
 	size: { w: number; h: number } | null,
 	cols: number,
 	rows: number,
+	format: SheetFormat = "png",
 ): string {
 	if (!size) return "";
 	const w = size.w * cols;
 	const h = size.h * rows;
-	if (w > SHEET_MAX_SIDE || h > SHEET_MAX_SIDE)
-		return `a ${cols} x ${rows} sheet would be ${w} x ${h} px; the limit is ${SHEET_MAX_SIDE} px on each side`;
+	const max = format === "webp" ? WEBP_MAX_SIDE : SHEET_MAX_SIDE;
+	if (w > max || h > max)
+		return `a ${cols} x ${rows} sheet would be ${w} x ${h} px; the limit${format === "webp" ? " of WebP" : ""} is ${max} px on each side`;
 	return "";
 }
+
+/** A JPEG or WebP file's settings: the quality, and the color under it ("" for none). */
+export type LossyOptions = { quality: number; background: string };
+
+/**
+ * The file type and options of the card images of `f`, or of the sheets
+ * ("sheet"): what the core, the browser's encoder or the server is asked for.
+ */
+export function imageOptions(
+	s: Pick<
+		ExportSettings,
+		| "jpegQuality"
+		| "jpegBackground"
+		| "webpQuality"
+		| "webpBackground"
+		| "sheetFormat"
+		| "sheetQuality"
+		| "sheetBackground"
+	>,
+	f: "png" | "jpeg" | "webp" | "sheet",
+): { format: SheetFormat } & LossyOptions {
+	const d = defaultExportSettings;
+	if (f === "jpeg")
+		return {
+			format: f,
+			quality: cleanQuality(s.jpegQuality, d.jpegQuality),
+			background: cleanColor(s.jpegBackground, d.jpegBackground),
+		};
+	if (f === "webp")
+		return {
+			format: f,
+			quality: cleanQuality(s.webpQuality, d.webpQuality),
+			background: cleanColor(s.webpBackground, "", true),
+		};
+	if (f === "sheet" && (s.sheetFormat === "jpeg" || s.sheetFormat === "webp"))
+		return {
+			format: s.sheetFormat,
+			quality: cleanQuality(s.sheetQuality, d.sheetQuality),
+			background: cleanColor(s.sheetBackground, "", true),
+		};
+	return { format: "png", quality: d.jpegQuality, background: "" };
+}
+
+/**
+ * The "format", "quality" and "background" of a server render request (and
+ * of the core's render and sheet_finish ops) for a file of these options,
+ * like `--jpg` / `--webp`, `--quality` and `--background`. PNG has no
+ * quality and no background; a JPEG without a background is drawn over
+ * white.
+ */
+export function lossyFields(
+	o: { format: SheetFormat } & LossyOptions,
+): { format: "png" | "jpg" | "webp"; quality?: number; background?: string } {
+	if (o.format === "png") return { format: "png" };
+	return {
+		format: o.format === "jpeg" ? "jpg" : "webp",
+		quality: o.quality,
+		...(o.background ? { background: o.background } : {}),
+	};
+}
+
+/** True when a WebP of these options keeps every pixel: quality 100, like `--webp --quality 100`. */
+export const webpLossless = (o: LossyOptions) => o.quality >= 100;
 
 /**
  * What an export of `scope` writes. `current` is the set shown, `card` the
@@ -606,6 +715,7 @@ export function planExport(
 				ExportSettings,
 				| "sheetCols"
 				| "sheetRows"
+				| "sheetFormat"
 				| "sheetLast"
 				| "sheetBack"
 				| "pdfLayout"
@@ -691,7 +801,8 @@ export function planExport(
 			) ?? targets[0];
 		const id = sets.find((x) => x.name === t.set)?.cards[t.cards[0]] ?? "";
 		if (imageFormats.length) fileName = `${id}.${extensions[imageFormats[0]]}`;
-		else if (sheet) fileName = `${project}-${t.set}.png`;
+		else if (sheet)
+			fileName = `${project}-${t.set}.${extensions[s.sheetFormat ?? "png"]}`;
 		else if (s.scope === "card") fileName = `${id}.pdf`;
 		else fileName = `${project}-${t.set}.pdf`;
 	}
@@ -886,25 +997,6 @@ export const formatMm = (mm: { w: number; h: number }) =>
 	`${round(mm.w, 1)} × ${round(mm.h, 1)} mm`;
 
 /**
- * Writes `dpi` into a JPEG's JFIF header (the browser's encoder leaves it
- * at 1:1 without units), so the image prints at the design's size. Files
- * without a JFIF header are left as they are.
- */
-export function setJpegDpi(jpeg: Uint8Array, dpi: number): Uint8Array {
-	const d = Math.round(dpi);
-	if (!(d > 0 && d <= 65535) || jpeg.length < 18) return jpeg;
-	const jfif = [0xff, 0xd8, 0xff, 0xe0];
-	if (jfif.some((b, i) => jpeg[i] !== b)) return jpeg;
-	if (String.fromCharCode(...jpeg.subarray(6, 11)) !== "JFIF\0") return jpeg;
-	jpeg[13] = 1; // dots per inch
-	jpeg[14] = d >> 8;
-	jpeg[15] = d & 0xff;
-	jpeg[16] = d >> 8;
-	jpeg[17] = d & 0xff;
-	return jpeg;
-}
-
-/**
  * True when a design's canvas has a bleed (crop marks "auto"): a number
  * above 0, or an expression (worked out only when rendering).
  */
@@ -945,8 +1037,9 @@ export async function canEncodeWebp(): Promise<boolean> {
 
 /**
  * Whether this browser writes true lossless WebP at quality 1 (Chrome and
- * Edge do; others write their highest lossy quality): a few pixels of noise
- * are written and read back.
+ * Edge do; others write their highest lossy quality, near-lossless): a few
+ * pixels of noise are written and read back. The dialog's quality 100 asks
+ * for quality 1.
  */
 export async function canEncodeLosslessWebp(): Promise<boolean> {
 	try {
@@ -1015,7 +1108,10 @@ export type SampleRequest = {
 		| "jpegQuality"
 		| "jpegBackground"
 		| "webpQuality"
-		| "webpLossless"
+		| "webpBackground"
+		| "sheetFormat"
+		| "sheetQuality"
+		| "sheetBackground"
 		| "pdfVector"
 		| "cropMarks"
 	>;
@@ -1074,25 +1170,35 @@ export function fallbackSample(
 		| "pngCompression"
 		| "jpegQuality"
 		| "webpQuality"
-		| "webpLossless"
 		| "pdfVector"
-	>,
+	> &
+		Partial<Pick<ExportSettings, "sheetFormat" | "sheetQuality">>,
 ): FormatSample {
 	const px = Math.max(1, w * h);
 	const png =
 		1.2 *
 		(s.pngDepth === 16 ? 1.9 : 1) *
 		(s.pngCompression === "fast" ? 1.3 : s.pngCompression === "smallest" ? 0.9 : 1);
-	const q = Math.max(0.01, Math.min(1, s.jpegQuality / 100));
-	const jpeg = 0.05 + 0.55 * q * q;
-	const wq = Math.max(0.01, Math.min(1, s.webpQuality / 100));
-	const webp = s.webpLossless ? 0.8 * png : 0.7 * (0.05 + 0.55 * wq * wq);
+	// Bytes per pixel of a JPEG or a WebP at quality `quality`; a WebP at 100 is lossless.
+	const lossy = (kind: "jpeg" | "webp", quality: number) => {
+		const q = Math.max(0.01, Math.min(1, quality / 100));
+		if (kind === "jpeg") return 0.05 + 0.55 * q * q;
+		return quality >= 100 ? 0.8 * 1.2 : 0.7 * (0.05 + 0.55 * q * q);
+	};
 	if (format === "svg") return { bytes: 30_000, w, h };
 	if (format === "pdf")
 		return s.pdfVector
 			? { bytes: 60_000, w, h, more: 80_000 }
 			: { bytes: Math.round(png * px), w, h, pixels: true };
-	const bpp = format === "jpeg" ? jpeg : format === "webp" ? webp : png;
+	const sheet = s.sheetFormat ?? "png";
+	const bpp =
+		format === "jpeg" || format === "webp"
+			? lossy(format, format === "jpeg" ? s.jpegQuality : s.webpQuality)
+			: format === "sheet" && sheet !== "png"
+				? lossy(sheet, s.sheetQuality ?? 90)
+				: format === "sheet"
+					? 1.2
+					: png;
 	return { bytes: Math.round(bpp * px), w, h };
 }
 

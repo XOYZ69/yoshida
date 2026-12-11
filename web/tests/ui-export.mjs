@@ -4,11 +4,13 @@
 // quality slider; the resolution slider and the target dpi, the pixel limit,
 // the trim size; its keyboard handling, the reasons Export is off and the
 // remembered settings; the Render on server switch, with a mocked server;
-// designs with and without a dpi, by the same dpi or the same scale).
+// designs with and without a dpi, by the same dpi or the same scale; JPEG
+// and WebP cards and sheets of the forge example, their quality and
+// background, and the fields a server gets for them).
 //
 //   node tests/ui-export.mjs [http://localhost:4173/]
 import { readFile } from "node:fs/promises";
-import { unzipSync } from "fflate";
+import { unzipSync, zipSync } from "fflate";
 import { chromium } from "playwright";
 
 const base =
@@ -535,13 +537,17 @@ const webpBox = p.locator(`${dialog} label.opt:has-text("WebP") input`);
 if (await webpBox.isDisabled()) ok("WebP is offered in Chromium", false);
 else {
 	await choose("card", ["WebP"]);
-	await p
-		.locator(`${dialog} label:has-text("Lossless") input`)
-		.setChecked(true);
+	const webpField = p.locator(
+		`${dialog} input[type=number][aria-label="WebP quality, exact value"]`,
+	);
+	await webpField.fill("100");
+	await webpField.dispatchEvent("change");
+	const note = await p.locator(`${dialog} .lossless`).innerText();
+	ok("WebP at 100 says it is lossless", /^100 is lossless/.test(note), note);
 	f = await exportNow();
 	const head = f.data.subarray(0, 16).toString("latin1");
 	ok(
-		"one card as lossless WebP",
+		"one card as WebP at quality 100 is lossless (VP8L)",
 		f.name === `${cardId}.webp` &&
 			head.startsWith("RIFF") &&
 			head.slice(8, 12) === "WEBP" &&
@@ -567,7 +573,9 @@ ok(
 	(await p.isChecked(`${dialog} input[name=export-scope][value=card]`)) &&
 		(await p.isChecked(`${dialog} label.opt:has-text("WebP") input`)) &&
 		!(await p.isChecked(`${dialog} label.opt:has-text("PNG") input`)) &&
-		(await p.isChecked(`${dialog} label:has-text("Lossless") input`)) &&
+		(await p.inputValue(
+			`${dialog} input[type=number][aria-label="WebP quality, exact value"]`,
+		)) === "100" &&
 		(await scaleSlider.inputValue()) === "1" &&
 		(await p
 			.locator(`${dialog} label.opt:has-text("PNG") input`)
@@ -924,6 +932,211 @@ ok(
 	(await sameScale.isChecked()) && !(await sameDpi.isChecked()),
 );
 await p.keyboard.press("Escape");
+
+// JPEG and WebP of the forge example: cards and sheets, their quality and
+// background. JPEG comes from yoshida's own encoder (as `--jpg` writes it),
+// WebP from the browser's.
+{
+	await p.goto(base);
+	await rendered();
+	await p.click(".project-btn");
+	await p.locator('.menu [role=menuitem]:has-text("forge")').first().click();
+	await rendered();
+	/** Decodes an image in the page: its size and the RGBA of pixel x, y. */
+	const pixel = (data, x, y) =>
+		p.evaluate(
+			async ([b64, x, y]) => {
+				const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+				const img = await createImageBitmap(new Blob([bytes]), {
+					premultiplyAlpha: "none",
+					colorSpaceConversion: "none",
+				});
+				const c = new OffscreenCanvas(img.width, img.height);
+				const g = c.getContext("2d");
+				g.drawImage(img, 0, 0);
+				return {
+					w: img.width,
+					h: img.height,
+					px: [...g.getImageData(x, y, 1, 1).data],
+				};
+			},
+			[Buffer.from(data).toString("base64"), x, y],
+		);
+	const isJpeg = (d) => d[0] === 0xff && d[1] === 0xd8 && d[2] === 0xff;
+	const isWebp = (d) => {
+		const h = Buffer.from(d.subarray(0, 16)).toString("latin1");
+		return h.startsWith("RIFF") && h.slice(8, 12) === "WEBP";
+	};
+	const near = (px, rgb, tol = 8) =>
+		rgb.every((v, i) => Math.abs(px[i] - v) <= tol);
+	const quality = async (label, q) => {
+		const field = p.locator(
+			`${dialog} input[type=number][aria-label="${label} quality, exact value"]`,
+		);
+		await field.fill(String(q));
+		await field.dispatchEvent("change");
+	};
+	const setColor = async (name, hex) => {
+		await p.click(`${dialog} button[aria-label^="${name}"]`);
+		const field = p.locator(
+			`${dialog} [role=dialog][aria-label="Color picker"] input[aria-label="Hex color"]`,
+		);
+		await field.fill(hex);
+		await field.press("Enter");
+		await p.keyboard.press("Escape");
+	};
+
+	// A design as JPEG files: the size of the cards, made by the core.
+	await openDialog();
+	await choose("design", ["JPEG"]);
+	await quality("JPEG", 90);
+	f = await exportNow();
+	let entries = Object.entries(unzipSync(f.data));
+	const sizes = entries.map(([, d]) => jpegSize(Buffer.from(d)));
+	ok(
+		"forge: a design as JPEG files of 500 x 700",
+		/^forge-projects\.zip$/.test(f.name) &&
+			entries.length === 3 &&
+			entries.every(([n, d]) => /^projects\/[^/]+\.jpg$/.test(n) && isJpeg(d)) &&
+			sizes.every((x) => x?.w === 500 && x?.h === 700),
+		`${f.name} ${entries.map(([n]) => n).join()} ${JSON.stringify(sizes)}`,
+	);
+	const decoded = await pixel(entries[0][1], 250, 350);
+	ok("forge: the JPEG decodes to 500 x 700", decoded.w === 500 && decoded.h === 700, JSON.stringify(decoded));
+
+	// The quality changes the file.
+	await openDialog();
+	await choose("card", ["JPEG"]);
+	await quality("JPEG", 30);
+	const low = await exportNow();
+	await openDialog();
+	await quality("JPEG", 95);
+	const high = await exportNow();
+	ok(
+		"forge: JPEG quality 30 makes a smaller file than 95",
+		isJpeg(low.data) && isJpeg(high.data) && low.data.length < high.data.length * 0.7,
+		`${low.data.length} < ${high.data.length}`,
+	);
+
+	// A design as WebP files: lossy below 100.
+	await openDialog();
+	await choose("design", ["WebP"]);
+	await quality("WebP", 80);
+	f = await exportNow();
+	entries = Object.entries(unzipSync(f.data));
+	const webp0 = await pixel(entries[0][1], 0, 0);
+	ok(
+		"forge: a design as lossy WebP files of 500 x 700",
+		entries.length === 3 &&
+			entries.every(([n, d]) => /^projects\/[^/]+\.webp$/.test(n) && isWebp(d) && Buffer.from(d).includes(Buffer.from("VP8 "))) &&
+			webp0.w === 500 && webp0.h === 700,
+		`${entries.map(([n]) => n).join()} ${JSON.stringify(webp0)}`,
+	);
+
+	// A JPEG sheet: 3 cards on 2 x 2, the empty cell on the background.
+	await openDialog();
+	await choose("design", ["Sheet"]);
+	await p.locator(`${dialog} input[aria-label^="Sheet columns"]`).fill("2");
+	await p.locator(`${dialog} input[aria-label="Sheet rows"]`).fill("2");
+	await pick("Sheet file type", "JPEG");
+	await quality("Sheet", 85);
+	ok(
+		"forge: the JPEG sheet is one .jpg",
+		/1 file: forge-projects\.jpg/.test(await p.locator(`${dialog} .summary`).innerText()),
+		await p.locator(`${dialog} .summary`).innerText(),
+	);
+	f = await exportNow();
+	let sheet = jpegSize(f.data);
+	let empty = await pixel(f.data, 750, 1050);
+	ok(
+		"forge: a JPEG sheet of 1000 x 1400, the empty cell white",
+		f.name === "forge-projects.jpg" && isJpeg(f.data) && sheet?.w === 1000 && sheet?.h === 1400 && near(empty.px, [255, 255, 255]),
+		`${f.name} ${JSON.stringify(sheet)} ${JSON.stringify(empty.px)}`,
+	);
+	await openDialog();
+	await setColor("Sheet background", "#000000");
+	f = await exportNow();
+	empty = await pixel(f.data, 750, 1050);
+	ok("forge: the sheet's background colour fills the empty cell", isJpeg(f.data) && near(empty.px, [0, 0, 0]), JSON.stringify(empty.px));
+
+	// A WebP sheet keeps the transparency, or has a background.
+	await openDialog();
+	await pick("Sheet file type", "WebP");
+	await quality("Sheet", 90);
+	await p.locator(`${dialog} input[aria-label="Sheet background"]`).setChecked(false);
+	f = await exportNow();
+	empty = await pixel(f.data, 750, 1050);
+	const card = await pixel(f.data, 250, 350);
+	ok(
+		"forge: a WebP sheet of 1000 x 1400, the empty cell transparent",
+		f.name === "forge-projects.webp" && isWebp(f.data) && empty.w === 1000 && empty.h === 1400 && empty.px[3] === 0 && card.px[3] === 255,
+		`${f.name} ${JSON.stringify(empty)} ${JSON.stringify(card.px)}`,
+	);
+	await openDialog();
+	await p.locator(`${dialog} input[aria-label="Sheet background"]`).setChecked(true);
+	f = await exportNow();
+	empty = await pixel(f.data, 750, 1050);
+	ok("forge: a WebP sheet with a background is opaque", isWebp(f.data) && empty.px[3] === 255 && near(empty.px, [255, 255, 255]), JSON.stringify(empty.px));
+
+	// The last cell still works with a JPEG sheet: kept empty, 3 cards on 2 x 2.
+	await openDialog();
+	await pick("Sheet file type", "JPEG");
+	await pick("Last cell", "Empty");
+	f = await exportNow();
+	sheet = jpegSize(f.data);
+	ok("forge: a JPEG sheet with an empty last cell", f.name === "forge-projects.jpg" && sheet?.w === 1000 && sheet?.h === 1400, `${f.name} ${JSON.stringify(sheet)}`);
+
+	// With a server: JPEG, WebP and sheets of a design go to it with their
+	// format, quality and background, as the server API takes them.
+	const bodies = [];
+	await p.route("**/api/render", (r) => {
+		const body = JSON.parse(r.request().postData() ?? "{}");
+		bodies.push(body);
+		const ext = body.format === "jpg" ? "jpg" : body.format;
+		const name = body.sheet ? `${body.set}.${ext}` : `${body.set}/x.${ext}`;
+		r.fulfill({
+			contentType: "application/zip",
+			body: Buffer.from(zipSync({ [name]: new Uint8Array([1, 2, 3]) })),
+		});
+	});
+	await openDialog();
+	await choose("design", ["JPEG", "WebP", "Sheet"]);
+	await quality("JPEG", 70);
+	await quality("WebP", 100);
+	await p.locator(`${dialog} input[aria-label="WebP background"]`).setChecked(false);
+	await pick("Sheet file type", "JPEG");
+	await quality("Sheet", 60);
+	await dialogSwitch.check();
+	ok(
+		"forge: with a server every format of a design renders there",
+		/The server renders everything/.test(await whereNote()),
+		await whereNote(),
+	);
+	f = await exportNow();
+	const byFormat = Object.fromEntries(bodies.map((x) => [x.sheet ? "sheet" : x.format, x]));
+	ok(
+		"forge: the server gets JPEG with its quality and background",
+		byFormat.jpg?.quality === 70 && byFormat.jpg?.background === "#ffffff" && !byFormat.jpg?.sheet,
+		JSON.stringify(byFormat.jpg && { ...byFormat.jpg, files: undefined }),
+	);
+	ok(
+		"forge: the server gets WebP at 100 (lossless) without a background",
+		byFormat.webp?.quality === 100 && byFormat.webp?.background === undefined,
+		JSON.stringify(byFormat.webp && { ...byFormat.webp, files: undefined }),
+	);
+	// The sheet keeps the background and the empty last cell chosen above.
+	ok(
+		"forge: the server gets the JPEG sheet with its grid, last cell, quality and background",
+		byFormat.sheet?.format === "jpg" && byFormat.sheet?.quality === 60 && byFormat.sheet?.background === "#ffffff" && byFormat.sheet?.sheet?.cols === 2 && byFormat.sheet?.sheet?.rows === 2 && byFormat.sheet?.sheet?.last === "blank",
+		JSON.stringify(byFormat.sheet && { ...byFormat.sheet, files: undefined }),
+	);
+	const names = Object.keys(unzipSync(f.data)).sort().join();
+	ok("forge: the server's files go into the ZIP", names === "projects.jpg,projects/x.jpg,projects/x.webp", names);
+	await p
+		.waitForSelector(".progress", { state: "detached", timeout: 10000 })
+		.catch(() => {});
+	await toolbarSwitch.uncheck();
+}
 
 ok("no page errors", logs.length === 0, logs.join(" | "));
 await b.close();

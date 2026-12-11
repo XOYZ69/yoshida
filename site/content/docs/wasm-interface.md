@@ -78,10 +78,12 @@ In this mode `path` of `scope` and `eval` is a JSON Pointer into the component f
 | `now`     | none | UTC instant `YYYY-MM-DDTHH:MM:SSZ`: `render.now`. `render.date` and `render.time` are it shifted by the offset. Overrides `date`. An invalid value is ignored, so the render falls back to `date` at midnight |
 | `utc_offset` | project's | Hours from UTC, -14 to 14, replaces the project's `utc_offset`. Other values are ignored |
 | `preview` | `true`         | Missing or undecodable images become a placeholder and a warning                   |
-| `format`  | `"rgba"`       | `rgba` (raw 8-bit RGBA for a canvas), `png` or `png16`                             |
+| `format`  | `"rgba"`       | `rgba` (raw 8-bit RGBA for a canvas), `png`, `png16` or `jpg` (a JPEG file, the same as [`yoshida render --jpg`](@/docs/command-line.md#jpeg-and-webp) writes, with the dpi) |
 | `layout`  | `false`        | Also return the resolved bounds of every layer                                     |
 | `scale`   | `1`            | Bitmap pixels per canvas pixel. Below 1 a smaller preview render; above 1 a larger export. Each side of the bitmap must stay within 10000 pixels (else error 5001 and no image). Layout and expressions stay in canvas pixels |
 | `compression` | `"default"` | PNG deflate effort: `fast`, `default` or `smallest`. The pixels are the same      |
+| `quality` | `90`           | With `jpg`: a whole number from 1 to 100, like `--quality`. Anything else answers `{ "error": ... }` |
+| `background` | white       | With `jpg`: the opaque colour (`"#rrggbb"`) under transparent pixels, like `--background`. Anything else answers `{ "error": ... }` |
 
 The answer's JSON is:
 
@@ -118,6 +120,8 @@ The same PDF can be built one page per request, so the page can show progress an
 ### Sheets
 
 A [deck sheet](@/docs/command-line.md#sheets) is built one card per request: `{ "op": "sheet_begin", "cols": 10, "rows": 7 }` (1 to 100 each), then `{ "op": "sheet_card", "set", "card", "date", "now", "utc_offset", "scale" }` per card, then `{ "op": "sheet_finish" }`, which returns the sheet as a PNG (the binary result) and `{ "cards", "filled", "width", "height" }`. The cell size is the size of the first card placed.
+
+`sheet_finish` takes an optional `"format"`: `"png"` (the default), `"jpg"` (a JPEG file with `quality` and `background` as for `render`, the same as `--sheet --jpg` writes) or `"rgba"` (the raw 8-bit RGBA pixels, straight alpha, `width` x `height`). The module has no WebP encoder, which would make it much larger: the editor asks for `"rgba"` and makes a WebP sheet with the browser's encoder. Another format answers `{ "error": ... }`.
 
 `sheet_card` puts the card into the first free cell, counted left to right, top to bottom from 0. With `"slot": n` (0 to `cols x rows - 1`) it goes into cell `n` instead: that is how the back (a card of another set) or the reserved card of `last` goes into the last cell, `cols x rows - 1`. A slot that already holds a card is an error, and a card without a slot skips the cells that hold one, so no card is drawn over another. A `blank` last cell needs no request. The answer is `{ "cards", "filled", "full", "diagnostics" }`: `cards` counts the cards placed without a slot, `filled` the cells that hold a card, and `full` is true when every cell holds one (a card without a slot is then an error until `sheet_finish`). With a reserved last cell a sheet holds `cols x rows - 1` cards in order; the editor counts them and starts the next sheet itself (`core/sheetplan.zig` has the rules).
 

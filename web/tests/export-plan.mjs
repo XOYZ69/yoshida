@@ -1,7 +1,8 @@
 // Checks what the export dialog plans to write: file names, ZIP or single
 // file, the summary line, stored settings, the scale and size of each design
 // (by scale or by target dpi, within the pixel limit, with the trim size),
-// the JPEG dpi patch and the bleed test for crop marks.
+// the JPEG and WebP options (and the server fields they make) and the bleed
+// test for crop marks.
 //
 //   node --experimental-strip-types tests/export-plan.mjs
 import {
@@ -28,7 +29,6 @@ import {
 	planSummary,
 	scaleFits,
 	scaleFor,
-	setJpegDpi,
 	withCardSizes,
 } from "../src/lib/exportPlan.ts";
 
@@ -291,25 +291,6 @@ ok(
 		formatDpi(317.5) === "317.5",
 );
 
-const jfif = Uint8Array.from([
-	0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1,
-	0, 0,
-]);
-setJpegDpi(jfif, 600);
-ok(
-	"JPEG dpi is written to the JFIF header",
-	jfif[13] === 1 &&
-		jfif[14] * 256 + jfif[15] === 600 &&
-		jfif[16] * 256 + jfif[17] === 600,
-);
-const other = Uint8Array.from([
-	0xff, 0xd8, 0xff, 0xe1, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-]);
-ok(
-	"other JPEGs are left alone",
-	setJpegDpi(other.slice(), 300).every((b, i) => b === other[i]),
-);
-
 ok(
 	"bleed is found: above 0, or an expression",
 	designHasBleed('{"canvas":{"bleed":12}}') &&
@@ -356,6 +337,82 @@ ok(
 	);
 	const c = mod.cleanSettings({ sheetCols: 0, sheetRows: 250, formats: ["sheet", "nope"] });
 	ok("sheet: stored grid is kept within 1 to 100", c.sheetCols === 1 && c.sheetRows === 100 && c.formats.join() === "sheet" && mod.cleanSettings({}).sheetCols === 10 && mod.cleanSettings({}).sheetRows === 7 && mod.cleanGrid("x", 4) === 4 && mod.cleanGrid(2.6, 4) === 3);
+
+	// JPEG and WebP sheets: the names and limits of `--sheet --jpg` / `--webp`.
+	pl = plan({ sheetFormat: "jpeg" });
+	ok("sheet: a JPEG sheet is <project>-<set>.jpg", !pl.zip && pl.fileName === "game-a.jpg", pl.fileName);
+	pl = plan({ sheetFormat: "webp" });
+	ok("sheet: a WebP sheet is <project>-<set>.webp", !pl.zip && pl.fileName === "game-a.webp", pl.fileName);
+	ok(
+		"sheet: names with .jpg and .webp",
+		mod.sheetPath("a", 1, false, "jpeg") === "a.jpg" &&
+			mod.sheetPath("a", 3, true, "jpeg") === "a-3.jpg" &&
+			mod.sheetPath("a", 1, false, "webp") === "a.webp" &&
+			mod.sheetPath("a", 2, true, "png") === "a-2.png",
+	);
+	ok(
+		"sheet: a WebP sheet is at most 16383 px a side",
+		mod.sheetProblem({ w: 750, h: 1050 }, 20, 1, "webp") === "" &&
+			/the limit of WebP is 16383 px/.test(mod.sheetProblem({ w: 750, h: 1050 }, 22, 1, "webp")) &&
+			mod.sheetProblem({ w: 750, h: 1050 }, 22, 1, "jpeg") === "" &&
+			mod.WEBP_MAX_SIDE === 16383,
+	);
+	const d = mod.cleanSettings({});
+	ok(
+		"settings: PNG sheets, quality 90 and no background to start with",
+		d.sheetFormat === "png" && d.sheetQuality === 90 && d.sheetBackground === "" && d.webpQuality === 90 && d.webpBackground === "" && d.jpegBackground === "#ffffff" && !("webpLossless" in d),
+	);
+	const st = mod.cleanSettings({ sheetFormat: "gif", sheetQuality: 0, sheetBackground: "#ABCDEF", webpBackground: "blue", jpegBackground: "" });
+	ok(
+		"settings: a stored sheet format, quality and backgrounds are cleaned",
+		st.sheetFormat === "png" && st.sheetQuality === 1 && st.sheetBackground === "#abcdef" && st.webpBackground === "" && st.jpegBackground === "#ffffff",
+		JSON.stringify([st.sheetFormat, st.sheetQuality, st.sheetBackground, st.webpBackground, st.jpegBackground]),
+	);
+	ok(
+		"settings: a WebP sheet and a WebP background are kept",
+		mod.cleanSettings({ sheetFormat: "webp", webpBackground: "#102030" }).sheetFormat === "webp" &&
+			mod.cleanSettings({ webpBackground: "#102030" }).webpBackground === "#102030",
+	);
+	ok(
+		"settings: the old Lossless switch is WebP quality 100",
+		mod.cleanSettings({ webpLossless: true, webpQuality: 70 }).webpQuality === 100 &&
+			mod.cleanSettings({ webpLossless: false, webpQuality: 70 }).webpQuality === 70,
+	);
+	ok(
+		"colors: #rrggbb in lower case, or empty where allowed",
+		mod.cleanColor("#FFAA00", "#ffffff") === "#ffaa00" &&
+			mod.cleanColor("", "#ffffff") === "#ffffff" &&
+			mod.cleanColor("", "#ffffff", true) === "" &&
+			mod.cleanColor("#ffaa0080", "", true) === "" &&
+			mod.cleanColor(12, "#000000") === "#000000",
+	);
+}
+
+// JPEG and WebP options, and the fields of a server request (like --jpg,
+// --webp, --quality and --background).
+{
+	const mod = await import("../src/lib/exportPlan.ts");
+	const st = { ...defaultExportSettings, jpegQuality: 80, jpegBackground: "#000000", webpQuality: 100, webpBackground: "", sheetFormat: "jpeg", sheetQuality: 70, sheetBackground: "" };
+	const jpeg = mod.imageOptions(st, "jpeg");
+	ok("options: JPEG cards", jpeg.format === "jpeg" && jpeg.quality === 80 && jpeg.background === "#000000", JSON.stringify(jpeg));
+	ok("options: JPEG fields", JSON.stringify(mod.lossyFields(jpeg)) === '{"format":"jpg","quality":80,"background":"#000000"}', JSON.stringify(mod.lossyFields(jpeg)));
+	const webp = mod.imageOptions(st, "webp");
+	ok("options: WebP at 100 is lossless and keeps the transparency", mod.webpLossless(webp) && JSON.stringify(mod.lossyFields(webp)) === '{"format":"webp","quality":100}', JSON.stringify(mod.lossyFields(webp)));
+	ok("options: WebP below 100 is lossy", !mod.webpLossless(mod.imageOptions({ ...st, webpQuality: 99 }, "webp")));
+	ok("options: a WebP background is sent", mod.lossyFields(mod.imageOptions({ ...st, webpBackground: "#102030" }, "webp")).background === "#102030");
+	const sheet = mod.lossyFields(mod.imageOptions(st, "sheet"));
+	ok("options: a JPEG sheet without a background is drawn over white", JSON.stringify(sheet) === '{"format":"jpg","quality":70}', JSON.stringify(sheet));
+	ok("options: a PNG sheet has no quality", JSON.stringify(mod.lossyFields(mod.imageOptions({ ...st, sheetFormat: "png" }, "sheet"))) === '{"format":"png"}');
+	ok("options: a WebP sheet", JSON.stringify(mod.lossyFields(mod.imageOptions({ ...st, sheetFormat: "webp", sheetBackground: "#ffffff" }, "sheet"))) === '{"format":"webp","quality":70,"background":"#ffffff"}');
+	ok(
+		"options: typed values out of range are cleaned",
+		mod.imageOptions({ ...st, jpegQuality: 250, jpegBackground: "red" }, "jpeg").quality === 100 &&
+			mod.imageOptions({ ...st, jpegQuality: 250, jpegBackground: "red" }, "jpeg").background === "#ffffff" &&
+			mod.imageOptions({ ...st, sheetQuality: null }, "sheet").quality === 90,
+	);
+	const fbSheet = (f, q) => fallbackSample("sheet", 1000, 1000, { ...defaultExportSettings, sheetFormat: f, sheetQuality: q }).bytes;
+	ok("fallback: a JPEG sheet is smaller than a PNG sheet", fbSheet("jpeg", 90) < fbSheet("png", 90) && fbSheet("jpeg", 50) < fbSheet("jpeg", 90));
+	ok("fallback: a lossless WebP is larger than a lossy one", fallbackSample("webp", 100, 100, { ...defaultExportSettings, webpQuality: 100 }).bytes > fallbackSample("webp", 100, 100, { ...defaultExportSettings, webpQuality: 90 }).bytes);
 }
 
 // Sheets with a kept last cell (--sheet-last): blank, back or a card of the set.

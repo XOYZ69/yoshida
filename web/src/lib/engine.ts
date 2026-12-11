@@ -158,7 +158,8 @@ export type RenderArgs = {
 	date: string;
 	now: string;
 	preview: boolean;
-	format: "rgba" | "png" | "png16";
+	/** "jpg": a JPEG file from the core's encoder, as `yoshida render --jpg` writes it. */
+	format: "rgba" | "png" | "png16" | "jpg";
 	layout?: boolean;
 	/**
 	 * Bitmap pixels per canvas pixel: below 1 a proxy render for the
@@ -167,12 +168,23 @@ export type RenderArgs = {
 	scale?: number;
 	/** PNG deflate level. */
 	compression?: "fast" | "default" | "smallest";
+	/** JPEG quality, 1 to 100 (default 90). */
+	quality?: number;
+	/** JPEG: the opaque color (`#rrggbb`) under transparent pixels (default white). */
+	background?: string;
 	/** Draw only these layer ids (and what is inside them), without the background. */
 	only?: string[];
 	/** Draw everything but these layer ids. */
 	except?: string[];
 	/** For a component set ("component:<path>"). */
 	component_preview?: ComponentPreview;
+};
+
+/** The file type of a sheet, with the quality (1 to 100) and the `#rrggbb` background of a JPEG or WebP. */
+export type SheetFile = {
+	format: "png" | "jpg" | "webp";
+	quality?: number;
+	background?: string;
 };
 
 export type SvgArgs = {
@@ -204,6 +216,12 @@ export type ScopeSymbol = {
 	options?: string[];
 	/** Lists and list items: their fields. */
 	fields?: { name: string; type: string; options?: string[] }[];
+	/**
+	 * A typed list constant of plain values: its one field (`value`) is the
+	 * item itself, so `x[i]`, `last(x)` and loop names over it are values of
+	 * that type, with no fields.
+	 */
+	bare?: boolean;
 };
 
 /** What one expression field can use, from the core (`scope` op). */
@@ -458,8 +476,9 @@ export class Engine {
 	}
 
 	/**
-	 * Renders one card once and encodes it with the browser's encoders (JPEG,
-	 * WebP), one file per entry of `encodings`.
+	 * Renders one card once and encodes it with the browser's encoders, one
+	 * file per entry of `encodings`: WebP, which the core has no encoder for
+	 * in the browser (JPEG comes from the core: `render` with "jpg").
 	 */
 	encode(
 		args: Omit<RenderArgs, "format">,
@@ -538,10 +557,11 @@ export class Engine {
 	}
 
 	/**
-	 * A sheet: the cards tiled left to right, top to bottom into one PNG
-	 * (sheetBegin, sheetCard per card, sheetFinish). A set with more cards
-	 * than one sheet holds begins again for the next sheet. `slot` puts a
-	 * card into that cell instead of the next free one (the kept last cell).
+	 * A sheet: the cards tiled left to right, top to bottom into one PNG,
+	 * JPEG or WebP (sheetBegin, sheetCard per card, sheetFinish). A set with
+	 * more cards than one sheet holds begins again for the next sheet.
+	 * `slot` puts a card into that cell instead of the next free one (the
+	 * kept last cell).
 	 */
 	sheetBegin(cols: number, rows: number) {
 		return this.call<{ cards: number }>({ op: "sheetBegin", cols, rows });
@@ -568,14 +588,19 @@ export class Engine {
 		}>({ op: "sheetCard", args });
 	}
 
-	sheetFinish() {
+	/**
+	 * The sheet as a file: PNG by default; JPEG from the core's encoder;
+	 * WebP from the browser's (its quality 100 is lossless only where the
+	 * browser writes lossless WebP), over `background` when one is given.
+	 */
+	sheetFinish(file?: SheetFile) {
 		return this.call<{
 			cards: number;
 			filled?: number;
 			width: number;
 			height: number;
 			bin: Uint8Array;
-		}>({ op: "sheetFinish" });
+		}>({ op: "sheetFinish", file });
 	}
 
 	/** One card as a vector SVG file. */

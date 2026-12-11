@@ -232,14 +232,15 @@
 		formatLabels,
 		formatScale,
 		hasBleed,
+		imageOptions,
 		imagePath,
+		lossyFields,
 		pdfPath,
 		printRequest,
 		type PlanSet,
 		type SampleRequest,
 		type SampleSet,
 		planExport,
-		setJpegDpi,
 		setMaxSide,
 		planSheets,
 		resolveBack,
@@ -4904,36 +4905,42 @@
 			await engine.sheetBegin(n, 1);
 			for (const card of r.cards)
 				await engine.sheetCard({ ...base, card });
-			const x = await engine.sheetFinish();
+			const x = await engine.sheetFinish(sheetFile(st));
 			if (x.bin.length)
 				out.sheet = { bytes: x.bin.length, w: x.width, h: x.height };
 		}
-		const encodings = [
-			...(want("jpeg")
-				? [{ type: "image/jpeg" as const, quality: st.jpegQuality / 100, background: st.jpegBackground }]
-				: []),
-			...(want("webp")
-				? [{ type: "image/webp" as const, quality: st.webpLossless ? 1 : st.webpQuality / 100 }]
-				: []),
-		];
-		if (encodings.length) {
-			const bytes = encodings.map(() => [] as number[]);
+		if (want("jpeg")) {
+			const bytes: number[] = [];
 			let w = 0;
 			let h = 0;
 			for (const card of r.cards) {
-				const x = await engine.encode({ ...base, card, preview: false }, encodings);
+				const x = await engine.render({
+					...base,
+					card,
+					preview: false,
+					...jpegArgs(st),
+				});
+				if (!x.bin.length) break;
+				bytes.push(x.bin.length);
 				w = x.width;
 				h = x.height;
-				encodings.forEach((_, k) => bytes[k].push(x.files[k]?.length ?? 0));
 			}
-			encodings.forEach((e, k) => {
-				if (bytes[k].every((n) => n > 0))
-					out[e.type === "image/jpeg" ? "jpeg" : "webp"] = {
-						bytes: mean(bytes[k]),
-						w,
-						h,
-					};
-			});
+			if (bytes.length === r.cards.length)
+				out.jpeg = { bytes: mean(bytes), w, h };
+		}
+		if (want("webp")) {
+			const bytes: number[] = [];
+			let w = 0;
+			let h = 0;
+			for (const card of r.cards) {
+				const x = await engine.encode({ ...base, card, preview: false }, [
+					webpEncoding(st),
+				]);
+				w = x.width;
+				h = x.height;
+				bytes.push(x.files[0]?.length ?? 0);
+			}
+			if (bytes.every((n) => n > 0)) out.webp = { bytes: mean(bytes), w, h };
 		}
 		if (want("svg")) {
 			const bytes: number[] = [];
@@ -4974,6 +4981,44 @@
 		return out;
 	}
 
+	type LossySettings = Pick<
+		ExportSettings,
+		| "jpegQuality"
+		| "jpegBackground"
+		| "webpQuality"
+		| "webpBackground"
+		| "sheetFormat"
+		| "sheetQuality"
+		| "sheetBackground"
+	>;
+
+	/** The render arguments of a JPEG card from the core's encoder, as `--jpg` writes it. */
+	const jpegArgs = (st: LossySettings) => {
+		const o = imageOptions(st, "jpeg");
+		return {
+			format: "jpg" as const,
+			quality: o.quality,
+			background: o.background,
+		};
+	};
+
+	/**
+	 * A WebP card from the browser's encoder: its quality 1 (the dialog's 100)
+	 * is lossless where the browser writes lossless WebP (Chromium does).
+	 */
+	const webpEncoding = (st: LossySettings) => {
+		const o = imageOptions(st, "webp");
+		return {
+			type: "image/webp" as const,
+			quality: o.quality / 100,
+			...(o.background ? { background: o.background } : {}),
+		};
+	};
+
+	/** The file type of the sheets with its quality and background. */
+	const sheetFile = (st: LossySettings) =>
+		lossyFields(imageOptions(st, "sheet"));
+
 	/** Crop marks for a set's PDF: the dialog's choice, or on when the design has a bleed. */
 	function cropMarksFor(set: SetInfo, mode: ExportSettings["cropMarks"]) {
 		if (mode !== "auto") return mode === "on";
@@ -4990,9 +5035,10 @@
 	};
 
 	/**
-	 * Exports with the dialog's settings: card images and PDFs, rendered in
-	 * this browser or (whole designs, PNG / SVG / PDF) on the server; one
-	 * file downloads as it is, more go into one ZIP.
+	 * Exports with the dialog's settings: card images, PDFs and sheets,
+	 * rendered in this browser or (whole designs, every format but the print
+	 * layout) on the server; one file downloads as it is, more go into one
+	 * ZIP.
 	 */
 	async function exportWith(st: ExportSettings) {
 		exportSettings = st;
@@ -5016,46 +5062,30 @@
 		);
 		const scaleOf = (set: string) => scales.get(set) ?? st.scale;
 		const oneScale = new Set(scales.values()).size === 1;
-		// Whole designs go to the server as one request per set and format;
-		// JPEG and WebP are encoded by the browser, so they render here.
+		// Whole designs go to the server as one request per set and format.
 		const viaServer = onServer && st.scope !== "card";
 		const remote: ExportFormat[] = viaServer
-			? (["png", "svg", "pdf", "sheet"] as const).filter(
+			? (["png", "jpeg", "webp", "svg", "pdf", "sheet"] as const).filter(
 					// The print layout is made in this browser only.
 					(f) =>
 						st.formats.includes(f) &&
 						!(f === "pdf" && st.pdfLayout === "print"),
 				)
 			: [];
-		const localPng =
-			plan.imageFormats.includes("png") && !remote.includes("png");
-		const localSvg =
-			plan.imageFormats.includes("svg") && !remote.includes("svg");
+		const local = (f: ExportFormat) =>
+			plan.imageFormats.includes(f) && !remote.includes(f);
+		const localPng = local("png");
+		// JPEG from the core's encoder (the same file as `--jpg`), WebP from
+		// the browser's: the core has no WebP encoder in the browser.
+		const localJpeg = local("jpeg");
+		const localWebp = local("webp");
+		const localSvg = local("svg");
 		const localPdf = plan.pdf && !remote.includes("pdf");
 		const localSheet = plan.sheet && !remote.includes("sheet");
-		const encodings = [
-			...(plan.imageFormats.includes("jpeg")
-				? [
-						{
-							type: "image/jpeg" as const,
-							quality: st.jpegQuality / 100,
-							background: st.jpegBackground,
-						},
-					]
-				: []),
-			...(plan.imageFormats.includes("webp")
-				? [
-						{
-							type: "image/webp" as const,
-							// Chromium writes lossless WebP at quality 1.
-							quality: st.webpLossless ? 1 : st.webpQuality / 100,
-						},
-					]
-				: []),
-		];
 		const passes =
 			(localPng ? 1 : 0) +
-			(encodings.length ? 1 : 0) +
+			(localJpeg ? 1 : 0) +
+			(localWebp ? 1 : 0) +
 			(localSvg ? 1 : 0) +
 			(localPdf ? 1 : 0) +
 			(localSheet ? 1 : 0);
@@ -5084,7 +5114,7 @@
 				? `Exporting ${plan.files} files into ${plan.fileName}`
 				: `Exporting ${plan.fileName}`,
 			steps,
-			// Each card is rendered once per pass (PNG, JPEG and WebP, SVG, PDF).
+			// Each card is rendered once per pass (PNG, JPEG, WebP, SVG, PDF, sheet).
 			passes > 1 ? "renders" : "cards",
 		);
 		let stop = false;
@@ -5118,11 +5148,13 @@
 							set: t.set,
 							...clock,
 							format:
-								f === "sheet"
-									? "png"
-									: f === "png" && st.pngDepth === 16
-										? "png16"
-										: f,
+								f === "png" && st.pngDepth === 16 ? "png16" : f,
+							// JPEG and WebP: "jpg" or "webp" with "quality" and "background".
+							...(f === "jpeg" || f === "webp"
+								? lossyFields(imageOptions(st, f))
+								: f === "sheet"
+									? sheetFile(st)
+									: {}),
 							scale: scaleOf(t.set),
 							...(f === "png" ? { compression: st.pngCompression } : {}),
 							...(f === "sheet"
@@ -5165,7 +5197,7 @@
 						const bytes = new Uint8Array(await res.blob.arrayBuffer());
 						if (f === "pdf") out[pdfPath(t.set)] = bytes;
 						else if (f === "sheet")
-							// <set>.png, or <set>-1.png and so on: the names of the ZIP.
+							// <set>.png (.jpg, .webp), or <set>-1.png and so on: the names of the ZIP.
 							for (const [name, data] of Object.entries(unzipSync(bytes)))
 								out[name.slice(name.lastIndexOf("/") + 1)] = data;
 						else
@@ -5220,20 +5252,25 @@
 							if (r.bin.length) out[imagePath(t.set, id, "png")] = r.bin;
 							tick();
 						}
-						if (encodings.length) {
-							const r = await engine.encode({ ...base, card: i }, encodings);
+						if (localJpeg) {
+							const r = await engine.render({
+								...base,
+								card: i,
+								...jpegArgs(st),
+							});
 							if (stop) return cancelled();
 							diagnostics.push(...r.diagnostics);
-							encodings.forEach((e, k) => {
-								const data = r.files[k];
-								if (!data?.length) return;
-								if (e.type === "image/jpeg")
-									out[imagePath(t.set, id, "jpeg")] = setJpegDpi(
-										data,
-										r.dpi ?? 0,
-									);
-								else out[imagePath(t.set, id, "webp")] = data;
-							});
+							if (r.bin.length) out[imagePath(t.set, id, "jpeg")] = r.bin;
+							tick();
+						}
+						if (localWebp) {
+							const r = await engine.encode({ ...base, card: i }, [
+								webpEncoding(st),
+							]);
+							if (stop) return cancelled();
+							diagnostics.push(...r.diagnostics);
+							const data = r.files[0];
+							if (data?.length) out[imagePath(t.set, id, "webp")] = data;
 							tick();
 						}
 						if (localSvg) {
@@ -5349,9 +5386,9 @@
 								});
 								diagnostics.push(...r.diagnostics);
 							}
-							const r = await engine.sheetFinish();
+							const r = await engine.sheetFinish(sheetFile(st));
 							if (!r.bin.length) continue;
-							out[sheetPath(t.set, k + 1, many)] = r.bin;
+							out[sheetPath(t.set, k + 1, many, st.sheetFormat)] = r.bin;
 							run.log(
 								`Sheet ${k + 1} of '${info.design_name}': ${r.cards} card(s)${lastNote}, ${r.width} × ${r.height} px`,
 							);

@@ -49,7 +49,7 @@ type Msg = { id: number } & (
 	| { op: "pdfFinish" }
 	| { op: "sheetBegin"; cols: number; rows: number }
 	| { op: "sheetCard"; args: object }
-	| { op: "sheetFinish" }
+	| { op: "sheetFinish"; file?: SheetFile }
 	| { op: "svg"; args: object }
 	| { op: "renderAll"; args: object; ids: string[] }
 	| { op: "checkCards"; set: string; date: string; now: string }
@@ -92,6 +92,14 @@ type Encoding = {
 	/** 0 to 1; 1 makes Chromium write lossless WebP. */
 	quality: number;
 	/** Painted under the card first (JPEG has no transparency). */
+	background?: string;
+};
+
+/** The file of sheetFinish: PNG and JPEG come from the core, WebP from the browser. */
+type SheetFile = {
+	format: "png" | "jpg" | "webp";
+	/** 1 to 100. */
+	quality?: number;
 	background?: string;
 };
 
@@ -274,8 +282,26 @@ async function handle(
 		case "sheetCard":
 			return { result: request({ op: "sheet_card", ...msg.args }).json };
 		case "sheetFinish": {
-			const r = request({ op: "sheet_finish" });
-			return { result: { ...r.json, bin: r.bin }, transfer: [r.bin.buffer] };
+			const f = msg.file ?? { format: "png" };
+			if (f.format !== "webp") {
+				const r = request({ op: "sheet_finish", ...f });
+				return { result: { ...r.json, bin: r.bin }, transfer: [r.bin.buffer] };
+			}
+			// The core has no WebP encoder here: the sheet's pixels go to the browser's.
+			const r = request({ op: "sheet_finish", format: "rgba" });
+			const w = Number(r.json.width);
+			const h = Number(r.json.height);
+			const [bin] =
+				r.bin.length && w && h
+					? await encodeRgba(r.bin, w, h, [
+							{
+								type: "image/webp",
+								quality: (f.quality ?? 90) / 100,
+								background: f.background,
+							},
+						])
+					: [new Uint8Array()];
+			return { result: { ...r.json, bin }, transfer: [bin.buffer] };
 		}
 		case "svg": {
 			const r = await render(msg.args, "svg");

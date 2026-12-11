@@ -5,13 +5,17 @@
 //!   {"op":"limits","limits":{"layers":2000,"repeat":null}}: raises the core's
 //!   limits (null: unlimited); the editor sends what its server allows.
 //!   {"op":"check"}
-//!   {"op":"render","set":"name","card":0,"date":"2026-10-07","preview":true,"format":"rgba"|"png"|"png16","layout":true,
-//!    "scale":0.5,"compression":"fast"|"default"|"smallest","only":["id",...] | "except":["id",...]}
+//!   {"op":"render","set":"name","card":0,"date":"2026-10-07","preview":true,"format":"rgba"|"png"|"png16"|"jpg","layout":true,
+//!    "scale":0.5,"compression":"fast"|"default"|"smallest","quality":90,"background":"#ffffff",
+//!    "only":["id",...] | "except":["id",...]}
 //!   scale is bitmap pixels per canvas pixel: below 1 for the preview, above
 //!   1 for a larger export (each side at most 10000 pixels); compression is
-//!   the PNG deflate level (default "default"). The result has the bitmap's
-//!   "dpi" (canvas.dpi times scale, 0 when the design has none) and "bleed"
-//!   (canvas.bleed times scale, in bitmap pixels).
+//!   the PNG deflate level (default "default"). "jpg" is a JPEG file like
+//!   `yoshida render --jpg` writes: "quality" 1 to 100 (default 90) and the
+//!   opaque "background" under transparent pixels (default white). The
+//!   result has the bitmap's "dpi" (canvas.dpi times scale, 0 when the
+//!   design has none) and "bleed" (canvas.bleed times scale, in bitmap
+//!   pixels).
 //!   {"op":"svg","set":"name","card":0,"date":"...","scale":2}: the card as a
 //!   vector SVG (result_bin), with {"width","height","diagnostics","missing_urls"}.
 //!   "scale" (1 to 4, default 2) sets the resolution of the few parts that
@@ -34,8 +38,11 @@
 //!   pdf_finish answers "cols" and "rows" of the grid.
 //!   {"op":"sheet_begin","cols":10,"rows":7}, then {"op":"sheet_card","set":"name","card":0,"date":"...","scale":1}
 //!   per card until its answer says "full": true (or the cards are done), then
-//!   {"op":"sheet_finish"}: the cards tiled left to right, top to bottom into
-//!   one PNG (result_bin), like `yoshida render --sheet`. Begin again for the
+//!   {"op":"sheet_finish","format":"png"|"jpg"|"rgba","quality":90,"background":"#ffffff"}:
+//!   the cards tiled left to right, top to bottom into one PNG (result_bin),
+//!   like `yoshida render --sheet`; "jpg" is a JPEG file (quality and
+//!   background as for render), "rgba" the raw 8-bit straight RGBA pixels
+//!   for the browser's WebP encoder (this module has none). Begin again for the
 //!   next sheet of a set with more cards than one sheet holds. sheet_card
 //!   takes an optional "slot" (0 to cols*rows-1) that puts the card into
 //!   that cell instead of the first free one, for the back or a reserved
@@ -74,8 +81,9 @@
 //! project's utc_offset unless "utc_offset" is given). Without it, "date" is
 //! used at midnight. The page supplies the instant: this module has no clock.
 //!
-//! Each request leaves a JSON result and an optional binary result (pixels, a
-//! PNG, an SVG or a PDF) that the page reads through the result_* exports.
+//! Each request leaves a JSON result and an optional binary result (pixels,
+//! a PNG or JPEG file, an SVG or a PDF) that the page reads through the
+//! result_* exports.
 
 const std = @import("std");
 const y = @import("yoshida");
@@ -254,6 +262,23 @@ fn rasterScale(req: *const y.json.Node) f32 {
     return @floatCast(std.math.clamp(v, 1, 4));
 }
 
+/// The JPEG options of a request: "quality" (a whole number from 1 to 100,
+/// default 90) and "background" (an opaque "#rrggbb" under transparent
+/// pixels, default white), as the server takes them. Error text for others.
+fn lossyOf(req: *const y.json.Node) union(enum) { ok: y.raster.LossyOptions, err: []const u8 } {
+    var o: y.raster.LossyOptions = .{};
+    if (req.get("quality")) |q| if (q.data != .null) {
+        if (!(q.data == .number and q.data.number >= 1 and q.data.number <= 100 and q.data.number == @floor(q.data.number))) return .{ .err = "quality must be a whole number from 1 to 100" };
+        o.quality = @intFromFloat(q.data.number);
+    };
+    if (req.get("background")) |bg| if (bg.data != .null) {
+        const color = if (bg.data == .string) y.value.Color.parseHex(bg.data.string) else null;
+        if (color == null or color.?.a != 65535) return .{ .err = "background must be an opaque colour like #ffffff" };
+        o.background = color;
+    };
+    return .{ .ok = o };
+}
+
 /// True when the request has "vector": true.
 fn wantsVector(req: *const y.json.Node) bool {
     return if (req.get("vector")) |p| (p.data == .bool and p.data.bool) else false;
@@ -385,6 +410,14 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
         const want_layout = if (req.get("layout")) |p| (p.data == .bool and p.data.bool) else false;
         const scale = scaleOf(&req);
         const compression = std.meta.stringToEnum(y.raster.Compression, if (req.get("compression")) |c| (if (c.data == .string) c.data.string else "") else "") orelse .default;
+        const jpg = std.mem.eql(u8, format, "jpg");
+        const lossy: y.raster.LossyOptions = if (jpg) switch (lossyOf(&req)) {
+            .ok => |o| o,
+            .err => |e| {
+                try w.print("{{\"error\":\"{s}\"}}", .{e});
+                return 1;
+            },
+        } else .{};
         var outline: y.render.Outline = .{ .arena = arena };
         var filter: ?y.render.Options.Filter = null;
         inline for (.{ "only", "except" }) |mode| if (req.get(mode)) |list| if (list.data == .array) {
@@ -419,6 +452,14 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
                 bleed = bmp.bleed;
                 if (std.mem.eql(u8, format, "png") or std.mem.eql(u8, format, "png16")) {
                     result_bin = try y.raster.encodePngLevel(gpa, &bmp, std.mem.eql(u8, format, "png16"), compression);
+                } else if (jpg) {
+                    result_bin = y.raster.encodeJpeg(gpa, &bmp, lossy) catch |e| switch (e) {
+                        error.OutOfMemory => return error.OutOfMemory,
+                        else => {
+                            try w.writeAll("{\"error\":\"could not encode the jpg image\"}");
+                            return 1;
+                        },
+                    };
                 } else {
                     result_bin = try y.raster.toRgba8(gpa, &bmp);
                 }
@@ -708,9 +749,34 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
 
     if (std.mem.eql(u8, op, "sheet_finish")) {
         defer sheetReset();
+        // "png" (default), "jpg" with its options, or "rgba": the pixels
+        // for an encoder of the page (WebP).
+        const Out = enum { png, jpg, rgba };
+        const out = if (req.get("format")) |f| (if (f.data == .string) std.meta.stringToEnum(Out, f.data.string) else null) else Out.png;
+        const format = out orelse {
+            try w.writeAll("{\"error\":\"format must be png, jpg or rgba\"}");
+            return 1;
+        };
+        const lossy: y.raster.LossyOptions = if (format == .jpg) switch (lossyOf(&req)) {
+            .ok => |o| o,
+            .err => |e| {
+                try w.print("{{\"error\":\"{s}\"}}", .{e});
+                return 1;
+            },
+        } else .{};
         if (sheet_now) |*s| {
             const filled = sheet_used.count();
-            if (filled > 0) result_bin = try s.encodePng(gpa);
+            if (filled > 0) result_bin = switch (format) {
+                .png => try s.encodePng(gpa),
+                .rgba => try gpa.dupe(u8, s.px),
+                .jpg => y.raster.encodeJpegRgba8(gpa, s.w, s.h, s.px, s.dpi, lossy) catch |e| switch (e) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    else => {
+                        try w.writeAll("{\"error\":\"could not encode the jpg image\"}");
+                        return 1;
+                    },
+                },
+            };
             try w.print("{{\"cards\":{d},\"filled\":{d},\"width\":{d},\"height\":{d}}}", .{ sheet_cards, filled, s.w, s.h });
         } else try w.writeAll("{\"cards\":0,\"filled\":0,\"width\":0,\"height\":0}");
         return 0;
