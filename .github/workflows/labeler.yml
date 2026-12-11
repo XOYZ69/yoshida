@@ -1,12 +1,14 @@
 # Adds area/* labels to pull requests from the files they change, using
-# .github/labeler.yml from the base branch.
+# .github/labeler.yml.
 #
-# pull_request_target runs the workflow from the base branch and gives fork PRs a token
-# that can label. The PR's own code is never checked out or run here.
+# Runs on pull_request, not pull_request_target: GitHub's default event policy for
+# public repositories blocks pull_request_target (startup_failure). The token can
+# only label for PRs from branches of this repository, so fork PRs are skipped.
+# The PR's own code is never checked out or run here.
 name: Labeler
 
 on:
-  pull_request_target:
+  pull_request:
     branches: [master, dev]
     types: [opened, reopened, synchronize]
 
@@ -17,6 +19,8 @@ permissions:
 jobs:
   area:
     name: Area labels
+    # pull_request gives fork and Dependabot PRs a read-only token, so they are skipped.
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -1,13 +1,14 @@
 # Posts (and keeps updating) one comment on every PR to master or dev showing what
 # the release notes will contain, including this PR.
 #
-# pull_request_target runs the workflow from the base branch, so a PR cannot change the
-# script, and it gives fork PRs a token that can comment. Never check out or
-# run the PR's own code here; the title, body and labels are only read as data.
+# Runs on pull_request, not pull_request_target: GitHub's default event policy for
+# public repositories blocks pull_request_target (startup_failure). The token can
+# only comment for PRs from branches of this repository, so fork PRs are skipped.
+# The title, body and labels are only read as data.
 name: Release notes preview
 
 on:
-  pull_request_target:
+  pull_request:
     branches: [master, dev]
     types:
       [
@@ -21,8 +22,8 @@ on:
       ]
 
 # contents: write is only for POST /releases/generate-notes, which GitHub
-# gates behind write access even though it creates nothing. Safe here because
-# no PR code is checked out or run.
+# gates behind write access even though it creates nothing. Fork PRs never get
+# here, and anyone who can push a branch here already has write access.
 permissions:
   contents: write
   pull-requests: write
@@ -34,10 +35,11 @@ concurrency:
 jobs:
   preview:
     name: Preview
+    # pull_request gives fork and Dependabot PRs a read-only token, so they are skipped.
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # No ref: pull_request_target checks out the base branch.
       - uses: actions/checkout@v7
         with:
           persist-credentials: false

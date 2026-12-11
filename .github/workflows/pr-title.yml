@@ -2,13 +2,14 @@
 # conventional title: type(scope): description. This checks it and keeps the
 # type label (enhancement, bug, ...) in step with it.
 #
-# pull_request_target runs the workflow from the base branch and gives fork PRs a token
-# that can label. Never check out or run the PR's own code here; the title is
-# only read as data.
+# Runs on pull_request, not pull_request_target: GitHub's default event policy for
+# public repositories blocks pull_request_target (startup_failure). The token can
+# only label for PRs from branches of this repository, so fork PRs are skipped.
+# The title is only read as data.
 name: PR title
 
 on:
-  pull_request_target:
+  pull_request:
     branches: [master, dev]
     types: [opened, reopened, edited, synchronize]
 
@@ -22,10 +23,11 @@ concurrency:
 jobs:
   title:
     name: Conventional title
+    # pull_request gives fork and Dependabot PRs a read-only token, so they are skipped.
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # No ref: pull_request_target checks out the base branch.
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
