@@ -22,9 +22,11 @@ pub const Cmd = union(enum) {
 
 pub const Path = struct {
     cmds: []const Cmd = &.{},
+    /// Filled (and clipped to) with the even-odd rule instead of nonzero.
+    evenodd: bool = false,
 };
 
-/// Fills with the nonzero rule.
+/// Fills with the nonzero rule, or even-odd when `path.evenodd` is set.
 pub const Fill = struct { path: Path, color: Color };
 
 /// A stroke centered on the path with round joins and caps. `dash` is empty
@@ -70,8 +72,9 @@ pub const Begin = union(enum) {
     transform: Transform,
     crop: Crop,
     fade: Fade,
-    /// Keeps the part of the children inside the path (nonzero rule), in
-    /// the coordinates the group is opened in (a layer's `clip_to`).
+    /// Keeps the part of the children inside the path (nonzero rule, or
+    /// even-odd when `evenodd` is set), in the coordinates the group is
+    /// opened in (a layer's `clip_to`).
     clip: Path,
 
     pub const Transform = struct {
@@ -248,7 +251,7 @@ pub fn rotatePath(arena: Allocator, path: Path, deg: f32, pivot: Point) Allocato
         .cubic => |q| .{ .cubic = .{ r.at(q[0]), r.at(q[1]), r.at(q[2]) } },
         .close => .close,
     };
-    return .{ .cmds = out };
+    return .{ .cmds = out, .evenodd = path.evenodd };
 }
 
 /// The path as one polygon, scaled by `k`: lines as they are, curves cut

@@ -73,7 +73,7 @@ A star of `n` points from a count (angles are in radians):
 
 ## Arrowheads
 
-On an open polygon, `"arrow": "end"` (or `"start"`, `"both"`) in the stroke draws arrowheads at the ends, 4 times the stroke width long. The line stops at the base of the head. Arrowheads only apply to polygons (error 1101 elsewhere).
+On an open polygon, `"arrow": "end"` (or `"start"`, `"both"`) in the stroke draws arrowheads at the ends, 4 times the stroke width long. The line stops at the base of the head. Arrowheads apply to polygons and [paths](@/docs/layer-path.md#arrowheads) (error 1101 elsewhere).
 
 ```json
 { "id": "link", "type": "polygon", "closed": false,

@@ -11,7 +11,6 @@ What does not work yet, so you do not have to find out the hard way.
 - **SVG images** are drawn by a small renderer: filters, masks, clip paths, `<use>`, embedded images and text on a path inside an SVG are not supported. Text is drawn with a font the design declares or the default font, never a system font; see [Fonts for SVG text](@/docs/layer-image.md#fonts-for-svg-text).
 - **Shared components** ([`include`](@/docs/layer-group.md#shared-components-include)) take values with [`args`](@/docs/layer-group.md#params-and-args-args), but they are not isolated: a component still sees every name of the design that includes it that its own params do not hide, so a typo can find a design param instead of being reported. There is no mode that limits a component to its own params.
 - A component's **functions do not see its params**, not even the functions written in the component; pass the value as an argument.
-- **Typed list constants** are not in the format: a list constant's items get their types from the first item (no enum, color or image fields, no defaults). Use a list param with `item` and a `default` instead.
 - **Per-card layer overrides** are not in the format; cards change params only. (Single items of a default list can be changed, see [Params](@/docs/params.md#changing-single-items-of-the-default).)
 - The **layer limit** is 500 visible layers per card unless it is raised with `YOSHIDA_MAX_LAYERS` ([Limits](@/docs/limits-and-versioning.md#raising-a-limit)); a project cannot raise it from its own files. `yoshida check` finds cards over it. See [Repeat](@/docs/repeat.md#the-layer-limit).
 - A layer inside **two nested repeats** cannot be referenced from outside both (error 3005); an index picks one level only. See [Repeat](@/docs/repeat.md#reading-one-iteration).
@@ -24,7 +23,6 @@ What does not work yet, so you do not have to find out the hard way.
 
 - **Emoji** and color fonts are not drawn; characters without a glyph in the font, the default font and the bundled symbol font are boxes (warning 4003).
 - Polygon and path strokes always have **round joins and ends**; there are no miter or bevel joins and no square caps.
-- [Path layers](@/docs/layer-path.md) fill with the **nonzero rule** only (no even-odd), and have no **arrowheads**.
 - An image [`tint`](@/docs/layer-image.md#tint-and-currentcolor) replaces an SVG's `currentColor` with the tint's colour only (its alpha and `tint_strength` do not apply); an SVG's own `color` attribute is ignored when a tint is set. Without a tint, `currentColor` is drawn grey.
 - Text outlines cannot be dashed.
 - Gradients are not available for QR code and barcode colors, the `shadow` effect color, the canvas `background` or inline icons in text; a text gradient does not tint its icons.
@@ -73,6 +71,8 @@ These are candidates for a later 1.x or 2 format. See [Limits and Versioning](@/
 - **Groups have no resize handles**; their size comes from their layers.
 - **Repeated layers** are moved as a whole: the offset applies to every iteration. A repeated group with a `translate` is moved by changing the translate.
 - **Polygons** rotate around their bounds centre, which moves when points change.
+- Children of a group with a **layout** can still be dragged on the canvas, but the layout places them, so the drag has no effect; move them with the layout fields or their order.
+- **WebP** from the export dialog uses the browser's encoder: a browser that cannot write WebP (Safari) gets it only through a yoshida server or the CLI.
 
 See [Builder: Canvas](@/docs/builder-canvas.md).
 

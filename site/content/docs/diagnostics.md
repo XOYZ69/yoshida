@@ -84,9 +84,9 @@ The [Problems panel](@/docs/builder-problems.md) collects them, groups identical
 | Code | Severity | Meaning |
 | --- | --- | --- |
 | 1001 | error | JSON syntax error |
-| 1101 | error | Unknown field (also: `id_prefix` or `args` on a group without `include`; `rows`, `cell` or `origin` in a `repeat` without `columns`; `columns`, `w` or `row_gap` in a `layout` that is not a grid) |
+| 1101 | error | Unknown field (also: `id_prefix` or `args` on a group without `include`; `rows`, `cell` or `origin` in a `repeat` without `columns`; `columns`, `w` or `row_gap` in a `layout` that is not a grid; `item` on a typed constant that is not a list) |
 | 1102 | error | Missing required field (also: a CSV file that no set uses is a *warning* with this code) |
-| 1103 | error | Wrong JSON type for the field's kind, or a word that is not one of an enum's options |
+| 1103 | error | Wrong JSON type for the field's kind, or a word that is not one of an enum's options (also: a [typed constant](@/docs/expressions-constants-and-functions.md#typed-constants) whose value, or an item of it, does not have the declared type, or an unknown constant or item type) |
 | 1104 | error | `format` missing |
 | 1105 | error | Unsupported `format` version |
 | 1106 | error | Param, constant or function name is invalid, is a reserved word, or collides with another param, constant or function name |
@@ -182,7 +182,7 @@ The [Problems panel](@/docs/builder-problems.md) collects them, groups identical
 | `1108` | Two layers with the same id, maybe in different groups | Rename one (the editor updates references) |
 | `3002 unknown name` | Typo in a param or `@layer` | Check [Names and references](@/docs/expressions-names-and-references.md) |
 | `3003` in a text | A list or item inside `{...}` | Use a field or an index |
-| `3003` on a list constant | An empty list, or an expression that gives a list | Write the items as a JSON array; for a typed list declare a list param with `item` and a `default` (see [Params: Lists](@/docs/params.md#lists)) |
+| `3003` on a list constant | An empty list, or an expression that gives a list | Write the items as a JSON array; for an empty list, or items with colors, enums or defaults, write a [typed list constant](@/docs/expressions-constants-and-functions.md#typed-constants) |
 | `3002` in `args` | Fixed text without quotes, `"label": "Fire"` | Quote it inside the string: `"'Fire'"` |
 | `1118` | An include without a value for a component param | Add it to the group's `args`, or give the param a `default` in the component |
 | `3005` | Referencing a layer that uses `repeat` | Pick an iteration, `@layer[0].bounds.cx`, or reference a group around it |

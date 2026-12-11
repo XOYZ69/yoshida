@@ -138,6 +138,8 @@ fn writeSymbol(w: *Writer, name: []const u8, ty: Type, param: ?*const design_mod
             try w.writeByte('}');
         }
         try w.writeByte(']');
+        // A bare list's items read as their one field's value.
+        if (item.bare) try w.writeAll(",\"bare\":true");
     }
     try w.writeByte('}');
 }

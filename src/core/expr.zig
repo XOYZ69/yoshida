@@ -1038,7 +1038,8 @@ pub const Checker = struct {
         const kf = keyField(def) orelse {
             return c.fail(3003, n, "this list has no text field to look items up by", "use a position instead, e.g. list[0]");
         };
-        const vf = valueField(def, kf);
+        // A bare list's items are their key: the lookup gives the key back.
+        const vf = if (def.bare) kf else valueField(def, kf);
         return .{ .{ .key_field = kf, .value_field = vf }, if (vf) |v| def.types[v].toType() else .{ .item = def } };
     }
 
@@ -1151,7 +1152,7 @@ pub const Checker = struct {
                     return r[1];
                 }
                 if (it != .number) return c.fail(3003, ix.idx, try c.print("a list index needs a number (position) or text (key), got a {s}", .{it.name()}), null);
-                return .{ .item = def };
+                return def.itemType();
             },
             .paren => |inner| return c.check(inner),
             .err => return c.fail(3001, n, "this part does not parse", null),
@@ -1357,7 +1358,7 @@ pub const Checker = struct {
                 try c.expectType(args[args.len - 1], .text, "the separator of join()");
                 return .text;
             },
-            .last => return .{ .item = def },
+            .last => return def.itemType(),
             else => unreachable,
         }
     }
@@ -1536,6 +1537,15 @@ pub fn refType(kind: LayerKind, path: []const []const u8) ?Type {
 }
 
 /// The field list items are looked up by: the first text field.
+/// An item read from the list `list` (a checked node) gives: the item, or
+/// its value for a bare list.
+pub fn itemOf(list: *const Node, row: []const Value) Value {
+    return switch (list.ty) {
+        .list => |def| def.itemValue(row),
+        else => .{ .item = row },
+    };
+}
+
 pub fn keyField(def: *const value.ItemDef) ?usize {
     for (def.types, 0..) |t, i| if (t == .text) return i;
     return null;
@@ -1708,7 +1718,7 @@ pub const Env = struct {
                 if (!(i >= 0 and i < @as(f64, @floatFromInt(list.len)))) {
                     return env.fail(3102, n, try std.fmt.allocPrint(env.arena, "index {d} is out of range for a list of {d}", .{ i, list.len }));
                 }
-                return .{ .item = list[@intFromFloat(i)] };
+                return itemOf(ix.obj, list[@intFromFloat(i)]);
             },
             .paren => |inner| return env.eval(inner),
             .err => return env.fail(3001, n, "this part does not parse"),
@@ -2039,7 +2049,7 @@ pub const Env = struct {
             .join => return env.text(n, func, blist.join(env.arena, items, cl.field, try env.str(cl.args[cl.args.len - 1]))),
             .last => {
                 if (items.len == 0) return env.fail(3102, n, "last() of an empty list");
-                return .{ .item = items[items.len - 1] };
+                return itemOf(cl.args[0], items[items.len - 1]);
             },
             else => unreachable,
         }

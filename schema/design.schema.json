@@ -81,8 +81,11 @@
       "description": "Named values every layer can use, see https://yoshida.xoyz.dev/docs/expressions-constants-and-functions/#constants",
       "propertyNames": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
       "additionalProperties": {
-        "description": "Number, true/false, an expression, or a list: an array of numbers, true/false or texts, or of objects with the same fields",
-        "type": ["number", "boolean", "string", "array"]
+        "description": "Number, true/false, an expression, a list (an array of numbers, true/false or texts, or of objects with the same fields), or a typed constant { type, value }",
+        "oneOf": [
+          { "type": ["number", "boolean", "string", "array"] },
+          { "$ref": "#/$defs/typed_const" }
+        ]
       }
     },
     "functions": {
@@ -216,6 +219,44 @@
             ]
           }
         }
+      }
+    },
+    "typed_const": {
+      "description": "A constant with a declared type and a fixed value, see https://yoshida.xoyz.dev/docs/expressions-constants-and-functions/#typed-constants",
+      "type": "object",
+      "required": ["type", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": ["number", "text", "bool", "color", "list"]
+        },
+        "item": {
+          "description": "List: the type of its items (number, text, bool or color), or their fields like a list param's item",
+          "oneOf": [
+            {
+              "enum": ["number", "text", "bool", "color"]
+            },
+            { "$ref": "#/$defs/param/properties/item" }
+          ]
+        },
+        "value": {
+          "description": "The value, as written (not an expression): a number, true/false, a text, a color like \"#RRGGBB\", or for a list an array of items"
+        },
+        "note": { "type": "string" }
+      },
+      "if": {
+        "properties": {
+          "type": { "const": "list" }
+        }
+      },
+      "then": {
+        "required": ["item"],
+        "properties": {
+          "value": { "type": "array" }
+        }
+      },
+      "else": {
+        "not": { "required": ["item"] }
       }
     },
     "layer": {
@@ -426,7 +467,7 @@
               }
             },
             "arrow": {
-              "description": "Arrowheads on open polygons",
+              "description": "Arrowheads on open polygons and on the open outlines of a path",
               "enum": ["none", "start", "end", "both"]
             },
             "gradient": {
@@ -762,6 +803,15 @@
           "minItems": 4,
           "maxItems": 4,
           "items": { "type": ["number", "string"] }
+        },
+        "fill_rule": {
+          "description": "Path: what is inside its outlines, nonzero (default) or evenodd, or an expression that gives one",
+          "anyOf": [
+            {
+              "enum": ["nonzero", "evenodd"]
+            },
+            { "type": "string" }
+          ]
         },
         "tint": {
           "description": "Image: colour that replaces the picture's colours, keeping its alpha (an SVG with currentColor: only currentColor). Color literal or expression",
@@ -2004,9 +2054,34 @@
                 "description": "SVG path data (M, L, H, V, C, S, Q, T, A, Z; lower case: relative) with {expression} placeholders. Without a box: canvas coordinates",
                 "type": "string"
               },
+              "fit": {
+                "description": "With a box: contain (default), fill, cover or none, or an expression that gives one",
+                "anyOf": [
+                  {
+                    "enum": ["contain", "fill", "cover", "none"]
+                  },
+                  { "type": "string" }
+                ]
+              },
+              "view_box": {
+                "description": "With a box: the frame [x, y, w, h] in path coordinates mapped into the box (default: the path's own bounds)",
+                "type": "array",
+                "minItems": 4,
+                "maxItems": 4,
+                "items": { "type": ["number", "string"] }
+              },
               "fill": {
                 "description": "Color literal (#RRGGBB, #RRGGBBAA, 12 or 16 digit) or expression",
                 "type": "string"
+              },
+              "fill_rule": {
+                "description": "What is inside the outlines: nonzero (default; an outline running the other way is a hole) or evenodd (every outline inside another one is a hole), or an expression that gives one",
+                "anyOf": [
+                  {
+                    "enum": ["nonzero", "evenodd"]
+                  },
+                  { "type": "string" }
+                ]
               },
               "stroke": {
                 "type": "object",
@@ -2028,23 +2103,11 @@
                       "type": ["number", "string"]
                     }
                   },
-                  "fit": {
-                "description": "With a box: contain (default), fill, cover or none, or an expression that gives one",
-                "anyOf": [
-                  {
-                    "enum": ["contain", "fill", "cover", "none"]
+                  "arrow": {
+                    "description": "Arrowheads at the ends of every open outline (closed ones get none)",
+                    "enum": ["none", "start", "end", "both"]
                   },
-                  { "type": "string" }
-                ]
-              },
-              "view_box": {
-                "description": "With a box: the frame [x, y, w, h] in path coordinates mapped into the box (default: the path's own bounds)",
-                "type": "array",
-                "minItems": 4,
-                "maxItems": 4,
-                "items": { "type": ["number", "string"] }
-              },
-              "gradient": {
+                  "gradient": {
                     "description": "Stroke blended between colors across the layer (instead of color)",
                     "type": "object",
                     "required": ["stops"],

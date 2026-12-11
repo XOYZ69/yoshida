@@ -110,6 +110,8 @@ pub const Fit = enum { fill, contain, cover };
 /// How a path layer's frame (`view_box`, or the path's bounds) is mapped
 /// into its `box`.
 pub const PathFit = enum { contain, fill, cover, none };
+/// How a path layer decides what is inside its outlines.
+pub const FillRule = enum { nonzero, evenodd };
 pub const Smoothing = enum { nearest, bilinear };
 /// Error correction level of a QR code layer.
 pub const QrLevel = enum { low, medium, quartile, high };
@@ -324,7 +326,7 @@ pub const Stroke = struct {
     width: Prop,
     /// Dash pattern: on, off, on, off... in pixels.
     dash: []const Prop = &.{},
-    /// Arrowheads on open polygons.
+    /// Arrowheads on open polygons and the open outlines of a path.
     arrow: Arrow = .none,
     /// Paints the stroke with a gradient instead of `color`.
     gradient: ?Gradient = null,
@@ -488,6 +490,9 @@ pub const Layer = struct {
     /// With a box: how the frame is mapped into it.
     path_fit: PathFit = .contain,
     path_fit_expr: ?Prop = null,
+    /// Inside or outside: the nonzero or the even-odd rule.
+    fill_rule: FillRule = .nonzero,
+    fill_rule_expr: ?Prop = null,
     /// With a box: the frame (x, y, w, h) in path coordinates; default the
     /// path's own bounds.
     view_box: ?[4]Prop = null,
@@ -932,7 +937,7 @@ const Loader = struct {
                     if (try l.literalString(itn, "points.item")) |s| {
                         if (expr.isIdent(s) and !expr.isReserved(s)) {
                             run.item_name = s;
-                            try extra.append(arena, .{ .name = s, .ty = .{ .item = src.def } });
+                            try extra.append(arena, .{ .name = s, .ty = src.def.itemType() });
                         } else {
                             try l.err(1103, itn.pos, "'{s}' is not a valid loop name", .{s});
                             failed = true;
@@ -979,7 +984,7 @@ fn kindFields(kind: LayerKind) []const []const u8 {
         .qr => &.{ "text", "box", "color", "fill", "margin", "level", "mode", "style", "eye", "eye_color", "logo", "logo_src" },
         .barcode => &.{ "format", "text", "box", "color", "fill", "margin", "check", "label", "label_text", "label_color", "label_gap", "font", "size", "align", "level", "mode", "ecc", "style", "eye", "eye_color", "logo", "logo_src" },
         .group => &.{"layers"},
-        .path => &.{ "d", "box", "fit", "view_box", "fill", "stroke", "gradient" },
+        .path => &.{ "d", "box", "fit", "view_box", "fill", "fill_rule", "stroke", "gradient" },
     };
 }
 
@@ -1511,7 +1516,7 @@ fn hasLayerRef(arena: Allocator, n: *const expr.Node) Allocator.Error!bool {
 fn listConst(l: *Loader, items: []const Node, pos: u32) Allocator.Error!?struct { def: *const value.ItemDef, v: Value } {
     const arena = l.arena;
     if (items.len == 0) {
-        try l.errHint(3003, pos, "an empty list constant has no fields to know", "give it at least one item; for a typed list, declare a list param with \"item\" and a \"default\" (see Params: Lists)");
+        try l.errHint(3003, pos, "an empty list constant has no fields to know", "give it at least one item, or write a typed list: { \"type\": \"list\", \"item\": ..., \"value\": [] } (see Constants: Typed constants)");
         return null;
     }
     var names: std.ArrayList([]const u8) = .empty;
@@ -1565,6 +1570,139 @@ fn listConst(l: *Loader, items: []const Node, pos: u32) Allocator.Error!?struct 
     return .{ .def = def, .v = .{ .list = rows } };
 }
 
+/// The types a typed constant (and a typed list's bare items) can have.
+const ConstType = enum { number, text, bool, color, list };
+
+/// A typed constant: `{ "type": "color", "value": "#E33" }`, or a typed
+/// list, `{ "type": "list", "item": "color", "value": ["#E33", "#3A3"] }`
+/// whose item is a type name (bare items) or fields like a list param's
+/// `item`. The value is fixed, as written [1101, 1102, 1103].
+fn typedConst(l: *Loader, name: []const u8, n: *const Node) Allocator.Error!?struct { v: Value, ty: Type } {
+    const arena = l.arena;
+    try l.checkFields(n, &.{ "type", "item", "value", "note" }, "a typed constant");
+    const tn = n.get("type") orelse {
+        try l.errHint(1102, n.pos, try std.fmt.allocPrint(arena, "constant '{s}' needs a \"type\"", .{name}), "an object constant is typed: { \"type\": \"color\", \"value\": \"#E33\" }");
+        return null;
+    };
+    const ty = (try l.enumField(ConstType, tn, "constant type")) orelse return null;
+    if (n.get("note")) |nn| _ = try l.literalString(nn, "a note");
+    const vn = n.get("value") orelse {
+        try l.err(1102, n.pos, "constant '{s}' needs a \"value\"", .{name});
+        return null;
+    };
+    if (ty != .list) {
+        if (n.get("item")) |in| try l.err(1101, in.pos, "'item' only applies to a constant of type list", .{});
+        const sc: value.Scalar = switch (ty) {
+            .number => .number,
+            .text => .text,
+            .bool => .bool,
+            .color => .color,
+            .list => unreachable,
+        };
+        const v = (try bareValue(l, name, sc, vn, null)) orelse return null;
+        return .{ .v = v, .ty = sc.toType() };
+    }
+    const in = n.get("item") orelse {
+        try l.errHint(1102, n.pos, try std.fmt.allocPrint(arena, "typed list constant '{s}' needs \"item\"", .{name}), "the type of its items: \"item\": \"color\", or fields like a list param's item, { \"name\": \"text\", \"cost\": \"number\" }");
+        return null;
+    };
+    const def: *const value.ItemDef = switch (in.data) {
+        .string => |s| blk: {
+            const it = std.meta.stringToEnum(ConstType, s);
+            if (it == null or it.? == .list) {
+                const hint = if (std.mem.eql(u8, s, "enum")) "an enum needs options: give item as an object of fields, e.g. { \"kind\": { \"type\": \"enum\", \"options\": [\"a\", \"b\"] } }" else "use number, text, bool or color, or an object of fields";
+                try l.errHint(1103, in.pos, try std.fmt.allocPrint(arena, "'{s}' is not an item type of a typed list constant", .{s}), hint);
+                return null;
+            }
+            const d = try arena.create(value.ItemDef);
+            const types = try arena.alloc(value.Scalar, 1);
+            types[0] = switch (it.?) {
+                .number => .number,
+                .text => .text,
+                .bool => .bool,
+                .color => .color,
+                .list => unreachable,
+            };
+            d.* = .{ .names = &.{"value"}, .types = types, .bare = true };
+            break :blk d;
+        },
+        .object => |fields| blk: {
+            if (fields.len == 0) {
+                try l.err(1103, in.pos, "the item of typed list constant '{s}' needs at least one field", .{name});
+                return null;
+            }
+            for (fields) |fl| if (!expr.isIdent(fl.key)) {
+                try l.err(1103, fl.key_pos, "item field '{s}' must be lowercase letters, digits and '_'", .{fl.key});
+                return null;
+            };
+            const d = try itemDef(l, in);
+            if (d.names.len != fields.len) return null;
+            break :blk d;
+        },
+        else => {
+            try l.err(1103, in.pos, "item must be a type name or an object of fields, found {s}", .{in.kindName()});
+            return null;
+        },
+    };
+    if (vn.data != .array) {
+        try l.err(1103, vn.pos, "the value of typed list constant '{s}' must be an array, found {s}", .{ name, vn.kindName() });
+        return null;
+    }
+    const rows = try arena.alloc([]const Value, vn.data.array.len);
+    var ok = true;
+    for (vn.data.array, rows, 0..) |*it, *row, i| {
+        const vals = try arena.alloc(Value, def.names.len);
+        row.* = vals;
+        if (def.bare) {
+            if (try bareValue(l, name, def.types[0], it, i)) |v| vals[0] = v else ok = false;
+            continue;
+        }
+        if (it.data != .object) {
+            try l.err(1103, it.pos, "item {d} of '{s}' must be an object with the fields of item, found {s}", .{ i, name, it.kindName() });
+            ok = false;
+            continue;
+        }
+        for (vals, 0..) |*v, j| v.* = def.defaultOf(j);
+        for (it.data.object) |fl| {
+            const j = def.find(fl.key) orelse {
+                try l.errHint(1103, fl.key_pos, try std.fmt.allocPrint(arena, "item {d} of '{s}' has unknown field '{s}'", .{ i, name, fl.key }), diag.suggest(arena, fl.key, def.names));
+                ok = false;
+                continue;
+            };
+            if (try itemFieldValue(arena, def, j, &fl.value)) |v| {
+                vals[j] = v;
+                continue;
+            }
+            ok = false;
+            const opts = def.optionsOf(j);
+            if (opts.len > 0 and fl.value.data == .string) {
+                const all = try std.mem.join(arena, ", ", opts);
+                try l.err(1103, fl.value.pos, "item {d} of '{s}', field '{s}': '{s}' is not one of {s}", .{ i, name, fl.key, fl.value.data.string, all });
+            } else try l.err(1103, fl.value.pos, "item {d} of '{s}', field '{s}' must be a{s} {s}, found {s}", .{ i, name, fl.key, if (opts.len > 0) "n" else "", if (opts.len > 0) "enum option" else @tagName(def.types[j]), fl.value.kindName() });
+        }
+    }
+    if (!ok) return null;
+    return .{ .v = .{ .list = rows }, .ty = .{ .list = def } };
+}
+
+/// A fixed number, text, bool or color of a typed constant (`index`: the
+/// item of a typed list), or null after reporting why it does not fit.
+fn bareValue(l: *Loader, name: []const u8, sc: value.Scalar, n: *const Node, index: ?usize) Allocator.Error!?Value {
+    const fake: value.ItemDef = .{ .names = &.{"value"}, .types = &.{sc} };
+    if (try itemFieldValue(l.arena, &fake, 0, n)) |v| return v;
+    const what: []const u8 = switch (sc) {
+        .number => "a number",
+        .bool => "true or false",
+        .color => "a color like \"#RRGGBB\"",
+        else => "a string",
+    };
+    const at = if (index) |i| try std.fmt.allocPrint(l.arena, "item {d} of '{s}'", .{ i, name }) else try std.fmt.allocPrint(l.arena, "the value of '{s}'", .{name});
+    const found = if (sc == .color and n.data == .string) try std.fmt.allocPrint(l.arena, "'{s}'", .{n.data.string}) else n.kindName();
+    const hint: ?[]const u8 = if (index != null) "every item of a typed list has the item's type" else if (n.data == .string and sc != .text) "the value is fixed, not an expression; for a computed value write the constant as an expression string" else null;
+    try l.errHint(1103, n.pos, try std.fmt.allocPrint(l.arena, "{s} must be {s}, found {s}", .{ at, what, found }), hint);
+    return null;
+}
+
 fn scalarOf(n: *const Node) ?value.Scalar {
     return switch (n.data) {
         .number => .number,
@@ -1590,6 +1728,12 @@ fn loadConstList(l: *Loader, d: *Design, fields: []const json.Node.Field, layers
             continue;
         }
         const scope: expr.Scope = .{ .arena = l.arena, .params = d.symbols, .consts = syms.items, .layers = layers };
+        if (f.value.data == .object) {
+            const got = (try typedConst(l, f.key, &f.value)) orelse continue;
+            try consts.append(l.arena, .{ .name = f.key, .prop = (try constProp(l.arena, .{ .number = 0 }, f.value.pos)).?, .value = got.v });
+            try syms.append(l.arena, .{ .name = f.key, .ty = got.ty });
+            continue;
+        }
         if (f.value.data == .array) {
             const got = (try listConst(l, f.value.data.array, f.value.pos)) orelse continue;
             try consts.append(l.arena, .{ .name = f.key, .prop = (try constProp(l.arena, .{ .number = 0 }, f.value.pos)).?, .value = got.v });
@@ -1619,7 +1763,7 @@ fn loadConstList(l: *Loader, d: *Design, fields: []const json.Node.Field, layers
                     },
                 };
                 if (t == .list or t == .item) {
-                    try l.errHint(3003, f.value.pos, "a constant cannot be a list or a list item", "for a typed list, declare a list param with \"item\" and a \"default\" (see Params: Lists)");
+                    try l.errHint(3003, f.value.pos, "a constant cannot be a list or a list item", "write the list as a JSON array, or as a typed list: { \"type\": \"list\", \"item\": ..., \"value\": [...] } (see Constants: Typed constants)");
                     continue;
                 }
                 try consts.append(l.arena, .{ .name = f.key, .prop = .{ .node = node, .pos = f.value.pos }, .reads_layers = layers != null });
@@ -1627,7 +1771,7 @@ fn loadConstList(l: *Loader, d: *Design, fields: []const json.Node.Field, layers
                 continue;
             },
             else => {
-                try l.err(1103, f.value.pos, "a constant is a number, true/false, an expression string or a list", .{});
+                try l.err(1103, f.value.pos, "a constant is a number, true/false, an expression string, a list or a typed constant {{ \"type\", \"value\" }}", .{});
                 continue;
             },
         };
@@ -1705,6 +1849,61 @@ fn loadFunctions(l: *Loader, d: *Design, entries: []const json.Node.Field) Alloc
 
 /// A param of the design, a definitions file or (`component`) a component.
 /// A component param without a default must be given by every include.
+/// The fields of a list's items from an `item` object (list params and
+/// typed list constants): name to type name, or to { type, options,
+/// default } [1101, 1102, 1103].
+fn itemDef(l: *Loader, in: *const Node) Allocator.Error!*const value.ItemDef {
+    const arena = l.arena;
+    const def = try arena.create(value.ItemDef);
+    var names: std.ArrayList([]const u8) = .empty;
+    var types: std.ArrayList(value.Scalar) = .empty;
+    var options: std.ArrayList([]const []const u8) = .empty;
+    var defaults: std.ArrayList(?Value) = .empty;
+    var default_nodes: std.ArrayList(?*const Node) = .empty;
+    for (in.data.object) |*itf| {
+        // "kind": "text", or "kind": { "type": "enum", "options": [...], "default": "plain" }.
+        var type_node: *const Node = &itf.value;
+        var opts: std.ArrayList([]const u8) = .empty;
+        var default_node: ?*const Node = null;
+        if (itf.value.data == .object) {
+            try l.checkFields(&itf.value, &.{ "type", "options", "default" }, "an item field");
+            type_node = itf.value.get("type") orelse {
+                try l.err(1102, itf.value.pos, "item field '{s}' needs a \"type\"", .{itf.key});
+                continue;
+            };
+            default_node = itf.value.get("default");
+            if (itf.value.get("options")) |on| {
+                if (on.data == .array and on.data.array.len > 0) {
+                    for (on.data.array) |*o| if (try l.literalString(o, "an option")) |os| try opts.append(arena, os);
+                } else try l.err(1103, on.pos, "options must be a non-empty array of strings", .{});
+            }
+        }
+        const s = (try l.literalString(type_node, "an item field type")) orelse continue;
+        const is_enum = std.mem.eql(u8, s, "enum");
+        const sc = if (is_enum) value.Scalar.text else value.Scalar.fromName(s) orelse {
+            try l.errHint(1103, type_node.pos, try std.fmt.allocPrint(arena, "'{s}' is not an item field type", .{s}), "use number, integer, text, bool, color or enum");
+            continue;
+        };
+        if (is_enum and opts.items.len == 0) {
+            try l.err(1102, itf.value.pos, "enum item field '{s}' needs \"options\"", .{itf.key});
+            continue;
+        }
+        if (!is_enum and opts.items.len > 0) try l.err(1101, itf.value.pos, "'options' only applies to enum item fields", .{});
+        try names.append(arena, itf.key);
+        try types.append(arena, sc);
+        try options.append(arena, if (is_enum) opts.items else &.{});
+        try defaults.append(arena, null);
+        try default_nodes.append(arena, default_node);
+    }
+    def.* = .{ .names = names.items, .types = types.items, .options = options.items, .defaults = defaults.items };
+    for (default_nodes.items, 0..) |dn, j| if (dn) |n2| {
+        if (try itemFieldValue(arena, def, j, n2)) |v| {
+            defaults.items[j] = v;
+        } else try l.err(1103, n2.pos, "default of item field '{s}' does not fit its type", .{def.names[j]});
+    };
+    return def;
+}
+
 fn loadParam(l: *Loader, f: *const Node.Field, component: bool) Allocator.Error!?Param {
     const arena = l.arena;
     const name = f.key;
@@ -1768,53 +1967,7 @@ fn loadParam(l: *Loader, f: *const Node.Field, component: bool) Allocator.Error!
             return null;
         };
         if (!try l.expectObject(in, "item")) return null;
-        const def = try arena.create(value.ItemDef);
-        var names: std.ArrayList([]const u8) = .empty;
-        var types: std.ArrayList(value.Scalar) = .empty;
-        var options: std.ArrayList([]const []const u8) = .empty;
-        var defaults: std.ArrayList(?Value) = .empty;
-        var default_nodes: std.ArrayList(?*const Node) = .empty;
-        for (in.data.object) |*itf| {
-            // "kind": "text", or "kind": { "type": "enum", "options": [...], "default": "plain" }.
-            var type_node: *const Node = &itf.value;
-            var opts: std.ArrayList([]const u8) = .empty;
-            var default_node: ?*const Node = null;
-            if (itf.value.data == .object) {
-                try l.checkFields(&itf.value, &.{ "type", "options", "default" }, "an item field");
-                type_node = itf.value.get("type") orelse {
-                    try l.err(1102, itf.value.pos, "item field '{s}' needs a \"type\"", .{itf.key});
-                    continue;
-                };
-                default_node = itf.value.get("default");
-                if (itf.value.get("options")) |on| {
-                    if (on.data == .array and on.data.array.len > 0) {
-                        for (on.data.array) |*o| if (try l.literalString(o, "an option")) |os| try opts.append(arena, os);
-                    } else try l.err(1103, on.pos, "options must be a non-empty array of strings", .{});
-                }
-            }
-            const s = (try l.literalString(type_node, "an item field type")) orelse continue;
-            const is_enum = std.mem.eql(u8, s, "enum");
-            const sc = if (is_enum) value.Scalar.text else value.Scalar.fromName(s) orelse {
-                try l.errHint(1103, type_node.pos, try std.fmt.allocPrint(arena, "'{s}' is not an item field type", .{s}), "use number, integer, text, bool, color or enum");
-                continue;
-            };
-            if (is_enum and opts.items.len == 0) {
-                try l.err(1102, itf.value.pos, "enum item field '{s}' needs \"options\"", .{itf.key});
-                continue;
-            }
-            if (!is_enum and opts.items.len > 0) try l.err(1101, itf.value.pos, "'options' only applies to enum item fields", .{});
-            try names.append(arena, itf.key);
-            try types.append(arena, sc);
-            try options.append(arena, if (is_enum) opts.items else &.{});
-            try defaults.append(arena, null);
-            try default_nodes.append(arena, default_node);
-        }
-        def.* = .{ .names = names.items, .types = types.items, .options = options.items, .defaults = defaults.items };
-        for (default_nodes.items, 0..) |dn, j| if (dn) |n2| {
-            if (try itemFieldValue(arena, def, j, n2)) |v| {
-                defaults.items[j] = v;
-            } else try l.err(1103, n2.pos, "default of item field '{s}' does not fit its type", .{def.names[j]});
-        };
+        const def = try itemDef(l, in);
         p.item = def;
         p.ty = .{ .list = def };
     } else if (n.get("item")) |v| try l.err(1101, v.pos, "'item' only applies to list params", .{});
@@ -2456,7 +2609,7 @@ fn compileLayer(l: *Loader, d: *Design, lsyms: []const expr.LayerSymbol, m: *con
                     if (try l.literalString(itn, "repeat.item")) |s| {
                         if (expr.isIdent(s) and !expr.isReserved(s)) {
                             rep.item_name = s;
-                            try locals.append(arena, .{ .name = s, .ty = .{ .item = src.def } });
+                            try locals.append(arena, .{ .name = s, .ty = src.def.itemType() });
                         } else try l.err(1103, itn.pos, "'{s}' is not a valid loop name", .{s});
                     }
                 }
@@ -2631,9 +2784,7 @@ fn compileLayer(l: *Loader, d: *Design, lsyms: []const expr.LayerSymbol, m: *con
                 }
                 var arrow: Arrow = .none;
                 if (sn.get("arrow")) |an| {
-                    if (kind == .path) {
-                        try l.errHint(1101, an.pos, "path layers have no arrowheads yet", "draw the heads as their own path, or use an open polygon");
-                    } else if (kind != .polygon) try l.err(1101, an.pos, "arrowheads only apply to polygons", .{}) else arrow = (try l.enumField(Arrow, an, "arrow")) orelse .none;
+                    if (kind != .polygon and kind != .path) try l.err(1101, an.pos, "arrowheads only apply to polygons and paths", .{}) else arrow = (try l.enumField(Arrow, an, "arrow")) orelse .none;
                 }
                 const sg = if (sn.get("gradient")) |gn| try gradient(l, gn, scope) else null;
                 if (cp != null and wp != null) layer.stroke = .{ .color = cp.?, .width = wp.?, .dash = dash.items, .arrow = arrow, .gradient = sg };
@@ -2869,7 +3020,8 @@ fn compileLayer(l: *Loader, d: *Design, lsyms: []const expr.LayerSymbol, m: *con
 const text_isIconName = @import("text.zig").isIconName;
 
 /// The fields only a path layer has: `d` (read now when it has no holes)
-/// [1102, 1120], and `fit` and `view_box`, which need a box [1101].
+/// [1102, 1120], `fill_rule`, and `fit` and `view_box`, which need a box
+/// [1101].
 fn compilePath(l: *Loader, m: *const Node, layer: *Layer, id: []const u8, scope: *const expr.Scope, sx: *const expr.Scope, sy: *const expr.Scope) Allocator.Error!void {
     if (m.get("d")) |v| {
         layer.d = try l.template(v, scope);
@@ -2880,6 +3032,11 @@ fn compilePath(l: *Loader, m: *const Node, layer: *Layer, id: []const u8, scope:
             }
         };
     } else try l.err(1102, m.pos, "path layer '{s}' needs \"d\"", .{id});
+    if (m.get("fill_rule")) |v| {
+        const got = try l.enumOrExpr(FillRule, v, "fill_rule", scope);
+        layer.fill_rule = got.lit orelse .nonzero;
+        layer.fill_rule_expr = got.expr;
+    }
     const boxed = m.get("box") != null;
     if (m.get("fit")) |v| {
         if (!boxed) try l.errHint(1101, v.pos, "fit only applies to a path with a \"box\"", "add a box, or remove fit: without a box the path is drawn in canvas coordinates");
@@ -3429,6 +3586,86 @@ test "list constants: empty, mixed and ragged lists are errors; layer reading co
     try std.testing.expect(d.consts[0].value != null);
     try std.testing.expect(d.consts[1].reads_layers);
     try std.testing.expect(d.consts[2].reads_layers);
+}
+
+test "typed constants: types the checker sees, and every error" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var diags = diag.List.init(a);
+    const ok =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 100, "height": 50 },
+        \\  "consts": {
+        \\    "types": { "type": "list", "item": "color", "value": ["#E33", "#3A3"] },
+        \\    "names": { "type": "list", "item": "text", "value": ["Fire", "Ice"] },
+        \\    "none": { "type": "list", "item": "number", "value": [] },
+        \\    "rows": { "type": "list", "item": { "name": "text", "kind": { "type": "enum", "options": ["a", "b"] }, "cost": "number" }, "value": [{ "name": "x", "cost": 1 }, { "name": "y", "kind": "b", "cost": 2 }] },
+        \\    "accent": { "type": "color", "value": "#112233" },
+        \\    "prefix": { "type": "text", "value": "No. " },
+        \\    "old": [1, 2],
+        \\    "plain": "accent"
+        \\  },
+        \\  "layers": [
+        \\    { "id": "r", "type": "rect", "box": { "x": "len(types) + sum(none) + rows.y.cost + old[1].value", "y": 0, "w": 10, "h": 10 }, "fill": "types[1]", "visible": "has(names, 'Ice') and names[0] == 'Fire' and names.Ice == 'Ice' and rows[0].kind == 'a'" },
+        \\    { "id": "g", "type": "group", "repeat": { "each": "types", "item": "c" }, "layers": [
+        \\      { "id": "e", "type": "ellipse", "box": { "x": 0, "y": 0, "w": 5, "h": 5 }, "fill": "c", "stroke": { "color": "last(types)" } }
+        \\    ] },
+        \\    { "id": "t", "type": "text", "text": "{prefix}{join(names, ', ')}", "at": { "x": 0, "y": 20 }, "color": "plain" }
+        \\  ]
+        \\}
+    ;
+    const d = try load(a, &diags, "t.design.json", ok);
+    try std.testing.expectEqual(@as(usize, 0), diags.items.items.len);
+    try std.testing.expectEqual(@as(usize, 8), d.consts.len);
+    const types = d.const_symbols[0].ty.list;
+    try std.testing.expect(types.bare and types.types[0] == .color);
+    try std.testing.expectEqual(@as(usize, 2), d.consts[0].value.?.list.len);
+    try std.testing.expect(d.const_symbols[3].ty.list.find("kind") != null);
+    // A left-out enum field is its first option.
+    try std.testing.expectEqualStrings("a", d.consts[3].value.?.list[0][1].text);
+    try std.testing.expect(d.const_symbols[4].ty == .color);
+    try std.testing.expectEqualStrings("No. ", d.consts[5].value.?.text);
+    // An untyped scalar list keeps items with a `value` field.
+    try std.testing.expect(!d.const_symbols[6].ty.list.bare);
+    try std.testing.expect(d.const_symbols[7].ty == .color);
+
+    const bad =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 100, "height": 50 },
+        \\  "consts": {
+        \\    "a": { "type": "colour", "value": "#FFF" },
+        \\    "b": { "value": 1 },
+        \\    "c": { "type": "color" },
+        \\    "d": { "type": "color", "value": "accent" },
+        \\    "e": { "type": "number", "value": "1" },
+        \\    "f": { "type": "list", "value": [] },
+        \\    "g": { "type": "list", "item": "color", "value": ["#FFF", 1] },
+        \\    "h": { "type": "list", "item": "enum", "value": [] },
+        \\    "i": { "type": "list", "item": "color", "value": "#FFF" },
+        \\    "j": { "type": "list", "item": { "n": "number" }, "value": [{ "n": "x" }, { "m": 1 }, 3] },
+        \\    "k": { "type": "text", "value": "x", "item": "text" },
+        \\    "l": { "type": "list", "item": {}, "value": [] },
+        \\    "m": { "type": "text", "value": "x", "extra": 1 },
+        \\    "n": { "type": "list", "item": "color", "value": ["#FFF"] }
+        \\  },
+        \\  "layers": [
+        \\    { "id": "r", "type": "rect", "box": { "x": 0, "y": 0, "w": 10, "h": 10 }, "fill": "n[0].value" }
+        \\  ]
+        \\}
+    ;
+    var d2 = diag.List.init(a);
+    _ = try load(a, &d2, "t.design.json", bad);
+    var codes: std.ArrayList(u16) = .empty;
+    for (d2.items.items) |x| try codes.append(a, x.code);
+    try std.testing.expectEqualSlices(u16, &.{ 1103, 1102, 1102, 1103, 1103, 1102, 1103, 1103, 1103, 1103, 1103, 1103, 1101, 1103, 1101, 3003 }, codes.items);
+    try std.testing.expectEqualStrings("/consts/g/value/1", d2.items.items[6].path);
+    try std.testing.expectEqualStrings("item 1 of 'g' must be a color like \"#RRGGBB\", found a number", d2.items.items[6].message);
+    try std.testing.expectEqualStrings("/consts/j/value/0/n", d2.items.items[9].path);
 }
 
 test "polygon point runs: shapes of the entries are checked when the design loads" {

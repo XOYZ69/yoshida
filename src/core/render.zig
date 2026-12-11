@@ -2141,9 +2141,11 @@ const Ctx = struct {
             }
         };
         if (l.fill) |p| r.fill = (try ctx.eval(e, l, p)).color;
+        const evenodd = try ctx.enumValue(design_mod.FillRule, e, l, l.fill_rule_expr, l.fill_rule, "fill_rule") == .evenodd;
         const own = pathdata.bounds(src);
         if (l.box == null) {
             r.path = src;
+            r.path.evenodd = evenodd;
             if (own) |b| {
                 r.left = b[0];
                 r.top = b[1];
@@ -2187,6 +2189,7 @@ const Ctx = struct {
         const tx = if (fit == .none) r.left - frame[0] else r.left + (r.w - frame[2] * sx) / 2 - frame[0] * sx;
         const ty = if (fit == .none) r.top - frame[1] else r.top + (r.h - frame[3] * sy) / 2 - frame[1] * sy;
         r.path = try mapPath(ctx.arena, src, .{ @floatCast(sx), @floatCast(sy) }, .{ @floatCast(tx), @floatCast(ty) });
+        r.path.evenodd = evenodd;
     }
 
     /// `box` with its anchor: rect, ellipse, image and shape polygons.
@@ -2559,7 +2562,7 @@ const Ctx = struct {
                 for (0..count) |i| {
                     const own = try ctx.arena.alloc(Local, if (run.item_name != null) 2 else 1);
                     own[0] = .{ .name = run.index_name, .value = .{ .number = @floatFromInt(i) } };
-                    if (run.item_name) |name| own[1] = .{ .name = name, .value = .{ .item = list[i] } };
+                    if (run.item_name) |name| own[1] = .{ .name = name, .value = expr.itemOf(run.each.?.node, list[i]) };
                     ctx.locals = try std.mem.concat(ctx.arena, Local, &.{ saved, own });
                     const x = try ctx.num(env, l, run.x);
                     const y = try ctx.num(env, l, run.y);
@@ -2646,7 +2649,7 @@ const Ctx = struct {
             own[0] = .{ .name = rep.index_name, .value = .{ .number = @floatFromInt(i) } };
             var k: usize = 1;
             if (rep.item_name) |name| {
-                own[1] = .{ .name = name, .value = .{ .item = list[i] } };
+                own[1] = .{ .name = name, .value = expr.itemOf(rep.each.?.node, list[i]) };
                 k = 2;
             }
             if (grid) |g| {
@@ -3012,7 +3015,8 @@ const Ctx = struct {
             .path => try b.cmds.appendSlice(arena, r.path.cmds),
             else => unreachable,
         }
-        const path = b.finish();
+        var path = b.finish();
+        if (t.kind == .path) path.evenodd = r.path.evenodd;
         if (r.rotate == 0 or path.cmds.len == 0) return path;
         return try vector.rotatePath(arena, path, @floatCast(r.rotate), .{ @floatCast(r.pivot[0]), @floatCast(r.pivot[1]) });
     }
@@ -3028,6 +3032,8 @@ const Ctx = struct {
         /// A shape of several outlines (a path layer) in bitmap pixels,
         /// filled together; `pts` is then all their points.
         contours: []const []const [2]f32 = &.{},
+        /// `contours` are filled with the even-odd rule.
+        evenodd: bool = false,
 
         fn deinit(cl: *Clip, gpa: Allocator) void {
             if (cl.tmp) |*t| t.deinit(gpa);
@@ -3047,7 +3053,9 @@ const Ctx = struct {
         var moves: usize = 0;
         for (path.cmds) |cmd| moves += @intFromBool(cmd == .move);
         var contours: []const []const [2]f32 = &.{};
-        const pts = if (moves > 1) blk: {
+        // Several outlines, or one under the even-odd rule (which differs
+        // where it crosses itself), are filled as contours.
+        const pts = if (moves > 1 or path.evenodd) blk: {
             const lines = try pathdata.flatten(ctx.arena, path, @floatCast(ctx.k), 0.25);
             const cs = try ctx.arena.alloc([]const [2]f32, lines.len);
             var all: std.ArrayList([2]f32) = .empty;
@@ -3065,7 +3073,7 @@ const Ctx = struct {
         const lim: f32 = 1e8;
         const r = canvas.clip(@intFromFloat(@floor(std.math.clamp(bx[0], -lim, lim))), @intFromFloat(@floor(std.math.clamp(bx[1], -lim, lim))), @intFromFloat(@ceil(std.math.clamp(bx[2], -lim, lim))), @intFromFloat(@ceil(std.math.clamp(bx[3], -lim, lim)))) orelse return null;
         if (r[2] <= r[0] or r[3] <= r[1]) return null;
-        return .{ .tmp = try raster.Bitmap.init(ctx.gpa, r[0], r[1], @intCast(r[2] - r[0]), @intCast(r[3] - r[1])), .pts = pts, .contours = contours };
+        return .{ .tmp = try raster.Bitmap.init(ctx.gpa, r[0], r[1], @intCast(r[2] - r[0]), @intCast(r[3] - r[1])), .pts = pts, .contours = contours, .evenodd = path.evenodd };
     }
 
     /// Ends a clip: closes the vector group, or keeps the part of the
@@ -3076,7 +3084,7 @@ const Ctx = struct {
         var mask = try raster.Bitmap.init(ctx.gpa, t.x, t.y, t.w, t.h);
         defer mask.deinit(ctx.gpa);
         if (cl.contours.len > 0) {
-            try raster.fillContours(ctx.gpa, &mask, cl.contours, raster.paint(Color.white, 1));
+            try raster.fillContours(ctx.gpa, &mask, cl.contours, raster.paint(Color.white, 1), cl.evenodd);
         } else try raster.fillPolygon(ctx.gpa, &mask, cl.pts, raster.paint(Color.white, 1));
         raster.maskBy(t, &mask);
         raster.composite(canvas, t);
@@ -3110,6 +3118,10 @@ const Ctx = struct {
         // A path in a box may reach past it (fit cover or none).
         if (l.kind == .path) if (pathdata.bounds(r.path)) |pb| {
             b = .{ @min(b[0], pb[0]), @min(b[1], pb[1]), @max(b[2], pb[0] + pb[2]), @max(b[3], pb[1] + pb[3]) };
+            // Arrowheads reach out sideways past the stroke.
+            if (r.stroke) |s| if (l.stroke.?.arrow != .none) {
+                m += headSize(@floatCast(s.width))[1];
+            };
         };
         return .{ b[0] - m, b[1] - m, b[2] + m, b[3] + m };
     }
@@ -3362,8 +3374,18 @@ const Ctx = struct {
                 const lines = try pathdata.flatten(ctx.arena, r.path, k, 0.25);
                 const contours = try ctx.arena.alloc([]const [2]f32, lines.len);
                 for (lines, contours) |pl, *o| o.* = pl.pts;
-                try raster.fillContours(ctx.gpa, target, contours, raster.paint(r.fill, 1));
-                if (stroke) |s| for (lines) |pl| raster.strokePolyline(target, pl.pts, pl.closed, s);
+                try raster.fillContours(ctx.gpa, target, contours, raster.paint(r.fill, 1), r.path.evenodd);
+                if (stroke) |s| {
+                    const a = try ctx.pathArrows(l, r.path, s.width / k);
+                    const line = if (a.ends.len == 0) lines else try pathdata.flatten(ctx.arena, a.path, k, 0.25);
+                    for (line) |pl| raster.strokePolyline(target, pl.pts, pl.closed, s);
+                    for (a.ends) |end| {
+                        const tri = pathHead(end, s.width / k);
+                        var px: [3][2]f32 = undefined;
+                        for (tri, &px) |q, *o| o.* = .{ q[0] * k, q[1] * k };
+                        try raster.fillPolygon(ctx.gpa, target, &px, s.paint);
+                    }
+                }
             },
             else => unreachable,
         }
@@ -3405,6 +3427,14 @@ const Ctx = struct {
             pts[0] = pullBack(pts[0], pts[1], len * 0.8);
         }
         return out;
+    }
+
+    /// A path's stroke with arrowheads, in canvas pixels (`width` too): the
+    /// outlines with every arrowed end pulled back, and those ends.
+    fn pathArrows(ctx: *Ctx, l: *const Layer, path: vector.Path, width: f32) Allocator.Error!pathdata.Arrowed {
+        const arrow = l.stroke.?.arrow;
+        if (arrow == .none) return .{ .path = path, .ends = &.{} };
+        return pathdata.arrowEnds(ctx.arena, path, arrow == .start or arrow == .both, arrow == .end or arrow == .both, headSize(width)[0] * 0.8);
     }
 
     fn finishLayer(ctx: *Ctx, canvas: *raster.Bitmap, l: *const Layer, r: *const Resolved, tmp: *?raster.Bitmap) Failed!void {
@@ -3481,7 +3511,7 @@ const Ctx = struct {
             .group => unreachable,
             .rect, .ellipse => try ctx.emitBox(sc, l, r),
             .polygon => try ctx.emitPolygon(sc, l, r),
-            .path => try emitPath(sc, r),
+            .path => try ctx.emitPath(sc, l, r),
             .text => try ctx.emitText(sc, l, r),
             .image => try ctx.emitImage(sc, l, r),
             .qr, .barcode => try ctx.emitBarcode(sc, r),
@@ -3590,13 +3620,22 @@ const Ctx = struct {
         };
     }
 
-    /// A path layer: its fill (nonzero) and stroke, as vector paths.
-    fn emitPath(sc: *vector.Scene, r: *const Resolved) Failed!void {
+    /// A path layer: its fill (nonzero or even-odd), stroke and
+    /// arrowheads, as vector paths.
+    fn emitPath(ctx: *Ctx, sc: *vector.Scene, l: *const Layer, r: *const Resolved) Failed!void {
         if (r.path.cmds.len == 0) return;
         // The scene outlives the card's arena.
-        const path: vector.Path = .{ .cmds = try sc.allocator().dupe(vector.Cmd, r.path.cmds) };
+        const path: vector.Path = .{ .cmds = try sc.allocator().dupe(vector.Cmd, r.path.cmds), .evenodd = r.path.evenodd };
         try addFill(sc, path, r.fill);
-        try addStroke(sc, path, r);
+        const s = r.stroke orelse return;
+        const a = if (s.width > 0) try ctx.pathArrows(l, r.path, @floatCast(s.width)) else pathdata.Arrowed{ .path = path, .ends = &.{} };
+        if (a.ends.len == 0) return addStroke(sc, path, r);
+        try addStroke(sc, .{ .cmds = try sc.allocator().dupe(vector.Cmd, a.path.cmds) }, r);
+        for (a.ends) |end| {
+            var hb = vector.PathBuilder.init(sc.allocator());
+            try hb.polyline(&pathHead(end, @floatCast(s.width)), true);
+            try addFill(sc, hb.finish(), s.color);
+        }
     }
 
     /// The background square, then every dark run of modules as one path.
@@ -3876,7 +3915,7 @@ fn mapPath(arena: Allocator, path: vector.Path, k: [2]f32, d: [2]f32) Allocator.
         .cubic => |q| .{ .cubic = .{ m.at(q[0]), m.at(q[1]), m.at(q[2]) } },
         .close => .close,
     };
-    return .{ .cmds = out };
+    return .{ .cmds = out, .evenodd = path.evenodd };
 }
 
 fn hasConvolve(l: *const Layer) bool {
@@ -4016,6 +4055,18 @@ const IconScenePass = struct {
 };
 
 /// `p` moved `d` pixels toward `toward` (not past it).
+/// Length and half width of an arrowhead on a line `width` canvas pixels
+/// wide (at least 6 by 4 pixels).
+fn headSize(width: f32) [2]f32 {
+    return .{ @max(6, width * 4), @max(4, width * 2.2) };
+}
+
+/// The arrowhead of a path end, in canvas pixels.
+fn pathHead(end: pathdata.ArrowEnd, width: f32) [3][2]f32 {
+    const hs = headSize(width);
+    return raster.arrowHead(end.tip, end.from, hs[0], hs[1]);
+}
+
 fn pullBack(p: [2]f32, toward: [2]f32, d: f32) [2]f32 {
     const dx = toward[0] - p[0];
     const dy = toward[1] - p[1];
@@ -7113,6 +7164,202 @@ test "path layer: clip_to a path and a stroke gradient" {
         else => {},
     };
     try std.testing.expect(clip and ras);
+}
+
+test "path layer: arrowheads at both ends of an open path, none on a closed one" {
+    const gpa = std.testing.allocator;
+    const design =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 200, "height": 100, "background": "#FFFFFF" },
+        \\  "layers": [
+        \\    { "id": "p", "type": "path", "d": "M20 50 H180", "fill": "#00000000", "stroke": { "color": "#FF0000", "width": 4, "arrow": "both" } },
+        \\    { "id": "box", "type": "path", "d": "M20 70 H60 V90 H20 Z", "fill": "#00000000", "stroke": { "color": "#FF0000", "width": 4, "arrow": "both" } }
+        \\  ]
+        \\}
+    ;
+    var b = (try testRenderDesign(gpa, design, .{}, null)).?;
+    defer b.deinit(gpa);
+    // Heads 16 long and 17.6 wide: wider than the 4 pixel line near each end.
+    try std.testing.expectEqual(red_px, pixel(&b, 30, 47));
+    try std.testing.expectEqual(red_px, pixel(&b, 170, 47));
+    try std.testing.expectEqual(red_px, pixel(&b, 30, 52));
+    try std.testing.expectEqual(white_px, pixel(&b, 100, 47));
+    // The line is pulled back, so nothing reaches past the tips.
+    try std.testing.expectEqual(white_px, pixel(&b, 17, 50));
+    try std.testing.expectEqual(white_px, pixel(&b, 182, 50));
+    // The closed outline has no heads at its corner.
+    try std.testing.expectEqual(white_px, pixel(&b, 26, 64));
+
+    var rig: VectorRig = undefined;
+    try rig.init(gpa, design);
+    defer rig.deinit();
+    const items = rig.scene.items.items;
+    // The line, its two heads (end, then start), then the closed outline.
+    try std.testing.expectEqual(@as(usize, 4), items.len);
+    try std.testing.expect(items[0] == .stroke and items[1] == .fill and items[2] == .fill and items[3] == .stroke);
+    const line = items[0].stroke.path.cmds;
+    try std.testing.expect(@abs(line[0].move[0] - 32.8) < 0.01);
+    try std.testing.expect(@abs(line[1].line[0] - 167.2) < 0.01);
+    const end = items[1].fill.path.cmds;
+    try std.testing.expectEqual(vector.Point{ 180, 50 }, end[0].move);
+    try std.testing.expect(@abs(end[1].line[0] - 164) < 0.01 and @abs(@abs(end[1].line[1] - 50) - 8.8) < 0.01);
+    try std.testing.expectEqual(vector.Point{ 20, 50 }, items[2].fill.path.cmds[0].move);
+    try std.testing.expectEqual(Color{ .r = 65535, .g = 0, .b = 0, .a = 65535 }, items[1].fill.color);
+}
+
+test "path layer: arrowheads follow the control points of curves" {
+    const gpa = std.testing.allocator;
+    var rig: VectorRig = undefined;
+    // The first curve leaves and arrives straight down; the second's first
+    // control point is its start, so its start head follows the next one.
+    try rig.init(gpa,
+        \\{ "format": 1, "name": "t", "canvas": { "width": 200, "height": 100 },
+        \\  "layers": [
+        \\    { "id": "a", "type": "path", "d": "M100 90 C100 10 180 10 180 90", "fill": "#00000000", "stroke": { "color": "#000000", "width": 2, "arrow": "both" } },
+        \\    { "id": "b", "type": "path", "d": "M20 20 C20 20 60 20 60 60", "fill": "#00000000", "stroke": { "color": "#000000", "width": 2, "arrow": "start" } }
+        \\  ] }
+    );
+    defer rig.deinit();
+    const items = rig.scene.items.items;
+    try std.testing.expectEqual(@as(usize, 5), items.len);
+    // Heads of a 2 pixel line: 8 long, 4.4 wide on each side.
+    const curve = items[0].stroke.path.cmds;
+    const last = curve[curve.len - 1].cubic[2];
+    try std.testing.expect(@abs(@sqrt((last[0] - 180) * (last[0] - 180) + (last[1] - 90) * (last[1] - 90)) - 6.4) < 0.01);
+    try std.testing.expect(@abs(@sqrt((curve[0].move[0] - 100) * (curve[0].move[0] - 100) + (curve[0].move[1] - 90) * (curve[0].move[1] - 90)) - 6.4) < 0.01);
+    const end = items[1].fill.path.cmds;
+    try std.testing.expectEqual(vector.Point{ 180, 90 }, end[0].move);
+    try std.testing.expect(@abs(end[1].line[1] - 82) < 0.01 and @abs(@abs(end[1].line[0] - 180) - 4.4) < 0.01);
+    const start = items[2].fill.path.cmds;
+    try std.testing.expectEqual(vector.Point{ 100, 90 }, start[0].move);
+    try std.testing.expect(@abs(start[1].line[1] - 82) < 0.01);
+    try std.testing.expect(items[3] == .stroke);
+    const side = items[4].fill.path.cmds;
+    try std.testing.expectEqual(vector.Point{ 20, 20 }, side[0].move);
+    try std.testing.expect(@abs(side[1].line[0] - 28) < 0.01 and @abs(@abs(side[1].line[1] - 20) - 4.4) < 0.01);
+}
+
+const evenodd_design =
+    \\{
+    \\  "format": 1,
+    \\  "name": "t",
+    \\  "canvas": { "width": 220, "height": 110, "background": "#FFFFFF" },
+    \\  "params": { "rule": { "type": "text", "default": "evenodd" } },
+    \\  "layers": [
+    \\    { "id": "eo", "type": "path", "d": "M10 10 H70 V70 H10 Z M40 40 H100 V100 H40 Z", "fill": "#FF0000", "fill_rule": "evenodd" },
+    \\    { "id": "nz", "type": "path", "d": "M110 10 H170 V70 H110 Z M140 40 H200 V100 H140 Z", "fill": "#FF0000", "fill_rule": "rule == 'evenodd' ? 'nonzero' : rule" }
+    \\  ]
+    \\}
+;
+
+test "path layer: even-odd fill leaves the overlap of two outlines empty" {
+    const gpa = std.testing.allocator;
+    var b = (try testRenderDesign(gpa, evenodd_design, .{}, null)).?;
+    defer b.deinit(gpa);
+    try std.testing.expectEqual(red_px, pixel(&b, 20, 20));
+    try std.testing.expectEqual(white_px, pixel(&b, 55, 55));
+    try std.testing.expectEqual(red_px, pixel(&b, 90, 90));
+    // The same outlines with the nonzero rule are filled where they overlap.
+    try std.testing.expectEqual(red_px, pixel(&b, 155, 55));
+    try std.testing.expectEqual(red_px, pixel(&b, 120, 20));
+
+    var rig: VectorRig = undefined;
+    try rig.init(gpa, evenodd_design);
+    defer rig.deinit();
+    const items = rig.scene.items.items;
+    try std.testing.expectEqual(@as(usize, 2), items.len);
+    try std.testing.expect(items[0].fill.path.evenodd and !items[1].fill.path.evenodd);
+    const out = try @import("svg.zig").write(gpa, &rig.scene);
+    defer gpa.free(out);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out, " fill-rule=\"evenodd\""));
+    const content = try @import("pdf_vector.zig").contentOf(gpa, &rig.scene);
+    defer gpa.free(content);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, content, " f* Q\n"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, content, " f Q\n"));
+}
+
+test "path layer: a bad fill_rule is an error per card, and clip_to follows the rule" {
+    const gpa = std.testing.allocator;
+    var code: u16 = 0;
+    var bad = try testRenderCard(gpa, evenodd_design, "[{ \"id\": \"x\", \"rule\": \"x\" }]", 0, &.{}, &code);
+    if (bad) |*x| x.deinit(gpa);
+    try std.testing.expectEqual(@as(u16, 3109), code);
+
+    const design =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 110, "height": 110, "background": "#FFFFFF" },
+        \\  "layers": [
+        \\    { "id": "shape", "type": "path", "d": "M10 10 H70 V70 H10 Z M40 40 H100 V100 H40 Z", "fill_rule": "evenodd", "visible": false },
+        \\    { "id": "r", "type": "rect", "box": { "x": 0, "y": 0, "w": 110, "h": 110 }, "fill": "#FF0000", "clip_to": "shape" }
+        \\  ]
+        \\}
+    ;
+    var b = (try testRenderDesign(gpa, design, .{}, null)).?;
+    defer b.deinit(gpa);
+    try std.testing.expectEqual(red_px, pixel(&b, 20, 20));
+    try std.testing.expectEqual(white_px, pixel(&b, 55, 55));
+    try std.testing.expectEqual(red_px, pixel(&b, 90, 90));
+    var rig: VectorRig = undefined;
+    try rig.init(gpa, design);
+    defer rig.deinit();
+    try std.testing.expect(rig.scene.items.items[0].begin.clip.evenodd);
+    const out = try @import("svg.zig").write(gpa, &rig.scene);
+    defer gpa.free(out);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\" clip-rule=\"evenodd\"/></clipPath>") != null);
+    const content = try @import("pdf_vector.zig").contentOf(gpa, &rig.scene);
+    defer gpa.free(content);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, content, " W* n\n"));
+}
+
+test "typed constants: a color list as a fill per card, text and item fields" {
+    const gpa = std.testing.allocator;
+    const design =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 100, "height": 100, "background": "#FFFFFF" },
+        \\  "params": { "k": { "type": "integer", "default": 0 } },
+        \\  "consts": {
+        \\    "types": { "type": "list", "item": "color", "value": ["#F00", "#00FF00", "#0000FF"], "note": "One per kind" },
+        \\    "label": { "type": "text", "value": "a" },
+        \\    "on": { "type": "bool", "value": true },
+        \\    "size": { "type": "number", "value": 20 },
+        \\    "rows": { "type": "list", "item": { "name": "text", "tint": { "type": "color", "default": "#0000FF" } }, "value": [{ "name": "x", "tint": "#FF0000" }, { "name": "y" }] }
+        \\  },
+        \\  "layers": [
+        \\    { "id": "a", "type": "rect", "box": { "x": 0, "y": 0, "w": "size", "h": 20 }, "fill": "types[k]", "visible": "on and label == 'a'" },
+        \\    { "id": "b", "type": "rect", "box": { "x": 0, "y": 30, "w": "len(types) * 10", "h": 20 }, "fill": "last(types)" },
+        \\    { "id": "c", "type": "rect", "box": { "x": 0, "y": 60, "w": 20, "h": 20 }, "fill": "rows[1].tint" },
+        \\    { "id": "d", "type": "rect", "box": { "x": 30, "y": 60, "w": 20, "h": 20 }, "fill": "rows.x" },
+        \\    { "id": "e", "type": "group", "repeat": { "each": "types", "item": "c" }, "layers": [
+        \\      { "id": "dot", "type": "rect", "box": { "x": "60 + i * 10", "y": 90, "w": 10, "h": 10 }, "fill": "c" }
+        \\    ] }
+        \\  ]
+        \\}
+    ;
+    const cards =
+        \\[{ "id": "a", "k": 0 }, { "id": "b", "k": 2 }]
+    ;
+    const blue = [4]u16{ 0, 0, 65535, 65535 };
+    const green = [4]u16{ 0, 65535, 0, 65535 };
+    var a = (try testRenderCard(gpa, design, cards, 0, &.{}, null)).?;
+    defer a.deinit(gpa);
+    try std.testing.expectEqual(red_px, pixel(&a, 10, 10));
+    try std.testing.expectEqual(white_px, pixel(&a, 25, 10));
+    try std.testing.expectEqual(blue, pixel(&a, 25, 40));
+    try std.testing.expectEqual(white_px, pixel(&a, 35, 40));
+    try std.testing.expectEqual(blue, pixel(&a, 10, 70));
+    try std.testing.expectEqual(red_px, pixel(&a, 40, 70));
+    try std.testing.expectEqual(red_px, pixel(&a, 65, 95));
+    try std.testing.expectEqual(green, pixel(&a, 75, 95));
+    try std.testing.expectEqual(blue, pixel(&a, 85, 95));
+    var b = (try testRenderCard(gpa, design, cards, 1, &.{}, null)).?;
+    defer b.deinit(gpa);
+    try std.testing.expectEqual(blue, pixel(&b, 10, 10));
 }
 
 const tint_svg_src =

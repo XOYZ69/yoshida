@@ -375,9 +375,11 @@ pub fn fillPolygon(gpa: Allocator, b: *Bitmap, pts: []const [2]f32, p: Paint) Al
 }
 
 /// Several closed outlines filled together with the nonzero rule (a hole
-/// is an outline running the other way), anti-aliased with 16
-/// sub-scanlines. Each outline is closed from its last point to its first.
-pub fn fillContours(gpa: Allocator, b: *Bitmap, contours: []const []const [2]f32, p: Paint) Allocator.Error!void {
+/// is an outline running the other way), or with the even-odd rule when
+/// `evenodd` is set (a hole is any outline inside an odd number of
+/// others), anti-aliased with 16 sub-scanlines. Each outline is closed
+/// from its last point to its first.
+pub fn fillContours(gpa: Allocator, b: *Bitmap, contours: []const []const [2]f32, p: Paint, evenodd: bool) Allocator.Error!void {
     if (p[3] <= 0) return;
     const Edge = struct { a: [2]f32, c: [2]f32, lo: f32, hi: f32 };
     var edges: std.ArrayList(Edge) = .empty;
@@ -439,9 +441,11 @@ pub fn fillContours(gpa: Allocator, b: *Bitmap, contours: []const []const [2]f32
             for (xs.items) |cr| {
                 const prev = wind;
                 wind += cr.dir;
-                if (prev == 0 and wind != 0) {
+                const was_in = if (evenodd) prev & 1 != 0 else prev != 0;
+                const is_in = if (evenodd) wind & 1 != 0 else wind != 0;
+                if (!was_in and is_in) {
                     start = cr.x;
-                } else if (prev != 0 and wind == 0) {
+                } else if (was_in and !is_in) {
                     addSpan(cov, start - x0f, cr.x - x0f, 1.0 / @as(f32, subs));
                     any = true;
                 }

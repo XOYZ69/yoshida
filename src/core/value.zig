@@ -113,6 +113,20 @@ pub const ItemDef = struct {
     options: []const []const []const u8 = &.{},
     /// Per field: the value an item gets when it leaves the field out.
     defaults: []const ?Value = &.{},
+    /// The items are bare values (a typed list constant of colors, texts,
+    /// ...): one field, `value`, and an item read from the list (by
+    /// position or key, `last()`, a loop name) is that value, not an item.
+    bare: bool = false,
+
+    /// The type of an item read from the list.
+    pub fn itemType(self: *const ItemDef) Type {
+        return if (self.bare) self.types[0].toType() else .{ .item = self };
+    }
+
+    /// An item read from the list, as `itemType` says.
+    pub fn itemValue(self: *const ItemDef, row: []const Value) Value {
+        return if (self.bare) row[0] else .{ .item = row };
+    }
 
     pub fn optionsOf(self: *const ItemDef, i: usize) []const []const u8 {
         return if (i < self.options.len) self.options[i] else &.{};
@@ -129,7 +143,7 @@ pub const ItemDef = struct {
     /// one can be read as items of the other (enum options are not compared).
     pub fn sameShape(a: *const ItemDef, b: *const ItemDef) bool {
         if (a == b) return true;
-        if (a.names.len != b.names.len) return false;
+        if (a.names.len != b.names.len or a.bare != b.bare) return false;
         for (a.names, b.names, a.types, b.types) |an, bn, at, bt| {
             if (!std.mem.eql(u8, an, bn) or at != bt) return false;
         }

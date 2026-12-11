@@ -255,7 +255,8 @@ const Builder = struct {
             }
         }
         try pathOps(o, path);
-        try o.writeAll(if (fill != null and stroke != null) " B" else if (fill != null) " f" else " S");
+        const eo = path.evenodd and fill != null;
+        try o.writeAll(if (fill != null and stroke != null) (if (eo) " B*" else " B") else if (fill != null) (if (eo) " f*" else " f") else " S");
         try o.writeAll(" Q\n");
     }
 
@@ -411,7 +412,7 @@ const Builder = struct {
                 const o = b.out();
                 try o.writeAll("q ");
                 try pathOps(o, path);
-                try o.writeAll(" W n\n");
+                try o.writeAll(if (path.evenodd) " W* n\n" else " W n\n");
                 try b.frames.append(b.arena, .save);
             },
             .fade => |f| {

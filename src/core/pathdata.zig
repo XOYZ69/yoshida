@@ -541,6 +541,164 @@ pub fn flatten(arena: Allocator, path: vector.Path, k: f32, tolerance: f32) Allo
     return out.items;
 }
 
+/// One arrowhead of an open subpath: its tip, and a point it points away
+/// from (the direction the line arrives in).
+pub const ArrowEnd = struct { tip: Point, from: Point };
+
+pub const Arrowed = struct {
+    /// The path with every arrowed end pulled back along its segment.
+    path: vector.Path,
+    ends: []const ArrowEnd,
+};
+
+/// The ends of the open subpaths of `path` that get arrowheads (`at_start`,
+/// `at_end`), each with the direction of its first or last segment: toward
+/// the nearest control point of a curve, or the next point that differs
+/// when that one is the same as the end. Closed subpaths and subpaths that
+/// draw nothing get none. In the path returned each such end is pulled
+/// back by `back` along its segment (at most to the segment's other end),
+/// so a round line end does not reach past the tip of its head.
+pub fn arrowEnds(arena: Allocator, path: vector.Path, at_start: bool, at_end: bool, back: f32) Allocator.Error!Arrowed {
+    const cmds = try arena.dupe(Cmd, path.cmds);
+    var ends: std.ArrayList(ArrowEnd) = .empty;
+    var pts: std.ArrayList(P2) = .empty;
+    const bk: f64 = back;
+    var s: usize = 0;
+    while (s < cmds.len) {
+        var e = s + 1;
+        while (e < cmds.len and cmds[e] != .move) e += 1;
+        defer s = e;
+        if (cmds[s] != .move or e - s < 2) continue;
+        const closed = for (cmds[s + 1 .. e]) |c| {
+            if (c == .close) break true;
+        } else false;
+        if (closed) continue;
+        // Every point of the subpath in order, control points included.
+        pts.clearRetainingCapacity();
+        try pts.append(arena, f64p(cmds[s].move));
+        for (cmds[s + 1 .. e]) |c| switch (c) {
+            .line => |q| try pts.append(arena, f64p(q)),
+            .quad => |q| for (q) |v| try pts.append(arena, f64p(v)),
+            .cubic => |q| for (q) |v| try pts.append(arena, f64p(v)),
+            .move, .close => {},
+        };
+        const all = pts.items;
+        if (at_end) {
+            const tip = all[all.len - 1];
+            var from = tip;
+            var i = all.len - 1;
+            while (i > 0) {
+                i -= 1;
+                if (distinct(all[i], tip)) {
+                    from = all[i];
+                    break;
+                }
+            }
+            try ends.append(arena, .{ .tip = f32p(tip), .from = f32p(from) });
+            const a = endOf(cmds[e - 2]);
+            cmds[e - 1] = switch (cmds[e - 1]) {
+                .line => |q| .{ .line = f32p(pullBack(f64p(q), f64p(a), bk)) },
+                else => |c| blk: {
+                    const cb = asCubic(f64p(a), c);
+                    const t = cutAt(cb, bk, true);
+                    break :blk .{ .cubic = splitCubic(cb, t, true) };
+                },
+            };
+        }
+        if (at_start) {
+            const tip = all[0];
+            const from = for (all[1..]) |q| {
+                if (distinct(q, tip)) break q;
+            } else tip;
+            try ends.append(arena, .{ .tip = f32p(tip), .from = f32p(from) });
+            const a = f64p(cmds[s].move);
+            switch (cmds[s + 1]) {
+                .line => |q| cmds[s] = .{ .move = f32p(pullBack(a, f64p(q), bk)) },
+                else => |c| {
+                    const cb = asCubic(a, c);
+                    const t = cutAt(cb, bk, false);
+                    const rest = splitCubic(cb, t, false);
+                    cmds[s] = .{ .move = f32p(cubicAt(cb[0], cb[1], cb[2], cb[3], t)) };
+                    cmds[s + 1] = .{ .cubic = rest };
+                },
+            }
+        }
+    }
+    return .{ .path = .{ .cmds = cmds, .evenodd = path.evenodd }, .ends = ends.items };
+}
+
+fn distinct(a: P2, b: P2) bool {
+    return @abs(a[0] - b[0]) > 1e-6 or @abs(a[1] - b[1]) > 1e-6;
+}
+
+/// Where a command leaves the current point.
+fn endOf(c: Cmd) Point {
+    return switch (c) {
+        .move, .line => |q| q,
+        .quad => |q| q[1],
+        .cubic => |q| q[2],
+        .close => .{ 0, 0 },
+    };
+}
+
+/// `p` moved toward `toward` by `d`, at most all the way.
+fn pullBack(p: P2, toward: P2, d: f64) P2 {
+    const v: P2 = .{ toward[0] - p[0], toward[1] - p[1] };
+    const l = len(v);
+    if (l < 1e-9) return p;
+    const k = @min(d, l) / l;
+    return .{ p[0] + v[0] * k, p[1] + v[1] * k };
+}
+
+/// A curve segment from `a` as the four points of a cubic.
+fn asCubic(a: P2, c: Cmd) [4]P2 {
+    return switch (c) {
+        .quad => |q| blk: {
+            const ctl = f64p(q[0]);
+            const e = f64p(q[1]);
+            break :blk .{ a, .{ a[0] + (ctl[0] - a[0]) * 2 / 3, a[1] + (ctl[1] - a[1]) * 2 / 3 }, .{ e[0] + (ctl[0] - e[0]) * 2 / 3, e[1] + (ctl[1] - e[1]) * 2 / 3 }, e };
+        },
+        .cubic => |q| .{ a, f64p(q[0]), f64p(q[1]), f64p(q[2]) },
+        .move, .line => |q| .{ a, a, f64p(q), f64p(q) },
+        .close => .{ a, a, a, a },
+    };
+}
+
+/// The curve parameter `d` away (in a straight line) from the curve's end
+/// (`from_end`) or start; 0 or 1 when the whole curve is closer than that.
+fn cutAt(cb: [4]P2, d: f64, from_end: bool) f64 {
+    const ref = if (from_end) cb[3] else cb[0];
+    const far = if (from_end) cb[0] else cb[3];
+    if (len(.{ far[0] - ref[0], far[1] - ref[1] }) <= d) return if (from_end) 0 else 1;
+    // Bisection between the far end (more than d away) and the near end.
+    var lo: f64 = 0;
+    var hi: f64 = 1;
+    for (0..40) |_| {
+        const mid = (lo + hi) / 2;
+        const t = if (from_end) mid else 1 - mid;
+        const p = cubicAt(cb[0], cb[1], cb[2], cb[3], t);
+        if (len(.{ p[0] - ref[0], p[1] - ref[1] }) > d) lo = mid else hi = mid;
+    }
+    return if (from_end) lo else 1 - lo;
+}
+
+/// The part of a cubic before `t` (`first`) or after it, as the control
+/// points and end of a cubic command (de Casteljau).
+fn splitCubic(cb: [4]P2, t: f64, first: bool) [3]Point {
+    const L = struct {
+        fn lerp(a: P2, b: P2, k: f64) P2 {
+            return .{ a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k };
+        }
+    };
+    const p01 = L.lerp(cb[0], cb[1], t);
+    const p12 = L.lerp(cb[1], cb[2], t);
+    const p23 = L.lerp(cb[2], cb[3], t);
+    const p012 = L.lerp(p01, p12, t);
+    const p123 = L.lerp(p12, p23, t);
+    const mid = L.lerp(p012, p123, t);
+    return if (first) .{ f32p(p01), f32p(p012), f32p(mid) } else .{ f32p(p123), f32p(p23), f32p(cb[3]) };
+}
+
 fn len(v: P2) f64 {
     return @sqrt(v[0] * v[0] + v[1] * v[1]);
 }
@@ -903,4 +1061,40 @@ test "flatten into polylines per subpath" {
     try testing.expectEqualSlices(Point, &.{ .{ 1, 1 }, .{ 1, 2 } }, lines[1].pts);
 
     try testing.expectEqual(@as(usize, 0), (try flatten(arena, .{}, 1, 0.25)).len);
+}
+
+test "arrowEnds: open subpaths only, pulled back along lines and curves" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const path = try parseOk(arena, "M0 0 L10 0 M0 10 L10 10 L0 20 Z M0 30 Q10 30 10 40 M5 5");
+    const a = try arrowEnds(arena, path, true, true, 2);
+    // Two open subpaths with two ends each; the closed one and the lone move have none.
+    try testing.expectEqual(@as(usize, 4), a.ends.len);
+    try testing.expectEqual(Point{ 10, 0 }, a.ends[0].tip);
+    try testing.expectEqual(Point{ 0, 0 }, a.ends[0].from);
+    try testing.expectEqual(Point{ 0, 0 }, a.ends[1].tip);
+    try testing.expectEqual(Point{ 10, 0 }, a.ends[1].from);
+    try testing.expectEqual(Point{ 10, 40 }, a.ends[2].tip);
+    // Quadratics are read as cubics: the nearest control point is 2/3 of
+    // the way to the quadratic's one.
+    try testing.expect(near(a.ends[2].from, .{ 10, 33.3333 }, 0.001));
+    try testing.expectEqual(Point{ 0, 30 }, a.ends[3].tip);
+    try testing.expect(near(a.ends[3].from, .{ 6.6667, 30 }, 0.001));
+    const c = a.path.cmds;
+    try testing.expectEqual(Point{ 2, 0 }, c[0].move);
+    try testing.expectEqual(Point{ 8, 0 }, c[1].line);
+    // The closed subpath is unchanged.
+    try testing.expectEqual(Point{ 0, 10 }, c[2].move);
+    try testing.expectEqual(Point{ 10, 10 }, c[3].line);
+    // The curve's ends are 2 away from where they were, still on the curve.
+    const s = c[6].move;
+    const e = c[7].cubic[2];
+    try testing.expect(@abs(@sqrt(s[0] * s[0] + (s[1] - 30) * (s[1] - 30)) - 2) < 0.001);
+    try testing.expect(@abs(@sqrt((e[0] - 10) * (e[0] - 10) + (e[1] - 40) * (e[1] - 40)) - 2) < 0.001);
+    // A segment shorter than the pull-back shrinks to its other end.
+    const short = try arrowEnds(arena, try parseOk(arena, "M0 0 L1 0"), false, true, 5);
+    try testing.expectEqual(Point{ 0, 0 }, short.path.cmds[1].line);
+    // Nothing asked: the path as it was.
+    try testing.expectEqual(@as(usize, 0), (try arrowEnds(arena, path, false, false, 2)).ends.len);
 }

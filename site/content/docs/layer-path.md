@@ -24,11 +24,12 @@ Plus the [fields every layer has](@/docs/layers.md).
 | `box` | `{ x, y, w, h }` | none | Places the path in a box. Without it the path is drawn in canvas coordinates |
 | `fit` | `contain`, `fill`, `cover`, `none` | `contain` | Only with `box`: how the path's frame is mapped into the box |
 | `view_box` | `[x, y, w, h]` | the path's bounds | Only with `box`: the frame, in the path's own coordinates |
-| `fill` | color | `#FFFFFFFF` | Fill colour, nonzero rule. `"#00000000"` for an outline only |
+| `fill` | color | `#FFFFFFFF` | Fill colour. `"#00000000"` for an outline only |
+| `fill_rule` | `nonzero`, `evenodd` | `nonzero` | Which parts of overlapping outlines are filled, see [holes](#holes-and-several-outlines) |
 | `gradient` | object | none | Fills with blended colors instead of `fill`, see [gradients](@/docs/layer-rect.md#gradient) (`linear`, `radial`, `conic`) |
-| `stroke` | `{ color, width, dash, gradient }` | none | As on a [rect](@/docs/layer-rect.md#stroke). Every outline of the path is stroked; joins and line ends are round |
+| `stroke` | `{ color, width, dash, arrow, gradient }` | none | As on a [rect](@/docs/layer-rect.md#stroke). Every outline of the path is stroked; joins and line ends are round. `arrow` puts [arrowheads](#arrowheads) on open outlines |
 
-`fit`, `view_box` and every number of `box` accept expressions; `fit` may be an expression that gives one of the names. `fit` or `view_box` without a `box` is error 1101.
+`fit`, `view_box` and every number of `box` accept expressions; `fit` and `fill_rule` may be expressions that give one of the names. `fit` or `view_box` without a `box` is error 1101.
 
 ## Path data
 
@@ -75,11 +76,37 @@ The stroke width is not scaled. `rotate` turns the path around the anchor point.
 
 ## Holes and several outlines
 
-Every `M` starts another outline; all of them are filled together with the nonzero rule. An outline inside another one is a hole when it runs the other way round, and filled when it runs the same way:
+Every `M` starts another outline; all of them are filled together. With the default `"fill_rule": "nonzero"`, an outline inside another one is a hole when it runs the other way round, and filled when it runs the same way:
 
 ```json
 { "id": "ring", "type": "path", "d": "M0 0 H100 V100 H0 Z M30 30 V70 H70 V30 Z", "fill": "#222222" }
 ```
+
+With `"fill_rule": "evenodd"` the direction does not matter: a point inside an odd number of outlines is filled, inside an even number it is not. An outline inside another one is always a hole, where two outlines overlap is empty, and so is the middle of a star drawn in one line:
+
+```json
+{ "id": "star", "type": "path", "d": "M50 0 L79 90 L2 35 H98 L21 90 Z", "fill": "#E8A33D", "fill_rule": "evenodd" }
+```
+
+The rule also applies when the path is the shape of a [`clip_to`](#clipping).
+
+## Arrowheads
+
+`"arrow"` in the stroke draws arrowheads, as on an [open polygon](@/docs/layer-polygon.md): `"start"`, `"end"`, `"both"` or `"none"` (the default). Every open outline (one without `Z`) gets them at its start or end; closed outlines get none.
+
+```json
+{
+  "id": "flow",
+  "type": "path",
+  "d": "M20 160 C60 60 120 60 140 120",
+  "fill": "#00000000",
+  "stroke": { "color": "#222222", "width": 4, "arrow": "end" }
+}
+```
+
+- A head points the way the line arrives: along the last segment, or for a curve toward its last control point (the next point along the curve when that one is the end itself). At the start it points the other way, along the first segment.
+- A head is 4 stroke widths long and 4.4 wide (at least 6 by 8 pixels) and has the stroke's colour; the line stops under the head so its round end does not show past the tip.
+- A head can reach past `@id.bounds`, which are the bounds of the path itself.
 
 ## Clipping
 
@@ -87,6 +114,4 @@ A path layer can be the shape of another layer's [`clip_to`](@/docs/layers.md#cl
 
 ## Output
 
-In PNG, JPEG and WebP the path is drawn as pixels. In SVG and vector PDF its fill and stroke are vector paths, except when it has a gradient (fill or stroke), which is embedded as pixels like every gradient.
-
-The even-odd fill rule and arrowheads are not supported yet (an `arrow` in the stroke is error 1101); see [Known gaps](@/docs/known-gaps.md).
+In PNG, JPEG and WebP the path is drawn as pixels. In SVG and vector PDF its fill, stroke and arrowheads are vector paths (with `fill-rule="evenodd"` in SVG and the `f*` operator in PDF for the even-odd rule), except when it has a gradient (fill or stroke), which is embedded as pixels like every gradient.
