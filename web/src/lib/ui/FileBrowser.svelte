@@ -32,6 +32,8 @@ let {
 	onupload,
 	onduplicate,
 	ondropfiles,
+	oneditcomponent,
+	onrenamecomponent,
 }: {
 	files: Files;
 	/** The selected file. */
@@ -61,6 +63,10 @@ let {
 	onupload: (folder: string) => void;
 	onduplicate: (path: string) => void;
 	ondropfiles: (list: File[], folder: string) => void;
+	/** Opens a *.component.json file on its own. Left out: no component items. */
+	oneditcomponent?: (path: string) => void;
+	/** Renames a component (its name, and the file to match). */
+	onrenamecomponent?: (path: string) => void;
 } = $props();
 
 const tree = $derived(buildTree(files));
@@ -303,6 +309,22 @@ function menu(e: MouseEvent, n: TreeNode | null) {
 			icon: "table",
 			action: () => onnewcards(undefined, { x: e.clientX, y: e.clientY }),
 		});
+	if (n && !n.dir && /\.component\.json$/i.test(n.name) && oneditcomponent) {
+		items.push({
+			label: "Edit component",
+			icon: "component",
+			detail: "on its own",
+			action: () => oneditcomponent(n.path),
+		});
+		if (onrenamecomponent)
+			items.push({
+				label: "Rename component…",
+				icon: "pencil",
+				detail: "name and file",
+				action: () => onrenamecomponent(n.path),
+			});
+		items.push({ separator: true });
+	}
 	if (n && !n.dir) {
 		items.push({ label: "Open", action: () => click(n) });
 		items.push(

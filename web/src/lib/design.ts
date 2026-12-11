@@ -18,7 +18,8 @@ export type LayerType =
 	| "text"
 	| "image"
 	| "qr"
-	| "barcode";
+	| "barcode"
+	| "path";
 
 /** Resolved bounds of one layer (or one repeat iteration) from the core. */
 export type Placed = {
@@ -70,6 +71,7 @@ export const layerTypes: LayerType[] = [
 	"image",
 	"barcode",
 	"polygon",
+	"path",
 ];
 
 export const anchors = [
@@ -698,6 +700,17 @@ export function newLayer(doc: Obj, type: LayerType, ctx: NewLayerContext): Obj {
 				],
 				fill: "#3B6CF6",
 			};
+		case "path":
+			// A heart in a 24 x 24 frame, fitted into a square box.
+			return {
+				id,
+				type,
+				anchor: "center",
+				box: { x: cx, y: cy, w: side, h: side },
+				d: "M12 21 C12 21 3 14 3 8.5 A4.5 4.5 0 0 1 12 6 A4.5 4.5 0 0 1 21 8.5 C21 14 12 21 12 21 Z",
+				view_box: [0, 0, 24, 24],
+				fill: "#D1495B",
+			};
 	}
 }
 
@@ -1077,6 +1090,9 @@ const plainFields = new Set([
 	"extends",
 	"clip_to",
 	"font",
+	"font_bold",
+	"font_italic",
+	"font_bold_italic",
 	"align",
 	"fit",
 	"smoothing",
@@ -1106,7 +1122,7 @@ function renameInLayerValue(
 			out[k] =
 				key === "repeat" && (k === "index" || k === "item")
 					? x
-					: renameInLayerValue(x, k, from, to);
+					: renameInLayerValue(x, key === "args" ? "" : k, from, to);
 		return out;
 	}
 	return v;
@@ -1123,6 +1139,7 @@ function renameInDesign(
 	from: string,
 	to: string,
 	keep: Set<string> = new Set(),
+	shadowed: (component: string) => boolean = () => false,
 ) {
 	if (isObj(doc.canvas)) {
 		for (const k of ["width", "height", "background", "dpi", "bleed"]) {
@@ -1155,15 +1172,27 @@ function renameInDesign(
 					(rep.index === undefined && from === "i"))
 			)
 				return l;
+			// A component that declares a param of that name hides it from its
+			// layers; the group's own fields (its args too) are the design's.
+			const hidden = typeof l.include === "string" && shadowed(l.include);
 			const out: Obj = {};
 			for (const [k, v] of Object.entries(l))
 				out[k] =
 					k === "layers" && isGroup(l) && Array.isArray(v)
-						? walk(v)
+						? hidden
+							? v
+							: walk(v)
 						: renameInLayerValue(v, k, from, to);
 			return out;
 		});
 	doc.layers = walk(doc.layers as Json[]);
+}
+
+/** Whether layers read `name` (in an expression or a template), outside repeats that hide it. */
+export function usesName(layers: Json[], name: string): boolean {
+	const probe: Obj = { layers: clone(layers) };
+	renameInDesign(probe, name, "\u0000");
+	return JSON.stringify(probe.layers) !== JSON.stringify(layers);
 }
 
 /** Renames key `from` of an object to `to`, keeping the order. */
@@ -1176,11 +1205,17 @@ function renameKey(o: Obj, from: string, to: string): Obj {
 /**
  * Renames a param in the design: its declaration (keeping the order) and
  * every use in layer fields and the canvas, except inside layers whose
- * repeat names shadow it.
+ * repeat names shadow it and inside included components for which
+ * `shadowed(path)` is true (they declare a param of that name).
  */
-export function renameParam(doc: Obj, from: string, to: string) {
+export function renameParam(
+	doc: Obj,
+	from: string,
+	to: string,
+	shadowed?: (component: string) => boolean,
+) {
 	if (isObj(doc.params)) doc.params = renameKey(doc.params, from, to);
-	renameInDesign(doc, from, to);
+	renameInDesign(doc, from, to, new Set(), shadowed);
 }
 
 /** The function `name` and the functions above it: their bodies see the built-in of that name, not it. */

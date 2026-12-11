@@ -138,6 +138,28 @@ pub fn needed(src: []const u8) bool {
         std.mem.indexOf(u8, src, "Gradient") != null;
 }
 
+/// True when the file uses `currentColor` (in any letter case), which an
+/// image layer's `tint` sets.
+pub fn hasCurrentColor(src: []const u8) bool {
+    return std.ascii.indexOfIgnoreCase(src, "currentcolor") != null;
+}
+
+/// `src` with every `currentColor` (in any letter case) replaced by `hex`
+/// (`#RRGGBB`); nanosvg does not know the keyword.
+pub fn withCurrentColor(arena: Allocator, src: []const u8, hex: [7]u8) Allocator.Error![]u8 {
+    const word = "currentcolor";
+    var out: std.ArrayList(u8) = .empty;
+    try out.ensureTotalCapacity(arena, src.len);
+    var i: usize = 0;
+    while (std.ascii.indexOfIgnoreCasePos(src, i, word)) |at| {
+        try out.appendSlice(arena, src[i..at]);
+        try out.appendSlice(arena, &hex);
+        i = at + word.len;
+    }
+    try out.appendSlice(arena, src[i..]);
+    return out.toOwnedSlice(arena);
+}
+
 /// Rewrites `src` for nanosvg. Without `fonts` text is left out; without
 /// `keep_patterns` shapes filled with a pattern are not painted.
 pub fn prepare(arena: Allocator, src: []const u8, fonts: ?Fonts, keep_patterns: bool) Allocator.Error!Prepared {
@@ -1163,4 +1185,14 @@ test "text spaces, tspans and bold" {
     // Without fonts the text is left out, and the file still closes.
     const none = try testPrepare(arena, "<svg><text>a<tspan>b</tspan></text><rect/></svg>", null);
     try std.testing.expectEqualStrings("<svg><rect/></svg>", none.doc);
+}
+
+test "currentColor is found and replaced in any letter case" {
+    const gpa = std.testing.allocator;
+    const src = "<svg><path fill=\"currentColor\" style=\"stroke: CURRENTCOLOR\"/></svg>";
+    try std.testing.expect(hasCurrentColor(src));
+    try std.testing.expect(!hasCurrentColor("<svg><path fill=\"#000\"/></svg>"));
+    const out = try withCurrentColor(gpa, src, "#12AB34".*);
+    defer gpa.free(out);
+    try std.testing.expectEqualStrings("<svg><path fill=\"#12AB34\" style=\"stroke: #12AB34\"/></svg>", out);
 }

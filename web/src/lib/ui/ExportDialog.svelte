@@ -12,6 +12,9 @@ import {
 	type DesignOutput,
 	type ExportFormat,
 	type ExportSettings,
+	type SheetFormat,
+	WEBP_MAX_SIDE,
+	sheetFormatLabels,
 	MAX_GAP,
 	MAX_MARGIN,
 	MAX_PAPER,
@@ -23,6 +26,8 @@ import {
 	printSummary,
 	MAX_SIDE,
 	cleanGrid,
+	cleanLast,
+	parseBack,
 	sheetProblem,
 	MIN_SCALE,
 	type PlanSet,
@@ -76,7 +81,7 @@ let {
 	card: number;
 	/** Whether this browser can encode WebP; null while checking. */
 	webp: boolean | null;
-	/** Whether this browser writes lossless WebP; null while checking. */
+	/** Whether this browser writes lossless WebP at quality 100; null while checking. */
 	webpLossless: boolean | null;
 	/** Whether the server this editor comes from can render (shows the switch). */
 	canServer: boolean;
@@ -84,7 +89,7 @@ let {
 	measuring: boolean;
 	/** Renders one card in the given formats, for the size estimate; none: only a guess from the pixels. */
 	sample?: (r: SampleRequest) => Promise<SampleSet>;
-	/** Render on server (whole designs as PNG, SVG and PDF), the same setting as the toolbar switch. */
+	/** Render on server (whole designs in every format), the same setting as the toolbar switch. */
 	useServer?: boolean;
 	onexport: (s: ExportSettings) => void;
 	onclose: () => void;
@@ -96,6 +101,17 @@ let s = $state<ExportSettings>({ ...initial, formats: [...initial.formats] });
 // svelte-ignore state_referenced_locally
 if (s.scope !== "all" && !sets.find((x) => x.name === current)?.ok)
 	s.scope = "all";
+// The sheet starts from the shown design's sheet and back in yoshida.json.
+{
+	// svelte-ignore state_referenced_locally
+	const own = sets.find((x) => x.name === current);
+	if (own?.sheet) {
+		s.sheetCols = cleanGrid(own.sheet.cols, s.sheetCols);
+		s.sheetRows = cleanGrid(own.sheet.rows, s.sheetRows);
+		s.sheetLast = cleanLast(own.sheet.last, "none");
+	}
+	if (own?.back) s.sheetBack = own.back;
+}
 let box: HTMLDivElement | undefined = $state();
 /** The dpi field's text while it is typed in; otherwise it shows the dpi the resolution gives. */
 let dpiText = $state<string | null>(null);
@@ -127,12 +143,19 @@ const scopeDetail = $derived(
 			? `${set?.label ?? current} · ${plural(set?.cards.length ?? 0, "card")}`
 			: `${plural(okSets.length, "design")} · ${plural(allCards, "card")}`,
 );
+const server = $derived(canServer && useServer);
+/** Whole designs go to the server, which writes every format (WebP too). */
+const viaServer = $derived(server && s.scope !== "card");
+/** Why this browser cannot make WebP files here; "" when it can, or the server makes them. */
+const noWebp = $derived(
+	viaServer || webp === true
+		? ""
+		: webp === false
+			? `${isDesktop() ? "This app" : "This browser"} cannot write WebP; use a yoshida server or the command line.`
+			: `Checking whether ${hostWord()} can write WebP…`,
+);
 const unavailable = $derived<Partial<Record<ExportFormat, string>>>(
-	webp === false
-		? { webp: "This browser cannot write WebP images." }
-		: webp === null
-			? { webp: `Checking whether ${hostWord()} can write WebP…` }
-			: {},
+	noWebp ? { webp: noWebp } : {},
 );
 /** The formats that will be written: chosen and available. */
 const formats = $derived(s.formats.filter((f) => !unavailable[f]));
@@ -144,6 +167,68 @@ const backOptions = $derived([
 	...okSets.map((x) => ({ value: x.name, label: x.label })),
 ]);
 const printing = $derived(chosen("pdf") && s.pdfLayout === "print");
+/** The last cell: its kind, and the card of "card:ID". */
+const lastKind = $derived(
+	s.sheetLast.startsWith("card:") ? "card" : cleanLast(s.sheetLast, "none"),
+);
+const lastCard = $derived(
+	s.sheetLast.startsWith("card:") ? s.sheetLast.slice("card:".length) : "",
+);
+/** The cards a "card:ID" last cell can name: those of the shown design. */
+const lastCardOptions = $derived(
+	(set ?? okSets[0])?.cards.map((c) => ({ value: c, label: c })) ?? [],
+);
+function setLastKind(v: string) {
+	if (v === "card") {
+		const own = s.sheetLast.startsWith("card:") ? lastCard : "";
+		s.sheetLast = `card:${own || (lastCardOptions[0]?.value ?? "back")}`;
+	} else s.sheetLast = v;
+	if (v === "back" && !s.sheetBack) {
+		const other = okSets.find((x) => x.name !== current && x.cards.length);
+		if (other) s.sheetBack = other.name;
+	}
+}
+/** The back of a "back" last cell: its design and card ("" for its first). */
+const sheetBack = $derived(parseBack(s.sheetBack));
+const backSetOptions = $derived(
+	okSets.filter((x) => x.cards.length).map((x) => ({ value: x.name, label: x.label })),
+);
+const backCardOptions = $derived([
+	{ value: "", label: "First card" },
+	...(okSets
+		.find((x) => x.name === sheetBack?.set)
+		?.cards.map((c) => ({ value: c, label: c })) ?? []),
+]);
+const setBack = (set: string, card: string) =>
+	(s.sheetBack = set ? (card ? `${set}:${card}` : set) : "");
+const sheetFormatOptions = $derived(
+	(["png", "jpeg", "webp"] as SheetFormat[]).map((f) => ({
+		value: f,
+		label: sheetFormatLabels[f],
+		detail:
+			f === "png"
+				? "lossless"
+				: f === "jpeg"
+					? "small, no transparency"
+					: noWebp && webp === false
+						? "not in this browser"
+						: "small, with transparency",
+	})),
+);
+/** "69 cards a sheet, the back in the last cell". */
+const sheetNote = $derived.by(() => {
+	const cells =
+		cleanGrid(s.sheetCols, defaultExportSettings.sheetCols) *
+		cleanGrid(s.sheetRows, defaultExportSettings.sheetRows);
+	if (lastKind === "none") return `${plural(cells, "card")} a sheet`;
+	const what =
+		lastKind === "blank"
+			? "the last cell left empty"
+			: lastKind === "back"
+				? `the back${sheetBack ? ` (${sets.find((x) => x.name === sheetBack.set)?.label ?? sheetBack.set}${sheetBack.card ? `, ${sheetBack.card}` : ""})` : ""} in the last cell`
+				: `card ${lastCard} in the last cell of each`;
+	return `${plural(Math.max(0, cells - 1), "card")} a sheet, ${what}`;
+});
 const plan = $derived(
 	planExport(
 		{
@@ -151,6 +236,9 @@ const plan = $derived(
 			formats,
 			sheetCols: cleanGrid(s.sheetCols, defaultExportSettings.sheetCols),
 			sheetRows: cleanGrid(s.sheetRows, defaultExportSettings.sheetRows),
+			sheetFormat: s.sheetFormat,
+			sheetLast: s.sheetLast,
+			sheetBack: s.sheetBack,
 			pdfLayout: s.pdfLayout,
 			printBack: backName,
 		},
@@ -173,9 +261,20 @@ const rasterChosen = $derived(
 const vectorOnly = $derived(vectorChosen && !rasterChosen);
 const folded = $derived(vectorOnly && !vectorRes);
 /** WebP files carry no dpi; the other formats keep the printed size. */
-const printSize = $derived(formats.some((f) => f !== "webp"));
-/** Lossless WebP is offered where the browser really writes it. */
-const lossless = $derived(webpLossless !== false);
+const printSize = $derived(
+	formats.some(
+		(f) => f !== "webp" && !(f === "sheet" && s.sheetFormat === "webp"),
+	),
+);
+/**
+ * What quality 100 gives a WebP: lossless where the server or this browser
+ * writes it, near-lossless where the browser's encoder has no lossless mode.
+ */
+const webpTop = $derived(
+	viaServer || webpLossless !== false
+		? "100 is lossless: the same pixels as the PNG."
+		: `At 100 ${isDesktop() ? "this app" : "this browser"} writes near-lossless WebP, not lossless; a yoshida server or the command line writes lossless.`,
+);
 
 /** The designs the export writes, and their canvases as far as they are known. */
 const targets = $derived(
@@ -333,16 +432,13 @@ const overText = $derived.by(() => {
 		: `${who} the limit of ${MAX_SIDE} px on each side even at 1x; SVG and vector PDF have no limit.`;
 });
 
-const server = $derived(canServer && useServer);
 const where = $derived.by(() => {
 	if (!server) return `Everything renders in ${hostWord()}.`;
 	if (s.scope === "card")
 		return `A single card always renders in ${hostWord()}.`;
-	// JPEG and WebP are encoded by the browser, so they render here.
 	const names = (fs: ExportFormat[]) => fs.map((f) => formatLabels[f]);
-	// JPEG, WebP and the PDF print layout are made in this browser only.
-	const local = (f: ExportFormat) =>
-		f === "jpeg" || f === "webp" || (f === "pdf" && printing);
+	// The PDF print layout is made in this browser only.
+	const local = (f: ExportFormat) => f === "pdf" && printing;
 	const there = formats.filter((f) => !local(f));
 	const here = formats.filter(local);
 	const verb = here.length > 1 ? "render" : "renders";
@@ -368,11 +464,26 @@ const sheetOver = $derived.by(() => {
 	const cols = cleanGrid(s.sheetCols, defaultExportSettings.sheetCols);
 	const rows = cleanGrid(s.sheetRows, defaultExportSettings.sheetRows);
 	for (const o of outputs) {
-		const why = sheetProblem(o.size, cols, rows);
+		const why = sheetProblem(o.size, cols, rows, s.sheetFormat);
 		if (why) return outputs.length > 1 ? `${o.label}: ${why}` : why;
 	}
 	return "";
 });
+
+/** The first design whose cards are over the WebP format's size, and why. */
+const webpOver = $derived.by(() => {
+	if (!formats.includes("webp")) return "";
+	const o = outputs.find(
+		(x) => x.size && (x.size.w > WEBP_MAX_SIDE || x.size.h > WEBP_MAX_SIDE),
+	);
+	if (!o?.size) return "";
+	return `${outputs.length > 1 ? `${o.label}: ` : ""}a card would be ${o.size.w} x ${o.size.h} px; the limit of WebP is ${WEBP_MAX_SIDE} px on each side`;
+});
+
+/** A WebP sheet that neither this browser nor the server can make. */
+const sheetWebpOff = $derived(
+	formats.includes("sheet") && s.sheetFormat === "webp" && !!noWebp,
+);
 
 /** Why Export is off, said in place of the summary; empty when it is on. */
 const blocked = $derived.by(() => {
@@ -391,7 +502,10 @@ const blocked = $derived.by(() => {
 		return "Measuring the designs…";
 	if (over.length)
 		return `Over the limit of ${MAX_SIDE} px on each side: lower the resolution.`;
+	if (webpOver) return `WebP too large: ${webpOver}.`;
+	if (sheetWebpOff) return `Sheet: ${noWebp}`;
 	if (sheetOver) return `Sheet too large: ${sheetOver}.`;
+	if (plan.sheetIssue) return `Sheet: ${plan.sheetIssue}.`;
 	if (printFit.problem) return `Print layout: ${printFit.problem}.`;
 	return "";
 });
@@ -422,7 +536,10 @@ const sampleSettings = $derived({
 	jpegQuality: qualityOf(s.jpegQuality, defaultExportSettings.jpegQuality),
 	jpegBackground: s.jpegBackground,
 	webpQuality: qualityOf(s.webpQuality, defaultExportSettings.webpQuality),
-	webpLossless: s.webpLossless && lossless,
+	webpBackground: s.webpBackground,
+	sheetFormat: s.sheetFormat,
+	sheetQuality: qualityOf(s.sheetQuality, defaultExportSettings.sheetQuality),
+	sheetBackground: s.sheetBackground,
 	pdfVector: s.pdfVector,
 	cropMarks: s.cropMarks,
 });
@@ -433,10 +550,13 @@ const sampleKeys = $derived.by(() => {
 	const by: Record<ExportFormat, string> = {
 		png: `${t.pngDepth}|${t.pngCompression}`,
 		jpeg: `${t.jpegQuality}|${t.jpegBackground}`,
-		webp: `${t.webpLossless}|${t.webpQuality}`,
+		webp: `${t.webpQuality}|${t.webpBackground}`,
 		svg: "",
 		pdf: `${t.pdfVector}|${t.cropMarks}`,
-		sheet: "",
+		sheet:
+			t.sheetFormat === "png"
+				? "png"
+				: `${t.sheetFormat}|${t.sheetQuality}|${t.sheetBackground}`,
 	};
 	return Object.fromEntries(
 		Object.entries(by).map(([f, k]) => [f, `${f}|${head}|${k}`]),
@@ -592,9 +712,14 @@ function cleanQualities(): boolean {
 	const d = defaultExportSettings;
 	const jpeg = cleanQuality(s.jpegQuality, d.jpegQuality);
 	const webpQ = cleanQuality(s.webpQuality, d.webpQuality);
-	const changed = jpeg !== s.jpegQuality || webpQ !== s.webpQuality;
+	const sheetQ = cleanQuality(s.sheetQuality, d.sheetQuality);
+	const changed =
+		jpeg !== s.jpegQuality ||
+		webpQ !== s.webpQuality ||
+		sheetQ !== s.sheetQuality;
 	s.jpegQuality = jpeg;
 	s.webpQuality = webpQ;
+	s.sheetQuality = sheetQ;
 	return changed;
 }
 
@@ -630,9 +755,10 @@ function submit() {
 		formats,
 		sheetCols: cleanGrid(s.sheetCols, defaultExportSettings.sheetCols),
 		sheetRows: cleanGrid(s.sheetRows, defaultExportSettings.sheetRows),
+		sheetLast: cleanLast(s.sheetLast, "none"),
+		sheetBack: s.sheetLast === "back" ? s.sheetBack : "",
 		printBack: backName,
 		...cleanPrint(),
-		webpLossless: s.webpLossless && lossless,
 		scale: sliderScale,
 		dpi: byDpi ? clampDpi(s.dpi) : s.dpi,
 	});
@@ -713,6 +839,21 @@ $effect(() => {
   <div bind:this={box} class="dialog" role="dialog" aria-modal="true" aria-labelledby="export-title" tabindex="-1" {onkeydown}>
     <h2 id="export-title">Export</h2>
 
+    <!-- The color under a JPEG or WebP: always one for JPEG (white to start
+         with), optional for WebP, which keeps the transparency without. -->
+    {#snippet background(what: string, value: string, set: (v: string) => void, optional: boolean)}
+      {#if optional}
+        <span class="ctl">
+          <label class="ctl" title="Draw the cards on an opaque color; without it the {what} keeps the transparency"><input type="checkbox" aria-label="{what} background" checked={!!value} onchange={(e) => set(e.currentTarget.checked ? "#ffffff" : "")} /> Background</label>
+          {#if value}<ColorPicker title="{what} background color: transparent parts are shown on it" value={value} onchange={(v) => set(v.slice(0, 7))} />{/if}
+        </span>
+      {:else}
+        <span class="ctl">Background
+          <ColorPicker title="{what} background: transparent parts are shown on this color" value={value || "#ffffff"} onchange={(v) => set(v.slice(0, 7))} />
+        </span>
+      {/if}
+    {/snippet}
+
     {#snippet est(f: ExportFormat)}
       {@const b = sizeOf(f)}
       <span class="est" class:wait={b === undefined} title={b === undefined ? (estimate.pending ? "Estimating the size…" : "") : `${formatLabels[f]} files together: ${formatSize(b)}, estimated`}>
@@ -762,7 +903,7 @@ $effect(() => {
           {#if chosen("jpeg")}
             <span class="more">
               <span class="ctl">Quality
-                <input type="range" class="slider" min="5" max="100" step="5" aria-label="JPEG quality" title="Steps of 5; type an exact value in the field" style:--f={quality(s.jpegQuality)} bind:value={s.jpegQuality} />
+                <input type="range" class="slider" min="5" max="100" step="5" aria-label="JPEG quality" title="Steps of 5; type an exact value in the field. Above 90 the colors keep their full resolution." style:--f={quality(s.jpegQuality)} bind:value={s.jpegQuality} />
                 <input type="number" min="1" max="100" aria-label="JPEG quality, exact value" bind:value={s.jpegQuality} onchange={() => (s.jpegQuality = cleanQuality(s.jpegQuality, defaultExportSettings.jpegQuality))} />
               </span>
               <span class="ctl">Background
@@ -780,13 +921,12 @@ $effect(() => {
           {#if chosen("webp")}
             <span class="more">
               <span class="ctl">Quality
-                <input type="range" class="slider" min="5" max="100" step="5" aria-label="WebP quality" title="Steps of 5; type an exact value in the field" style:--f={quality(s.webpQuality)} bind:value={s.webpQuality} disabled={s.webpLossless && lossless} />
-                <input type="number" min="1" max="100" aria-label="WebP quality, exact value" bind:value={s.webpQuality} disabled={s.webpLossless && lossless} onchange={() => (s.webpQuality = cleanQuality(s.webpQuality, defaultExportSettings.webpQuality))} />
+                <input type="range" class="slider" min="5" max="100" step="5" aria-label="WebP quality" title="Steps of 5; type an exact value in the field. {webpTop}" style:--f={quality(s.webpQuality)} bind:value={s.webpQuality} />
+                <input type="number" min="1" max="100" aria-label="WebP quality, exact value" bind:value={s.webpQuality} onchange={() => (s.webpQuality = cleanQuality(s.webpQuality, defaultExportSettings.webpQuality))} />
               </span>
-              {#if lossless}
-                <label class="ctl" title="Exact pixels, larger files"><input type="checkbox" bind:checked={s.webpLossless} /> Lossless</label>
-              {/if}
+              {@render background("WebP", s.webpBackground, (v) => (s.webpBackground = v), true)}
             </span>
+            {#if cleanQuality(s.webpQuality, defaultExportSettings.webpQuality) >= 100}<span class="fmt-note muted lossless">{webpTop}</span>{/if}
           {:else}
             <span class="more muted" id="export-about-webp">{unavailable.webp ?? "Small files, with transparency"}</span>
           {/if}
@@ -881,8 +1021,39 @@ $effect(() => {
                 <input type="number" min="1" max={MAX_SHEET_GRID} aria-label="Sheet rows" title="Rows per sheet, 1 to {MAX_SHEET_GRID}; a design with more cards gets several sheets" bind:value={s.sheetRows} onchange={() => (s.sheetRows = cleanGrid(s.sheetRows, defaultExportSettings.sheetRows))} />
               </span>
             </span>
+            <div class="sheet-file">
+              <span class="ctl">File
+                <Select label="Sheet file type" title="PNG keeps every pixel; JPEG and WebP files are much smaller, which some simulators load faster" value={s.sheetFormat} options={sheetFormatOptions} onchange={(v) => (s.sheetFormat = v as SheetFormat)} />
+              </span>
+              {#if s.sheetFormat !== "png"}
+                <span class="ctl">Quality
+                  <input type="range" class="slider" min="5" max="100" step="5" aria-label="Sheet quality" title="Steps of 5; type an exact value in the field.{s.sheetFormat === 'webp' ? ` ${webpTop}` : ''}" style:--f={quality(s.sheetQuality)} bind:value={s.sheetQuality} />
+                  <input type="number" min="1" max="100" aria-label="Sheet quality, exact value" bind:value={s.sheetQuality} onchange={() => (s.sheetQuality = cleanQuality(s.sheetQuality, defaultExportSettings.sheetQuality))} />
+                </span>
+                {@render background("Sheet", s.sheetBackground, (v) => (s.sheetBackground = v), s.sheetFormat === "webp")}
+              {/if}
+              {#if s.sheetFormat === "webp" && cleanQuality(s.sheetQuality, defaultExportSettings.sheetQuality) >= 100}<span class="sheet-sum muted lossless">{webpTop}</span>{/if}
+            </div>
+            <div class="sheet-last">
+              <span class="ctl">Last cell
+                <Select label="Last cell" title="The bottom-right cell of every sheet: some simulators show it for a hidden card" value={lastKind} options={[{ value: "none", label: "A card", detail: "like the others" }, { value: "blank", label: "Empty" }, { value: "back", label: "The back", detail: "a card of another design" }, { value: "card", label: "One card", detail: "of the design, kept out of the others" }]} onchange={setLastKind} />
+              </span>
+              {#if lastKind === "card"}
+                <span class="ctl">Card
+                  <Select label="Last cell card" value={lastCard} options={lastCardOptions} onchange={(v) => (s.sheetLast = `card:${v}`)} />
+                </span>
+              {:else if lastKind === "back"}
+                <span class="ctl">Back
+                  <Select label="Sheet back" title="The design whose card goes into the last cell" value={sheetBack?.set ?? ""} placeholder="Choose…" options={backSetOptions} onchange={(v) => setBack(v, "")} />
+                  {#if sheetBack}
+                    <Select label="Sheet back card" value={sheetBack.card} options={backCardOptions} onchange={(v) => setBack(sheetBack.set, v)} />
+                  {/if}
+                </span>
+              {/if}
+              <span class="sheet-sum muted">{sheetNote}.</span>
+            </div>
           {:else}
-            <span class="more muted" id="export-about-sheet">For tabletop simulators: the cards of a design tiled into one PNG</span>
+            <span class="more muted" id="export-about-sheet">For tabletop simulators: the cards of a design tiled into one PNG, JPEG or WebP</span>
           {/if}
         </div>
       </div>
@@ -959,7 +1130,7 @@ $effect(() => {
       {#if canServer && !isDesktop()}
         <span class="label" id="export-where">Rendering</span>
         <div class="body where">
-          <label class="switch" title="Renders whole designs as PNG, SVG and PDF on the yoshida server this editor comes from, with all its CPU cores. The same setting as the switch next to the export buttons.">
+          <label class="switch" title="Renders whole designs on the yoshida server this editor comes from, with all its CPU cores, in every format but the PDF print layout. The same setting as the switch next to the export buttons.">
             <input type="checkbox" role="switch" bind:checked={useServer} />
             <Icon name="cloud" />
             <span>Render on server</span>
@@ -1181,6 +1352,24 @@ $effect(() => {
     gap: 4px 14px;
     min-width: 0;
   }
+  /* The sheet's last cell: one block under the grid, like the print options. */
+  .sheet-file,
+  .sheet-last {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    min-width: 0;
+  }
+  .sheet-sum {
+    flex-basis: 100%;
+    font-size: 12px;
+  }
+  .fmt-note {
+    grid-column: 1 / -1;
+    font-size: 12px;
+  }
   .print-sum {
     font-size: 13px;
     font-weight: 500;
@@ -1217,12 +1406,20 @@ $effect(() => {
       grid-column: 2 / 4;
       grid-row: 1;
     }
-    .print {
+    .print,
+    .sheet-file,
+    .sheet-last {
       grid-column: 2 / -1;
+    }
+    .fmt-note {
+      grid-column: 2 / 4;
     }
     /* Text and the print options fill the columns the settings make; they do
        not make the columns wider (the text wraps instead). */
     .print,
+    .sheet-file,
+    .sheet-last,
+    .fmt-note,
     .more.muted {
       contain: inline-size;
     }

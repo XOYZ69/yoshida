@@ -14,7 +14,8 @@ else
 const header_size = 16;
 
 export fn ystb_malloc(size: usize) ?*anyopaque {
-    const mem = c_allocator.alignedAlloc(u8, .@"16", size + header_size) catch return null;
+    const total = std.math.add(usize, size, header_size) catch return null;
+    const mem = c_allocator.alignedAlloc(u8, .@"16", total) catch return null;
     std.mem.writeInt(usize, mem[0..@sizeOf(usize)], size, .little);
     return mem.ptr + header_size;
 }
@@ -35,6 +36,13 @@ export fn ystb_realloc(ptr: ?*anyopaque, new_size: usize) ?*anyopaque {
     @memcpy(@as([*]u8, @ptrCast(fresh))[0..n], @as([*]u8, @ptrCast(p))[0..n]);
     ystb_free(p);
     return fresh;
+}
+
+fn ystb_calloc(n: usize, size: usize) callconv(.c) ?*anyopaque {
+    const total = std.math.mul(usize, n, size) catch return null;
+    const p = ystb_malloc(total) orelse return null;
+    @memset(@as([*]u8, @ptrCast(p))[0..total], 0);
+    return p;
 }
 
 export fn ystb_strlen(s: [*:0]const u8) usize {
@@ -94,6 +102,37 @@ export fn ystb_round(x: f64) f64 {
     return @round(x);
 }
 
+fn ystb_frexp(x: f64, e: *c_int) callconv(.c) f64 {
+    const r = std.math.frexp(x);
+    e.* = r.exponent;
+    return r.significand;
+}
+
+fn ystb_log(x: f64) callconv(.c) f64 {
+    return @log(x);
+}
+
+fn ystb_log10(x: f64) callconv(.c) f64 {
+    return @log10(x);
+}
+
+fn ystb_exp(x: f64) callconv(.c) f64 {
+    return @exp(x);
+}
+
+// Only libwebp and stb_image_write's HDR writer (unused) call these. The
+// WebAssembly build has no libwebp, and an export there would end up in
+// yoshida.wasm whether used or not.
+comptime {
+    if (!builtin.cpu.arch.isWasm()) {
+        @export(&ystb_calloc, .{ .name = "ystb_calloc" });
+        @export(&ystb_frexp, .{ .name = "ystb_frexp" });
+        @export(&ystb_log, .{ .name = "ystb_log" });
+        @export(&ystb_log10, .{ .name = "ystb_log10" });
+        @export(&ystb_exp, .{ .name = "ystb_exp" });
+    }
+}
+
 // ---------------------------------------------------------------- stb_image
 
 pub extern fn stbi_load_from_memory(buffer: [*]const u8, len: c_int, x: *c_int, y: *c_int, channels_in_file: *c_int, desired_channels: c_int) ?[*]u8;
@@ -101,6 +140,14 @@ pub extern fn stbi_load_16_from_memory(buffer: [*]const u8, len: c_int, x: *c_in
 pub extern fn stbi_is_16_bit_from_memory(buffer: [*]const u8, len: c_int) c_int;
 pub extern fn stbi_image_free(data: ?*anyopaque) void;
 pub extern fn stbi_failure_reason() ?[*:0]const u8;
+
+// ---------------------------------------------------------------- stb_image_write
+
+/// Receives the encoded bytes in pieces.
+pub const stbi_write_func = fn (context: ?*anyopaque, data: ?*anyopaque, size: c_int) callconv(.c) void;
+/// JPEG from 8-bit pixels with `comp` channels (1 to 4; alpha is ignored),
+/// quality 1 to 100. 0 on failure.
+pub extern fn ystb_write_jpg(func: *const stbi_write_func, context: ?*anyopaque, w: c_int, h: c_int, comp: c_int, data: [*]const u8, quality: c_int) c_int;
 
 // ---------------------------------------------------------------- stb_truetype
 
@@ -145,6 +192,20 @@ pub extern fn simplewebp_decode(webp: *simplewebp, buffer: [*]u8, settings: ?*an
 pub extern fn simplewebp_unload(webp: *simplewebp) void;
 pub extern fn simplewebp_get_error_text(err: c_int) [*:0]const u8;
 
+// ---------------------------------------------------------------- libwebp
+
+/// The WebP encoder is compiled for native targets only (build.zig).
+pub const has_webp_encoder = !builtin.cpu.arch.isWasm();
+/// Largest width and height of a WebP image.
+pub const webp_max_side = 16383;
+// The simple encoding API: the size of the file in `output` (free it with
+// WebPFree), 0 on failure. Lossy quality is 0 to 100.
+pub extern fn WebPEncodeRGB(rgb: [*]const u8, width: c_int, height: c_int, stride: c_int, quality: f32, output: *?[*]u8) usize;
+pub extern fn WebPEncodeRGBA(rgba: [*]const u8, width: c_int, height: c_int, stride: c_int, quality: f32, output: *?[*]u8) usize;
+pub extern fn WebPEncodeLosslessRGB(rgb: [*]const u8, width: c_int, height: c_int, stride: c_int, output: *?[*]u8) usize;
+pub extern fn WebPEncodeLosslessRGBA(rgba: [*]const u8, width: c_int, height: c_int, stride: c_int, output: *?[*]u8) usize;
+pub extern fn WebPFree(ptr: ?*anyopaque) void;
+
 // ---------------------------------------------------------------- nanosvg
 
 pub const NSVGimage = extern struct {
@@ -174,3 +235,10 @@ pub extern fn ystb_nsvg_paint_xform(shape: *NSVGshape, stroke: c_int) ?*const [6
 pub extern fn ystb_nsvg_bounds(shape: *NSVGshape, xform: *const [6]f32, bounds: *[4]f32) void;
 pub extern fn ystb_nsvg_draw_range(r: *NSVGrasterizer, image: *NSVGimage, first: ?*NSVGshape, end: ?*NSVGshape, scale: f32, dst: [*]u8, w: c_int, h: c_int, stride: c_int) void;
 pub extern fn ystb_nsvg_draw_part(r: *NSVGrasterizer, image: *NSVGimage, shape: *NSVGshape, stroke: c_int, solid: c_int, scale: f32, dst: [*]u8, w: c_int, h: c_int, stride: c_int) void;
+
+test "ystb_malloc refuses sizes that overflow with its header" {
+    try std.testing.expect(ystb_malloc(std.math.maxInt(usize)) == null);
+    try std.testing.expect(ystb_malloc(std.math.maxInt(usize) - header_size + 1) == null);
+    const p = ystb_malloc(8) orelse return error.OutOfMemory;
+    ystb_free(p);
+}

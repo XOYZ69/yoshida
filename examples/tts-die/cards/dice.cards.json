@@ -1,0 +1,24 @@
+{
+  "$schema": "../../../schema/cards.schema.json",
+  "format": 1,
+  "design": "designs/d6.design.json",
+  "cards": [
+    { "id": "classic" },
+    { "id": "red", "body": "#B3261E", "ink": "#FFFFFF" },
+    { "id": "numbered", "style": "numbers", "body": "#1F4E79", "ink": "#F2F2F2" },
+    {
+      "id": "damage",
+      "style": "numbers",
+      "body": "#2B2B2B",
+      "ink": "#F0C419",
+      "faces": [
+        { "label": "MISS" },
+        { "label": "1" },
+        { "label": "1" },
+        { "label": "2" },
+        { "label": "2" },
+        { "label": "CRIT" }
+      ]
+    }
+  ]
+}

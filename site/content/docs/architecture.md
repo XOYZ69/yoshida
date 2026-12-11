@@ -36,16 +36,20 @@ src/core/        the I/O-free core (module "yoshida")
   design.zig       design loader: params, layers, extends, compile-time checks
   project.zig      virtual file system, manifest, sets, JSON and CSV card data
   render.zig       per-card evaluation (lazy @layer references, cycle detection), drawing
-  raster.zig       16-bit premultiplied bitmaps, anti-aliased shapes, images, effects, PNG encoder
+  raster.zig       16-bit premultiplied bitmaps, anti-aliased shapes, images, effects, PNG, JPEG and WebP encoders
   text.zig         stb_truetype fonts, wrapping, alignment, justify, max_lines
+  pathdata.zig     SVG path data parser for the path layer
   vector.zig       vector scene: what a card draws as paths, glyphs, images and groups
   svg.zig          SVG writer for a vector scene
   pdf.zig          PDF writer: one page per card, as an image or (pdf_vector.zig) as vectors
   api.zig          JSON project summary and layer layout shared by WASM and server
+  sheetplan.zig    which card goes into which cell of a sheet (reserved last cell)
+  manifest.zig     the JSON list of written files (--manifest)
   fmt.zig          canonical JSON formatter (yoshida fmt)
   c.zig            bindings and the libc shims the C code needs
   assets/          bundled fonts: Lato (default) and a Noto Sans Symbols 2 subset (symbol fallback), both OFL
-src/c/           stb_image, stb_truetype (public domain / MIT) and simplewebp (BSD-3-Clause), compiled without libc
+src/c/           stb_image, stb_image_write, stb_truetype (public domain / MIT), simplewebp and the libwebp encoder
+                 (BSD-3-Clause; libwebp only on native targets), compiled without libc
 src/cli/         CLI
 src/server/      HTTP server and zip writer
 src/wasm/        WebAssembly exports: main.zig (yoshida.wasm) and expr.zig (expr.wasm, parser and printer only)
@@ -58,7 +62,7 @@ scripts/         release.sh (cross-compiled bundle) and the start scripts it shi
                  font-catalog.mjs (rebuilds web/public/fonts/google-fonts.json)
 web/             Svelte 5 + Vite + TypeScript editor
 desktop/         Tauri 2 shell: the editor in a native window, native folder access, yoshida-server as a sidecar
-examples/        poker deck and party board game
+examples/        the example projects (forge, poker, board game, cocktails, Tabletop Simulator dice)
 ```
 
 ### Pipeline
@@ -92,6 +96,7 @@ The C code (`stb_image`, `stb_truetype`, `simplewebp`) is compiled freestanding 
 - `lib/expr/`: the expression editor (highlighting, completion, signature help, reference, breadcrumb, formula panel, rewrites). `core.ts` loads `expr.wasm` on the main thread for tokens, syntax trees and formatting; `live.ts` describes the live values the panel asks the worker for.
 - `lib/fonts/`: the Fonts window's data. `sfnt.ts` reads font files, `catalog.ts` the Google Fonts catalog and its downloads, `project.ts` the project's fonts and their licenses.
 - `lib/fonts/FontsWindow.svelte`: the [Fonts window](@/docs/builder-fonts.md).
+- `lib/components.ts`, `lib/components/ComponentsWindow.svelte`, `lib/builder/ComponentArgs.svelte`: components (include expansion, args, extract), the [Components window](@/docs/builder-components.md) and the inspector's args form.
 - `web/public/fonts/google-fonts.json`: the Google Fonts catalog, built by `scripts/font-catalog.mjs`. It is loaded only when the Google Fonts source is opened.
 - `lib/ui/`: dialogs, menus, select, color picker, file browser, card browser and card list, splitters.
 

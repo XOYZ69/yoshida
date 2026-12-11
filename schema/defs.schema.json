@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://yoshida.local/schema/v1/defs.schema.json",
   "title": "yoshida definitions",
-  "description": "Params and constants shared by designs: a design takes them with \"import\"",
+  "description": "Params, constants, functions and fonts shared by designs: a design takes them with \"import\"",
   "type": "object",
   "required": ["format"],
   "additionalProperties": false,
@@ -12,6 +12,8 @@
     "name": { "type": "string" },
     "note": { "type": "string" },
     "params": { "$ref": "design.schema.json#/properties/params" },
-    "consts": { "$ref": "design.schema.json#/properties/consts" }
+    "consts": { "$ref": "design.schema.json#/properties/consts" },
+    "functions": { "$ref": "design.schema.json#/properties/functions" },
+    "fonts": { "$ref": "design.schema.json#/properties/fonts" }
   }
 }

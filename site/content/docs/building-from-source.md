@@ -9,7 +9,7 @@ description = "Build the CLI, the server, the WASM core and the editor yourself.
 - **Node 22**, only for the web editor.
 - **Zola 0.23**, only for the website (`site/`) and the release bundle.
 
-The C libraries (stb_image, stb_truetype, simplewebp) are included in `src/c/` and compiled by Zig without libc. No other system dependencies.
+The C libraries (stb_image, stb_image_write, stb_truetype, simplewebp, nanosvg, and the encoder part of libwebp) are included in `src/c/` and compiled by Zig without libc. libwebp is built for the command line and the server only, not for `yoshida.wasm`. No other system dependencies; see `src/c/README.md` for versions and how to update them.
 
 ## Core, CLI and server
 

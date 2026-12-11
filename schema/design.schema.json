@@ -68,7 +68,7 @@
     },
     "import": {
       "type": "array",
-      "description": "Definitions files (*.defs.json) whose params and consts this design takes. The design's own params and consts of the same name replace them.",
+      "description": "Definitions files (*.defs.json) whose params, consts, functions and fonts this design takes. The design's own of the same name replace them.",
       "items": { "type": "string" }
     },
     "params": {
@@ -81,8 +81,11 @@
       "description": "Named values every layer can use, see https://yoshida.xoyz.dev/docs/expressions-constants-and-functions/#constants",
       "propertyNames": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
       "additionalProperties": {
-        "description": "Number, true/false, an expression, or a list: an array of numbers, true/false or texts, or of objects with the same fields",
-        "type": ["number", "boolean", "string", "array"]
+        "description": "Number, true/false, an expression, a list (an array of numbers, true/false or texts, or of objects with the same fields), or a typed constant { type, value }",
+        "oneOf": [
+          { "type": ["number", "boolean", "string", "array"] },
+          { "$ref": "#/$defs/typed_const" }
+        ]
       }
     },
     "functions": {
@@ -95,7 +98,7 @@
         "additionalProperties": false,
         "properties": {
           "args": {
-            "description": "Argument name to type, or a list of names (numbers)",
+            "description": "The arguments in call order: an object of name to type (number, text, bool or color), or an array of names, each a number",
             "oneOf": [
               {
                 "type": "object",
@@ -218,6 +221,44 @@
         }
       }
     },
+    "typed_const": {
+      "description": "A constant with a declared type and a fixed value, see https://yoshida.xoyz.dev/docs/expressions-constants-and-functions/#typed-constants",
+      "type": "object",
+      "required": ["type", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": ["number", "text", "bool", "color", "list"]
+        },
+        "item": {
+          "description": "List: the type of its items (number, text, bool or color), or their fields like a list param's item",
+          "oneOf": [
+            {
+              "enum": ["number", "text", "bool", "color"]
+            },
+            { "$ref": "#/$defs/param/properties/item" }
+          ]
+        },
+        "value": {
+          "description": "The value, as written (not an expression): a number, true/false, a text, a color like \"#RRGGBB\", or for a list an array of items"
+        },
+        "note": { "type": "string" }
+      },
+      "if": {
+        "properties": {
+          "type": { "const": "list" }
+        }
+      },
+      "then": {
+        "required": ["item"],
+        "properties": {
+          "value": { "type": "array" }
+        }
+      },
+      "else": {
+        "not": { "required": ["item"] }
+      }
+    },
     "layer": {
       "type": "object",
       "required": ["id", "type"],
@@ -228,7 +269,7 @@
           "description": "Unique layer id"
         },
         "type": {
-          "enum": ["rect", "ellipse", "polygon", "text", "image", "qr", "barcode", "group", "divider"]
+          "enum": ["rect", "ellipse", "polygon", "text", "image", "qr", "barcode", "group", "divider", "path"]
         },
         "note": { "type": "string" },
         "tag": {
@@ -283,7 +324,48 @@
             },
             "each": { "type": "string" },
             "index": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
-            "item": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }
+            "item": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+            "columns": {
+              "description": "Fills a grid row by row: the layer sees col and row (and cell with \"cell\"). Number literal or expression",
+              "type": ["number", "string"]
+            },
+            "rows": {
+              "description": "With columns: the number of rows without count or each, the most rows there is room for with them. Number literal or expression",
+              "type": ["number", "string"]
+            },
+            "cell": {
+              "description": "With columns: the size of one cell and the space between cells; the layer sees cell.x, cell.y, cell.w and cell.h",
+              "type": "object",
+              "required": ["w", "h"],
+              "additionalProperties": false,
+              "properties": {
+                "w": {
+                  "description": "Number literal or expression, see https://yoshida.xoyz.dev/docs/expressions/",
+                  "type": ["number", "string"]
+                },
+                "h": {
+                  "description": "Number literal or expression, see https://yoshida.xoyz.dev/docs/expressions/",
+                  "type": ["number", "string"]
+                },
+                "gap": {
+                  "description": "Space between columns (and rows without row_gap). Number literal or expression",
+                  "type": ["number", "string"]
+                },
+                "row_gap": {
+                  "description": "Space between rows. Number literal or expression",
+                  "type": ["number", "string"]
+                }
+              }
+            },
+            "origin": {
+              "description": "With columns: the corner the first iteration sits in; or an expression that gives one",
+              "anyOf": [
+                {
+                  "enum": ["top-left", "top-right", "bottom-left", "bottom-right"]
+                },
+                { "type": "string" }
+              ]
+            }
           }
         },
         "extends": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
@@ -385,8 +467,47 @@
               }
             },
             "arrow": {
-              "description": "Arrowheads on open polygons",
+              "description": "Arrowheads on open polygons and on the open outlines of a path",
               "enum": ["none", "start", "end", "both"]
+            },
+            "gradient": {
+              "description": "Stroke blended between colors across the layer (instead of color)",
+              "type": "object",
+              "required": ["stops"],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "enum": ["linear", "radial", "conic"]
+                },
+                "angle": {
+                  "description": "Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top",
+                  "type": ["number", "string"]
+                },
+                "stops": {
+                  "type": "array",
+                  "minItems": 2,
+                  "items": {
+                    "oneOf": [
+                      { "type": "string" },
+                      {
+                        "type": "object",
+                        "required": ["color"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "color": {
+                            "description": "Color literal (#RRGGBB, #RRGGBBAA, 12 or 16 digit) or expression",
+                            "type": "string"
+                          },
+                          "at": {
+                            "description": "Position along the gradient, 0 to 1 (two stops at the same position make a hard edge)",
+                            "type": ["number", "string"]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
             }
           }
         },
@@ -456,12 +577,16 @@
           "description": "Squeeze sideways: the narrowest horizontal scale (0.05 to 1) glyphs may get so the block fits max_width, tried before the size shrinks (default 1, off)",
           "type": ["number", "string"]
         },
+        "tracking": {
+          "description": "Letter spacing in ems (font sizes), added between characters; may be negative (default 0). Number literal or expression",
+          "type": ["number", "string"]
+        },
         "src": { "description": "Text with {expression} placeholders", "type": "string" },
         "fit": {
-          "description": "One of the fit names, or an expression that gives one",
+          "description": "One of the fit names (path layers also \"none\"), or an expression that gives one",
           "anyOf": [
             {
-              "enum": ["fill", "contain", "cover"]
+              "enum": ["fill", "contain", "cover", "none"]
             },
             { "type": "string" }
           ]
@@ -535,16 +660,16 @@
           "description": "Texts with the same name use the smallest auto-shrunk size of all of them"
         },
         "gradient": {
-          "description": "Fill blended between colors across the layer (instead of fill)",
+          "description": "Fill blended between colors across the layer (instead of fill; text: instead of color)",
           "type": "object",
           "required": ["stops"],
           "additionalProperties": false,
           "properties": {
             "type": {
-              "enum": ["linear", "radial"]
+              "enum": ["linear", "radial", "conic"]
             },
             "angle": {
-              "description": "Linear: degrees clockwise, 0 from left to right",
+              "description": "Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top",
               "type": ["number", "string"]
             },
             "stops": {
@@ -563,7 +688,7 @@
                         "type": "string"
                       },
                       "at": {
-                        "description": "Position along the gradient, 0 to 1",
+                        "description": "Position along the gradient, 0 to 1 (two stops at the same position make a hard edge)",
                         "type": ["number", "string"]
                       }
                     }
@@ -587,12 +712,31 @@
           }
         },
         "layout": {
-          "description": "Places the children one after another; their own positions are replaced",
+          "description": "Places the children one after another, or in the cells of a grid; their own positions are replaced",
           "type": "object",
           "additionalProperties": false,
           "properties": {
             "direction": {
-              "enum": ["row", "column"]
+              "enum": ["row", "column", "grid"]
+            },
+            "columns": {
+              "description": "Grid: a number of columns, or a list of tracks: a width (number or expression), \"auto\" (the widest child in the column) or a share of what is left of w such as \"1fr\"",
+              "anyOf": [
+                { "type": ["number", "string"] },
+                {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "type": ["number", "string"] }
+                }
+              ]
+            },
+            "w": {
+              "description": "Grid: the width the fr columns share. Number literal or expression",
+              "type": ["number", "string"]
+            },
+            "row_gap": {
+              "description": "Grid: space between rows (default: gap). Number literal or expression",
+              "type": ["number", "string"]
             },
             "gap": {
               "description": "Number literal or expression, see https://yoshida.xoyz.dev/docs/expressions/",
@@ -607,7 +751,7 @@
               "type": ["number", "string"]
             },
             "align": {
-              "description": "Which end of the line sits at x (row) or y (column); or an expression that gives one",
+              "description": "Which end of the line sits at x (row) or y (column), or where a child sits across its grid cell; or an expression that gives one",
               "anyOf": [
                 {
                   "enum": ["start", "center", "end"]
@@ -616,7 +760,7 @@
               ]
             },
             "cross": {
-              "description": "Which side of every child sits at y (row) or x (column); or an expression that gives one",
+              "description": "Which side of every child sits at y (row) or x (column), or where a child sits down its grid cell; or an expression that gives one",
               "anyOf": [
                 {
                   "enum": ["start", "center", "end"]
@@ -634,11 +778,47 @@
           "type": "boolean",
           "description": "Text: <b>, <i> and {icon:name} in the text are markup"
         },
+        "bold": {
+          "description": "Text: draw the whole text bold (font_bold, or thickened glyphs without it). Boolean literal or expression",
+          "type": ["boolean", "string"]
+        },
+        "italic": {
+          "description": "Text: draw the whole text italic (font_italic; upright without it). Boolean literal or expression",
+          "type": ["boolean", "string"]
+        },
         "font_bold": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
         "font_italic": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
         "font_bold_italic": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
         "icon_scale": {
           "description": "Icon height in font sizes (default 1)",
+          "type": ["number", "string"]
+        },
+        "d": {
+          "description": "Path: SVG path data (M, L, H, V, C, S, Q, T, A, Z), with {expression} placeholders",
+          "type": "string"
+        },
+        "view_box": {
+          "description": "Path with a box: the frame [x, y, w, h] in path coordinates mapped into the box (default: the path's own bounds)",
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": { "type": ["number", "string"] }
+        },
+        "fill_rule": {
+          "description": "Path: what is inside its outlines, nonzero (default) or evenodd, or an expression that gives one",
+          "anyOf": [
+            {
+              "enum": ["nonzero", "evenodd"]
+            },
+            { "type": "string" }
+          ]
+        },
+        "tint": {
+          "description": "Image: colour that replaces the picture's colours, keeping its alpha (an SVG with currentColor: only currentColor). Color literal or expression",
+          "type": "string"
+        },
+        "tint_strength": {
+          "description": "Image: how much of the tint, 0 to 1 (default 1). Number literal or expression",
           "type": ["number", "string"]
         },
         "include": {
@@ -649,6 +829,12 @@
           "description": "Group with include: put this text in front of the id of every layer of the component (and of its @id references), so the component can be included more than once",
           "type": "string",
           "pattern": "^[a-z_][a-z0-9_]*$"
+        },
+        "args": {
+          "description": "With include: values for the component's params, by name. Numbers and true/false are literals, strings are expressions evaluated where the group is (quote fixed text: \"'Fire'\"), arrays and objects are list literals",
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z_][a-z0-9_]*$" },
+          "additionalProperties": { "type": ["number", "boolean", "string", "array", "object"] }
         }
       },
       "allOf": [
@@ -723,6 +909,45 @@
                   "arrow": {
                     "description": "Arrowheads on open polygons",
                     "enum": ["none", "start", "end", "both"]
+                  },
+                  "gradient": {
+                    "description": "Stroke blended between colors across the layer (instead of color)",
+                    "type": "object",
+                    "required": ["stops"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "type": {
+                        "enum": ["linear", "radial", "conic"]
+                      },
+                      "angle": {
+                        "description": "Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top",
+                        "type": ["number", "string"]
+                      },
+                      "stops": {
+                        "type": "array",
+                        "minItems": 2,
+                        "items": {
+                          "oneOf": [
+                            { "type": "string" },
+                            {
+                              "type": "object",
+                              "required": ["color"],
+                              "additionalProperties": false,
+                              "properties": {
+                                "color": {
+                                  "description": "Color literal (#RRGGBB, #RRGGBBAA, 12 or 16 digit) or expression",
+                                  "type": "string"
+                                },
+                                "at": {
+                                  "description": "Position along the gradient, 0 to 1 (two stops at the same position make a hard edge)",
+                                  "type": ["number", "string"]
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
                   }
                 }
               },
@@ -733,10 +958,10 @@
                 "additionalProperties": false,
                 "properties": {
                   "type": {
-                    "enum": ["linear", "radial"]
+                    "enum": ["linear", "radial", "conic"]
                   },
                   "angle": {
-                    "description": "Linear: degrees clockwise, 0 from left to right",
+                    "description": "Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top",
                     "type": ["number", "string"]
                   },
                   "stops": {
@@ -755,7 +980,7 @@
                               "type": "string"
                             },
                             "at": {
-                              "description": "Position along the gradient, 0 to 1",
+                              "description": "Position along the gradient, 0 to 1 (two stops at the same position make a hard edge)",
                               "type": ["number", "string"]
                             }
                           }
@@ -836,6 +1061,45 @@
                   "arrow": {
                     "description": "Arrowheads on open polygons",
                     "enum": ["none", "start", "end", "both"]
+                  },
+                  "gradient": {
+                    "description": "Stroke blended between colors across the layer (instead of color)",
+                    "type": "object",
+                    "required": ["stops"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "type": {
+                        "enum": ["linear", "radial", "conic"]
+                      },
+                      "angle": {
+                        "description": "Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top",
+                        "type": ["number", "string"]
+                      },
+                      "stops": {
+                        "type": "array",
+                        "minItems": 2,
+                        "items": {
+                          "oneOf": [
+                            { "type": "string" },
+                            {
+                              "type": "object",
+                              "required": ["color"],
+                              "additionalProperties": false,
+                              "properties": {
+                                "color": {
+                                  "description": "Color literal (#RRGGBB, #RRGGBBAA, 12 or 16 digit) or expression",
+                                  "type": "string"
+                                },
+                                "at": {
+                                  "description": "Position along the gradient, 0 to 1 (two stops at the same position make a hard edge)",
+                                  "type": ["number", "string"]
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
                   }
                 }
               },
@@ -862,10 +1126,10 @@
                 "additionalProperties": false,
                 "properties": {
                   "type": {
-                    "enum": ["linear", "radial"]
+                    "enum": ["linear", "radial", "conic"]
                   },
                   "angle": {
-                    "description": "Linear: degrees clockwise, 0 from left to right",
+                    "description": "Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top",
                     "type": ["number", "string"]
                   },
                   "stops": {
@@ -884,7 +1148,7 @@
                               "type": "string"
                             },
                             "at": {
-                              "description": "Position along the gradient, 0 to 1",
+                              "description": "Position along the gradient, 0 to 1 (two stops at the same position make a hard edge)",
                               "type": ["number", "string"]
                             }
                           }
@@ -950,6 +1214,45 @@
                   "arrow": {
                     "description": "Arrowheads on open polygons",
                     "enum": ["none", "start", "end", "both"]
+                  },
+                  "gradient": {
+                    "description": "Stroke blended between colors across the layer (instead of color)",
+                    "type": "object",
+                    "required": ["stops"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "type": {
+                        "enum": ["linear", "radial", "conic"]
+                      },
+                      "angle": {
+                        "description": "Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top",
+                        "type": ["number", "string"]
+                      },
+                      "stops": {
+                        "type": "array",
+                        "minItems": 2,
+                        "items": {
+                          "oneOf": [
+                            { "type": "string" },
+                            {
+                              "type": "object",
+                              "required": ["color"],
+                              "additionalProperties": false,
+                              "properties": {
+                                "color": {
+                                  "description": "Color literal (#RRGGBB, #RRGGBBAA, 12 or 16 digit) or expression",
+                                  "type": "string"
+                                },
+                                "at": {
+                                  "description": "Position along the gradient, 0 to 1 (two stops at the same position make a hard edge)",
+                                  "type": ["number", "string"]
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
                   }
                 }
               },
@@ -999,10 +1302,10 @@
                 "additionalProperties": false,
                 "properties": {
                   "type": {
-                    "enum": ["linear", "radial"]
+                    "enum": ["linear", "radial", "conic"]
                   },
                   "angle": {
-                    "description": "Linear: degrees clockwise, 0 from left to right",
+                    "description": "Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top",
                     "type": ["number", "string"]
                   },
                   "stops": {
@@ -1021,7 +1324,7 @@
                               "type": "string"
                             },
                             "at": {
-                              "description": "Position along the gradient, 0 to 1",
+                              "description": "Position along the gradient, 0 to 1 (two stops at the same position make a hard edge)",
                               "type": ["number", "string"]
                             }
                           }
@@ -1116,6 +1419,10 @@
                 "description": "Squeeze sideways: the narrowest horizontal scale (0.05 to 1) glyphs may get so the block fits max_width, tried before the size shrinks (default 1, off)",
                 "type": ["number", "string"]
               },
+              "tracking": {
+                "description": "Letter spacing in ems (font sizes), added between characters; may be negative (default 0). Number literal or expression",
+                "type": ["number", "string"]
+              },
               "stroke": {
                 "description": "Outline around the glyphs",
                 "type": "object",
@@ -1128,6 +1435,84 @@
                   "width": {
                     "description": "Number literal or expression, see https://yoshida.xoyz.dev/docs/expressions/",
                     "type": ["number", "string"]
+                  },
+                  "gradient": {
+                    "description": "Stroke blended between colors across the layer (instead of color)",
+                    "type": "object",
+                    "required": ["stops"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "type": {
+                        "enum": ["linear", "radial", "conic"]
+                      },
+                      "angle": {
+                        "description": "Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top",
+                        "type": ["number", "string"]
+                      },
+                      "stops": {
+                        "type": "array",
+                        "minItems": 2,
+                        "items": {
+                          "oneOf": [
+                            { "type": "string" },
+                            {
+                              "type": "object",
+                              "required": ["color"],
+                              "additionalProperties": false,
+                              "properties": {
+                                "color": {
+                                  "description": "Color literal (#RRGGBB, #RRGGBBAA, 12 or 16 digit) or expression",
+                                  "type": "string"
+                                },
+                                "at": {
+                                  "description": "Position along the gradient, 0 to 1 (two stops at the same position make a hard edge)",
+                                  "type": ["number", "string"]
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "gradient": {
+                "description": "Fill of the glyphs blended between colors across the layer (instead of color)",
+                "type": "object",
+                "required": ["stops"],
+                "additionalProperties": false,
+                "properties": {
+                  "type": {
+                    "enum": ["linear", "radial", "conic"]
+                  },
+                  "angle": {
+                    "description": "Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top",
+                    "type": ["number", "string"]
+                  },
+                  "stops": {
+                    "type": "array",
+                    "minItems": 2,
+                    "items": {
+                      "oneOf": [
+                        { "type": "string" },
+                        {
+                          "type": "object",
+                          "required": ["color"],
+                          "additionalProperties": false,
+                          "properties": {
+                            "color": {
+                              "description": "Color literal (#RRGGBB, #RRGGBBAA, 12 or 16 digit) or expression",
+                              "type": "string"
+                            },
+                            "at": {
+                              "description": "Position along the gradient, 0 to 1 (two stops at the same position make a hard edge)",
+                              "type": ["number", "string"]
+                            }
+                          }
+                        }
+                      ]
+                    }
                   }
                 }
               },
@@ -1138,6 +1523,14 @@
               "markup": {
                 "type": "boolean",
                 "description": "Text: <b>, <i> and {icon:name} in the text are markup"
+              },
+              "bold": {
+                "description": "Text: draw the whole text bold (font_bold, or thickened glyphs without it). Boolean literal or expression",
+                "type": ["boolean", "string"]
+              },
+              "italic": {
+                "description": "Text: draw the whole text italic (font_italic; upright without it). Boolean literal or expression",
+                "type": ["boolean", "string"]
               },
               "font_bold": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
               "font_italic": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
@@ -1229,6 +1622,14 @@
                     "type": ["number", "string"]
                   }
                 }
+              },
+              "tint": {
+                "description": "Colour that replaces the picture's colours, keeping its alpha (an SVG with currentColor: only currentColor). Color literal or expression",
+                "type": "string"
+              },
+              "tint_strength": {
+                "description": "How much of the tint, 0 to 1 (default 1). Number literal or expression",
+                "type": ["number", "string"]
               }
             },
             "additionalProperties": false
@@ -1544,12 +1945,31 @@
                 }
               },
               "layout": {
-                "description": "Places the children one after another; their own positions are replaced",
+                "description": "Places the children one after another, or in the cells of a grid; their own positions are replaced",
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
                   "direction": {
-                    "enum": ["row", "column"]
+                    "enum": ["row", "column", "grid"]
+                  },
+                  "columns": {
+                    "description": "Grid: a number of columns, or a list of tracks: a width (number or expression), \"auto\" (the widest child in the column) or a share of what is left of w such as \"1fr\"",
+                    "anyOf": [
+                      { "type": ["number", "string"] },
+                      {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": { "type": ["number", "string"] }
+                      }
+                    ]
+                  },
+                  "w": {
+                    "description": "Grid: the width the fr columns share. Number literal or expression",
+                    "type": ["number", "string"]
+                  },
+                  "row_gap": {
+                    "description": "Grid: space between rows (default: gap). Number literal or expression",
+                    "type": ["number", "string"]
                   },
                   "gap": {
                     "description": "Number literal or expression, see https://yoshida.xoyz.dev/docs/expressions/",
@@ -1564,7 +1984,7 @@
                     "type": ["number", "string"]
                   },
                   "align": {
-                    "description": "Which end of the line sits at x (row) or y (column); or an expression that gives one",
+                    "description": "Which end of the line sits at x (row) or y (column), or where a child sits across its grid cell; or an expression that gives one",
                     "anyOf": [
                       {
                         "enum": ["start", "center", "end"]
@@ -1573,7 +1993,7 @@
                     ]
                   },
                   "cross": {
-                    "description": "Which side of every child sits at y (row) or x (column); or an expression that gives one",
+                    "description": "Which side of every child sits at y (row) or x (column), or where a child sits down its grid cell; or an expression that gives one",
                     "anyOf": [
                       {
                         "enum": ["start", "center", "end"]
@@ -1591,6 +2011,12 @@
                 "description": "With include: text put in front of the ids of the component's layers",
                 "type": "string",
                 "pattern": "^[a-z_][a-z0-9_]*$"
+              },
+              "args": {
+                "description": "With include: values for the component's params, by name. Numbers and true/false are literals, strings are expressions evaluated where the group is (quote fixed text: \"'Fire'\"), arrays and objects are list literals",
+                "type": "object",
+                "propertyNames": { "pattern": "^[a-z_][a-z0-9_]*$" },
+                "additionalProperties": { "type": ["number", "boolean", "string", "array", "object"] }
               }
             },
             "additionalProperties": false,
@@ -1602,6 +2028,187 @@
                 "required": ["include"]
               }
             ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": { "const": "path" }
+            }
+          },
+          "then": {
+            "properties": {
+              "id": true,
+              "type": true,
+              "note": true,
+              "tag": true,
+              "visible": true,
+              "opacity": true,
+              "rotate": true,
+              "anchor": true,
+              "repeat": true,
+              "extends": true,
+              "effects": true,
+              "clip_to": true,
+              "d": {
+                "description": "SVG path data (M, L, H, V, C, S, Q, T, A, Z; lower case: relative) with {expression} placeholders. Without a box: canvas coordinates",
+                "type": "string"
+              },
+              "fit": {
+                "description": "With a box: contain (default), fill, cover or none, or an expression that gives one",
+                "anyOf": [
+                  {
+                    "enum": ["contain", "fill", "cover", "none"]
+                  },
+                  { "type": "string" }
+                ]
+              },
+              "view_box": {
+                "description": "With a box: the frame [x, y, w, h] in path coordinates mapped into the box (default: the path's own bounds)",
+                "type": "array",
+                "minItems": 4,
+                "maxItems": 4,
+                "items": { "type": ["number", "string"] }
+              },
+              "fill": {
+                "description": "Color literal (#RRGGBB, #RRGGBBAA, 12 or 16 digit) or expression",
+                "type": "string"
+              },
+              "fill_rule": {
+                "description": "What is inside the outlines: nonzero (default; an outline running the other way is a hole) or evenodd (every outline inside another one is a hole), or an expression that gives one",
+                "anyOf": [
+                  {
+                    "enum": ["nonzero", "evenodd"]
+                  },
+                  { "type": "string" }
+                ]
+              },
+              "stroke": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "color": {
+                    "description": "Color literal (#RRGGBB, #RRGGBBAA, 12 or 16 digit) or expression",
+                    "type": "string"
+                  },
+                  "width": {
+                    "description": "Number literal or expression, see https://yoshida.xoyz.dev/docs/expressions/",
+                    "type": ["number", "string"]
+                  },
+                  "dash": {
+                    "description": "Dash pattern in pixels: on, off, ...",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": ["number", "string"]
+                    }
+                  },
+                  "arrow": {
+                    "description": "Arrowheads at the ends of every open outline (closed ones get none)",
+                    "enum": ["none", "start", "end", "both"]
+                  },
+                  "gradient": {
+                    "description": "Stroke blended between colors across the layer (instead of color)",
+                    "type": "object",
+                    "required": ["stops"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "type": {
+                        "enum": ["linear", "radial", "conic"]
+                      },
+                      "angle": {
+                        "description": "Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top",
+                        "type": ["number", "string"]
+                      },
+                      "stops": {
+                        "type": "array",
+                        "minItems": 2,
+                        "items": {
+                          "oneOf": [
+                            { "type": "string" },
+                            {
+                              "type": "object",
+                              "required": ["color"],
+                              "additionalProperties": false,
+                              "properties": {
+                                "color": {
+                                  "description": "Color literal (#RRGGBB, #RRGGBBAA, 12 or 16 digit) or expression",
+                                  "type": "string"
+                                },
+                                "at": {
+                                  "description": "Position along the gradient, 0 to 1 (two stops at the same position make a hard edge)",
+                                  "type": ["number", "string"]
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "box": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "x": {
+                    "description": "Number literal or expression, see https://yoshida.xoyz.dev/docs/expressions/",
+                    "type": ["number", "string"]
+                  },
+                  "y": {
+                    "description": "Number literal or expression, see https://yoshida.xoyz.dev/docs/expressions/",
+                    "type": ["number", "string"]
+                  },
+                  "w": {
+                    "type": ["number", "string"]
+                  },
+                  "h": {
+                    "type": ["number", "string"]
+                  }
+                }
+              },
+              "gradient": {
+                "description": "Fill blended between colors across the layer (instead of fill)",
+                "type": "object",
+                "required": ["stops"],
+                "additionalProperties": false,
+                "properties": {
+                  "type": {
+                    "enum": ["linear", "radial", "conic"]
+                  },
+                  "angle": {
+                    "description": "Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top",
+                    "type": ["number", "string"]
+                  },
+                  "stops": {
+                    "type": "array",
+                    "minItems": 2,
+                    "items": {
+                      "oneOf": [
+                        { "type": "string" },
+                        {
+                          "type": "object",
+                          "required": ["color"],
+                          "additionalProperties": false,
+                          "properties": {
+                            "color": {
+                              "description": "Color literal (#RRGGBB, #RRGGBBAA, 12 or 16 digit) or expression",
+                              "type": "string"
+                            },
+                            "at": {
+                              "description": "Position along the gradient, 0 to 1 (two stops at the same position make a hard edge)",
+                              "type": ["number", "string"]
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "additionalProperties": false
           }
         },
         {

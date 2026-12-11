@@ -61,7 +61,7 @@ They are copied into the project as `assets/images/<name>` (or the folder chosen
 
 Every PNG that yoshida writes (command line, editor, server) contains only the image: no text chunks, no project, card or user data, no timestamp and no color profile. When the design sets `canvas.dpi`, the resolution is stored too (a `pHYs` chunk), so image viewers and print dialogs know the printed size. Output is 8-bit RGBA, or 16-bit with `--16bit` (or **16 bit** in the [export dialog](@/docs/builder.md#export-dialog)).
 
-JPEG and WebP files from the export dialog are written by the browser's encoders and hold only the image; JPEG files carry the dpi in their JFIF header, WebP files carry none.
+JPEG and WebP files hold only the image too. From the export dialog they are written by the browser's encoders; from `yoshida render --jpg` or `--webp` and the server's `"format": "jpg"` or `"webp"` by the encoders built into yoshida (stb_image_write and libwebp, see [Command Line: JPEG and WebP](@/docs/command-line.md#jpeg-and-webp)). JPEG files carry the dpi in their JFIF header, WebP files carry none.
 
 Image PDF files (the export dialog's PDF with **Pages as: Image**, `yoshida render --pdf`, the server's `"format": "pdf"`) hold the cards as images, one page per card, and the page sizes; nothing else from the project. See [Command Line: PDF](@/docs/command-line.md#pdf). Vector PDFs are described [below](#svg-and-vector-pdf).
 

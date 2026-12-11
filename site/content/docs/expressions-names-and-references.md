@@ -8,6 +8,7 @@ description = "Params, layer fields, canvas and card names, and reserved words."
 | a param name | the param's type | The card's value, or the default |
 | loop names | number / item | From [`repeat`](@/docs/repeat.md): the index, and the current item with `each`; also those of the [repeated groups](@/docs/layer-group.md#repeat) around the layer |
 | a constant | the constant's type | From [`consts`](@/docs/expressions-constants-and-functions.md) |
+| a component param | the param's type | Inside an included component: the value the group's [`args`](@/docs/layer-group.md#params-and-args-args) give, or the param's default |
 | `canvas.w`, `canvas.h` | number | Canvas size in pixels |
 | `pi` | number | The circle constant, 3.14159…. A param or constant named `pi` takes its place |
 | `card.id` | text | The card's id |
@@ -22,6 +23,10 @@ description = "Params, layer fields, canvas and card names, and reserved words."
 | `list.Key`, `list["Key"]` | | [Lookup by key](@/docs/expressions-list-lookup.md) |
 
 Reserved words that cannot be used as param, constant, function or loop names: `canvas`, `render`, `card`, `true`, `false`, `and`, `or`, `not`, `in` (error 1106). Built-in function names are not reserved: a param or constant may use one, because a bare name is a value and not a call. A design function with a built-in's name hides the built-in in that design, with warning 1113. See [Functions](@/docs/expressions-functions.md#names-of-functions-and-other-names).
+
+### Which name wins
+
+When names are the same, the innermost wins: a loop name of the layer itself, then the loop names and component params of the groups around it (nearest first), then the design's params, then its constants. So a component param hides a design param or constant of the same name inside the component, and a loop name inside the component hides a component param. Functions see only their arguments, the design's params and its constants.
 
 ## Layer references
 
@@ -58,13 +63,13 @@ These fields of a layer can be read (when the layer has them):
 | Field path | Type |
 | --- | --- |
 | `bounds.left`, `.top`, `.right`, `.bottom`, `.w`, `.h`, `.cx`, `.cy` | number |
-| `box.x`, `box.y`, `box.w`, `box.h` | number |
+| `box.x`, `box.y`, `box.w`, `box.h` | number (a path layer only when it has a `box`) |
 | `at.x`, `at.y` | number |
 | `stroke.width`, `stroke.color` | number, color (zero width / transparent when there is no stroke); also the outline of a text layer |
 | `opacity`, `rotate` | number |
 | `visible` | bool |
 | `fill`, `color` | color |
-| `radius`, `size`, `line_spacing`, `wrap`, `max_lines` | number (`wrap` and `max_lines` read 0 when unset) |
+| `radius`, `size`, `line_spacing`, `tracking`, `wrap`, `max_lines` | number (`wrap` and `max_lines` read 0 when unset) |
 | `text`, `src` | text |
 
 `@layer.size` is the font size actually used after auto-shrink. `@layer.rotate` is the angle taken modulo 360 (bounds ignore rotation). A hidden layer (`visible: false`) is not drawn, but its values can still be read.

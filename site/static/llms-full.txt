@@ -40,10 +40,12 @@ Usage:
                             [--date YYYY-MM-DD] [--now YYYY-MM-DDTHH:MM:SSZ]
                             [--utc-offset HOURS] [--16bit] [--preview]
                             [--offline] [--pdf] [--crop-marks] [--svg]
-                            [--vector] [--scale N] [--sheet COLSxROWS]
+                            [--vector] [--jpg] [--webp] [--quality N]
+                            [--background COLOR] [--scale N]
+                            [--sheet COLSxROWS|auto] [--sheet-last none|blank|back|card:ID]
                             [--page a4|letter|...|WxH] [--gap MM] [--margin MM]
                             [--back SET[:ID]] [--duplex long|short]
-                            [--format text|json]
+                            [--manifest FILE] [--format text|json]
   yoshida fmt    <project or file>...  [--check]
   yoshida version
 
@@ -57,12 +59,25 @@ render  writes <out>/<set>/<card id>.png (default out: <project>/out).
         --svg writes <out>/<set>/<card id>.svg, a vector file, instead of
         a PNG. --pdf --vector draws the PDF pages as vectors (sharp at
         any zoom) instead of as images.
+        --jpg and --webp write JPEG (.jpg) or WebP (.webp) files instead
+        of PNGs, also with --sheet. --quality N (1 to 100, default 90)
+        trades size for detail; --webp --quality 100 is lossless.
+        --background #RRGGBB is the colour under transparent pixels
+        (default: white for JPEG, which has no transparency; WebP keeps
+        it).
         --scale N (1 to 4) renders PNGs and PDF images at N times the
         canvas size, at the same print size. With --svg or --vector it
         sets the resolution of the parts that stay pixels (default 2).
         --sheet 10x7 tiles the cards of each set left to right, top to
         bottom into <out>/<set>.png (a deck sheet for a tabletop
-        simulator), and <set>-2.png ... when they do not fit on one.
+        simulator), and <set>-2.png ... when they do not fit on one
+        (.jpg or .webp with --jpg or --webp). --sheet auto uses each
+        set's "sheet" in yoshida.json (other sets: one file per card).
+        --sheet-last blank|back|card:ID keeps the bottom-right cell of
+        every sheet for nothing, the back card (--back SET[:ID] or the
+        set's "back") or that card of the set; none (default) fills it.
+        --manifest FILE writes a JSON list of every file written, with
+        its set, cards, size and SHA-256.
         --pdf --page a4 lays the cards out side by side on A4 pages
         (a3, a5, a6, letter, legal, tabloid, each also with -landscape,
         or WxH in mm such as 297x420): as many as fit inside --margin
@@ -100,7 +115,7 @@ Exit status: 0 no errors, 1 errors were reported, 2 usage error.
 - `note` (string)
 - `utc_offset` (number): Hours from UTC for render.date and render.time (default 0).
 - `discover` (boolean): Find sets by file ending (default true). false: only the sets listed in sets are used.
-- `sets` ([{ name, design, cards, canvas, params, group }, ...])
+- `sets` ([{ name, design, cards, canvas, params, group, sheet, back }, ...])
   - `name` (string)
   - `design` (string, required)
   - `cards` (string)
@@ -112,6 +127,12 @@ Exit status: 0 no errors, 1 errors were reported, 2 usage error.
     - `bleed` (number)
   - `params` (object): Replaces the default of a param of the design for this set: param name to value.
   - `group` (string): Heading of the set in the editor's set picker. Default: the design name.
+  - `sheet` ({ note, cols, rows, last }): The deck sheets of the set (yoshida render --sheet auto, the editor's sheet export): cards tiled left to right, top to bottom.
+    - `note` (string)
+    - `cols` (integer, required)
+    - `rows` (integer, required)
+    - `last` (string): The bottom-right slot of every sheet: none (a card like the others, default), blank (empty), back (the set's back card) or card:ID (that card of the set, not also a front).
+  - `back` (string): The back card of the set: SET (its first card) or SET:ID. Used by sheet last "back" and by print layouts with backs.
 
 ### `*.cards.json`, card data
 
@@ -129,7 +150,7 @@ Exit status: 0 no errors, 1 errors were reported, 2 usage error.
 
 ### `*.defs.json`, params and consts shared through a design's `import`
 
-Params and constants shared by designs: a design takes them with "import"
+Params, constants, functions and fonts shared by designs: a design takes them with "import"
 
 - `$schema` (string)
 - `format` (1, required)
@@ -137,15 +158,20 @@ Params and constants shared by designs: a design takes them with "import"
 - `note` (string)
 - `params` (params)
 - `consts` (consts)
+- `functions` (functions)
+- `fonts` (fonts)
 
 ### `*.component.json`, layers shared through a group's `include`
 
-Layers shared by designs: a group takes them with "include"
+Layers shared by designs: a group takes them with "include" and gives the params with "args"
 
 - `$schema` (string)
 - `format` (1, required)
 - `name` (string)
 - `note` (string)
+- `params` (params): Values the including group gives with "args"; the layers see them as names. A param without "default" must be given
+- `functions` (functions): Functions shared with the design that includes the component (they see the design's params, not the component's)
+- `fonts` (fonts): Fonts shared with the design that includes the component; paths are from the project folder
 - `layers` ([layer, ...], required): Layers of the component, first is bottom
 
 ### `qa.json`, the card review state written by the editor
@@ -170,11 +196,23 @@ Written by the editor. The command line does not read it. An approval stays vali
   - `bleed` (number|expr): Pixels cut off on every side; the trim line is this far inside
 - `fonts` ({ name: string | { path, note } })
 - `icons` (string | { name: string }): Icons for {icon:name} in text with markup: an object of name to path, or a path with '*' for the name
-- `import` ([string, ...]): Definitions files (*.defs.json) whose params and consts this design takes. The design's own params and consts of the same name replace them.
+- `import` ([string, ...]): Definitions files (*.defs.json) whose params, consts, functions and fonts this design takes. The design's own of the same name replace them.
 - `params` ({ name: param })
-- `consts` ({ name: [any, ...] }): Named values every layer can use
+- `consts` ({ name: [any, ...] | typed_const }): Named values every layer can use
 - `functions` ({ name: { args, expr, note } }): Named formulas with arguments
+  - `args` ({ name: "number" | "text" | "bool" | "color" } | [string, ...]): The arguments in call order: an object of name to type (number, text, bool or color), or an array of names, each a number
+  - `expr` (string, required): The expression; sees its arguments, params, constants and earlier functions
+  - `note` (string)
 - `layers` ([layer, ...], required): drawn in array order, the first is at the bottom
+
+#### Function arguments
+
+A function's `args` takes one of two forms, both in call order:
+
+- Typed, an object of name to type: `"label": { "args": { "name": "text", "n": "number" }, "expr": "n > 1 ? upper(name) : name" }`. The types are `number`, `text`, `bool`, `color`.
+- Untyped, an array of names, each a number: `"tile_x": { "args": ["i"], "expr": "65 + i * 170" }`.
+
+Calls are checked when the design loads, and nothing is converted: a wrong number of arguments, or an argument of another type (`label(3, 2)`: "argument 1 of label() must be a text, got a number"), is error 3003 at the call. An unknown type name is error 1103. The return type is the type of `expr`.
 
 ## Params
 
@@ -194,23 +232,31 @@ Each entry of a design's `params` declares one value a card can set. Card data i
 
 ## Layers
 
-Layer types: `rect`, `ellipse`, `polygon`, `text`, `image`, `qr`, `barcode`, `group`, `divider`. A field marked `|expr` takes a JSON value or an expression in a string.
+Layer types: `rect`, `ellipse`, `polygon`, `text`, `image`, `qr`, `barcode`, `group`, `path`, `divider`. A field marked `|expr` takes a JSON value or an expression in a string.
 
 ### Fields of every layer type except `group` and `divider`
 
 - `id` (string, required): Unique layer id
-- `type` ("rect" | "ellipse" | "polygon" | "text" | "image" | "qr" | "barcode" | "group" | "divider", required)
+- `type` ("rect" | "ellipse" | "polygon" | "text" | "image" | "qr" | "barcode" | "group" | "divider" | "path", required)
 - `note` (string)
 - `tag` ("red" | "orange" | "yellow" | "green" | "teal" | "blue" | "purple" | "pink" | "gray"): Colour of the layer's row in the editor's layer list; never drawn
 - `visible` (boolean|expr)
 - `opacity` (number|expr): 0 to 1
 - `rotate` (number|expr): Degrees clockwise around the anchor point (polygons: their centre)
 - `anchor` ("top-left" | "top" | "top-right" | "left" | "center" | "right" | "bottom-left" | "bottom" | "bottom-right" | "baseline-left" | "baseline" | "baseline-right" | string): One of the anchor names, or an expression that gives one
-- `repeat` ({ count, each, index, item })
+- `repeat` ({ count, each, index, item, columns, rows, cell, origin })
   - `count` (number|expr)
   - `each` (string)
   - `index` (string)
   - `item` (string)
+  - `columns` (number|expr): Fills a grid row by row: the layer sees col and row (and cell with "cell"). Number literal or expression
+  - `rows` (number|expr): With columns: the number of rows without count or each, the most rows there is room for with them. Number literal or expression
+  - `cell` ({ w, h, gap, row_gap }): With columns: the size of one cell and the space between cells; the layer sees cell.x, cell.y, cell.w and cell.h
+    - `w` (number|expr, required)
+    - `h` (number|expr, required)
+    - `gap` (number|expr): Space between columns (and rows without row_gap). Number literal or expression
+    - `row_gap` (number|expr): Space between rows. Number literal or expression
+  - `origin` ("top-left" | "top-right" | "bottom-left" | "bottom-right" | string): With columns: the corner the first iteration sits in; or an expression that gives one
 - `extends` (string)
 - `effects` ([{ type, side, length, strength, radius, x, y, blur, color }, ...])
   - `type` ("crop" | "fade" | "sharpen" | "detail" | "edge_enhance" | "find_edges" | "blur" | "shadow", required)
@@ -233,14 +279,18 @@ Layer types: `rect`, `ellipse`, `polygon`, `text`, `image`, `qr`, `barcode`, `gr
   - `h` (number|expr)
 - `fill` (color|expr)
 - `radius` (number|expr)
-- `stroke` ({ color, width, dash, arrow })
+- `stroke` ({ color, width, dash, arrow, gradient })
   - `color` (color|expr)
   - `width` (number|expr)
   - `dash` ([number|expr, ...]): Dash pattern in pixels: on, off, ...
   - `arrow` ("none" | "start" | "end" | "both"): Arrowheads on open polygons
+  - `gradient` ({ type, angle, stops }): Stroke blended between colors across the layer (instead of color)
+    - `type` ("linear" | "radial" | "conic")
+    - `angle` (number|expr): Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top
+    - `stops` ([string | { color, at }, ...], required)
 - `gradient` ({ type, angle, stops }): Fill blended between colors across the layer (instead of fill)
-  - `type` ("linear" | "radial")
-  - `angle` (number|expr): Linear: degrees clockwise, 0 from left to right
+  - `type` ("linear" | "radial" | "conic")
+  - `angle` (number|expr): Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top
   - `stops` ([string | { color, at }, ...], required)
 
 Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.bottom`, `bounds.w`, `bounds.h`, `bounds.cx`, `bounds.cy`, `opacity`, `visible`, `rotate`, `box.x`, `box.y`, `box.w`, `box.h`, `fill`, `stroke.color`, `stroke.width`, `radius`.
@@ -253,18 +303,22 @@ Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.
   - `w` (number|expr)
   - `h` (number|expr)
 - `fill` (color|expr)
-- `stroke` ({ color, width, dash, arrow })
+- `stroke` ({ color, width, dash, arrow, gradient })
   - `color` (color|expr)
   - `width` (number|expr)
   - `dash` ([number|expr, ...]): Dash pattern in pixels: on, off, ...
   - `arrow` ("none" | "start" | "end" | "both"): Arrowheads on open polygons
+  - `gradient` ({ type, angle, stops }): Stroke blended between colors across the layer (instead of color)
+    - `type` ("linear" | "radial" | "conic")
+    - `angle` (number|expr): Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top
+    - `stops` ([string | { color, at }, ...], required)
 - `arc` ({ start, end, pie }): Part of the ellipse, degrees clockwise from the top
   - `start` (number|expr)
   - `end` (number|expr)
   - `pie` (boolean)
 - `gradient` ({ type, angle, stops }): Fill blended between colors across the layer (instead of fill)
-  - `type` ("linear" | "radial")
-  - `angle` (number|expr): Linear: degrees clockwise, 0 from left to right
+  - `type` ("linear" | "radial" | "conic")
+  - `angle` (number|expr): Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top
   - `stops` ([string | { color, at }, ...], required)
 
 Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.bottom`, `bounds.w`, `bounds.h`, `bounds.cx`, `bounds.cy`, `opacity`, `visible`, `rotate`, `box.x`, `box.y`, `box.w`, `box.h`, `fill`, `stroke.color`, `stroke.width`.
@@ -274,11 +328,15 @@ Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.
 - `points` (points): [x, y] pairs in canvas coordinates, mixed with point runs: { count or each, index, item, x, y } makes one point per iteration. An object alone is one run
 - `closed` (boolean)
 - `fill` (color|expr)
-- `stroke` ({ color, width, dash, arrow })
+- `stroke` ({ color, width, dash, arrow, gradient })
   - `color` (color|expr)
   - `width` (number|expr)
   - `dash` ([number|expr, ...]): Dash pattern in pixels: on, off, ...
   - `arrow` ("none" | "start" | "end" | "both"): Arrowheads on open polygons
+  - `gradient` ({ type, angle, stops }): Stroke blended between colors across the layer (instead of color)
+    - `type` ("linear" | "radial" | "conic")
+    - `angle` (number|expr): Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top
+    - `stops` ([string | { color, at }, ...], required)
 - `shape` ({ type, count, inner }): A preset shape filling the box (instead of points)
   - `type` ("star" | "polygon" | "triangle" | "diamond" | "arrow" | "cross" | "chevron", required)
   - `count` (number|expr): Points of a star, sides of a polygon
@@ -289,8 +347,8 @@ Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.
   - `w` (number|expr)
   - `h` (number|expr)
 - `gradient` ({ type, angle, stops }): Fill blended between colors across the layer (instead of fill)
-  - `type` ("linear" | "radial")
-  - `angle` (number|expr): Linear: degrees clockwise, 0 from left to right
+  - `type` ("linear" | "radial" | "conic")
+  - `angle` (number|expr): Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top
   - `stops` ([string | { color, at }, ...], required)
 
 Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.bottom`, `bounds.w`, `bounds.h`, `bounds.cx`, `bounds.cy`, `opacity`, `visible`, `rotate`, `fill`, `stroke.color`, `stroke.width`.
@@ -312,17 +370,28 @@ Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.
 - `max_height` (number|expr): Auto-shrink: reduce size until the block is at most this tall
 - `min_size` (number|expr): Smallest size auto-shrink may use (default 8)
 - `min_squeeze` (number|expr): Squeeze sideways: the narrowest horizontal scale (0.05 to 1) glyphs may get so the block fits max_width, tried before the size shrinks (default 1, off)
-- `stroke` ({ color, width }): Outline around the glyphs
+- `tracking` (number|expr): Letter spacing in ems (font sizes), added between characters; may be negative (default 0). Number literal or expression
+- `stroke` ({ color, width, gradient }): Outline around the glyphs
   - `color` (color|expr)
   - `width` (number|expr)
+  - `gradient` ({ type, angle, stops }): Stroke blended between colors across the layer (instead of color)
+    - `type` ("linear" | "radial" | "conic")
+    - `angle` (number|expr): Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top
+    - `stops` ([string | { color, at }, ...], required)
+- `gradient` ({ type, angle, stops }): Fill of the glyphs blended between colors across the layer (instead of color)
+  - `type` ("linear" | "radial" | "conic")
+  - `angle` (number|expr): Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top
+  - `stops` ([string | { color, at }, ...], required)
 - `shrink_group` (string): Texts with the same name use the smallest auto-shrunk size of all of them
 - `markup` (boolean): Text: <b>, <i> and {icon:name} in the text are markup
+- `bold` (boolean|expr): Text: draw the whole text bold (font_bold, or thickened glyphs without it). Boolean literal or expression
+- `italic` (boolean|expr): Text: draw the whole text italic (font_italic; upright without it). Boolean literal or expression
 - `font_bold` (string)
 - `font_italic` (string)
 - `font_bold_italic` (string)
 - `icon_scale` (number|expr): Icon height in font sizes (default 1)
 
-Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.bottom`, `bounds.w`, `bounds.h`, `bounds.cx`, `bounds.cy`, `opacity`, `visible`, `rotate`, `at.x`, `at.y`, `text`, `size`, `color`, `wrap`, `line_spacing`, `max_lines`.
+Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.bottom`, `bounds.w`, `bounds.h`, `bounds.cx`, `bounds.cy`, `opacity`, `visible`, `rotate`, `at.x`, `at.y`, `text`, `size`, `color`, `wrap`, `line_spacing`, `tracking`, `max_lines`.
 
 ### `image`
 
@@ -337,6 +406,8 @@ Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.
 - `optional` (boolean): Image: a missing file hides the layer instead of being an error
 - `radius` (number|expr): Clips the image to a box with rounded corners
 - `clip` ([[number|expr, ...], ...]): Clips the image to this polygon
+- `tint` (string): Colour that replaces the picture's colours, keeping its alpha (an SVG with currentColor: only currentColor). Color literal or expression
+- `tint_strength` (number|expr): How much of the tint, 0 to 1 (default 1). Number literal or expression
 
 Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.bottom`, `bounds.w`, `bounds.h`, `bounds.cx`, `bounds.cy`, `opacity`, `visible`, `rotate`, `box.x`, `box.y`, `box.w`, `box.h`, `src`.
 
@@ -395,7 +466,7 @@ Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.
 ### `group`
 
 - `id` (string, required): Unique layer id
-- `type` ("rect" | "ellipse" | "polygon" | "text" | "image" | "qr" | "barcode" | "group" | "divider", required)
+- `type` ("rect" | "ellipse" | "polygon" | "text" | "image" | "qr" | "barcode" | "group" | "divider" | "path", required)
 - `note` (string)
 - `tag` ("red" | "orange" | "yellow" | "green" | "teal" | "blue" | "purple" | "pink" | "gray"): Colour of the layer's row in the editor's layer list; never drawn
 - `visible` (boolean|expr)
@@ -413,30 +484,70 @@ Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.
   - `color` (string): shadow: color, default black at half opacity (#00000080)
 - `clip_to` (string): Draw only inside the shape of this rect, ellipse or polygon layer (it may be hidden); also on groups
 - `layers` ([layer, ...]): Layers inside a group, first is bottom
-- `repeat` ({ count, each, index, item })
+- `repeat` ({ count, each, index, item, columns, rows, cell, origin })
   - `count` (number|expr)
   - `each` (string)
   - `index` (string)
   - `item` (string)
+  - `columns` (number|expr): Fills a grid row by row: the layer sees col and row (and cell with "cell"). Number literal or expression
+  - `rows` (number|expr): With columns: the number of rows without count or each, the most rows there is room for with them. Number literal or expression
+  - `cell` ({ w, h, gap, row_gap }): With columns: the size of one cell and the space between cells; the layer sees cell.x, cell.y, cell.w and cell.h
+    - `w` (number|expr, required)
+    - `h` (number|expr, required)
+    - `gap` (number|expr): Space between columns (and rows without row_gap). Number literal or expression
+    - `row_gap` (number|expr): Space between rows. Number literal or expression
+  - `origin` ("top-left" | "top-right" | "bottom-left" | "bottom-right" | string): With columns: the corner the first iteration sits in; or an expression that gives one
 - `translate` ({ x, y }): Moves the layers inside; their coordinates are relative to it
   - `x` (number|expr)
   - `y` (number|expr)
-- `layout` ({ direction, gap, x, y, align, cross }): Places the children one after another; their own positions are replaced
-  - `direction` ("row" | "column")
+- `layout` ({ direction, columns, w, row_gap, gap, x, y, align, cross }): Places the children one after another, or in the cells of a grid; their own positions are replaced
+  - `direction` ("row" | "column" | "grid")
+  - `columns` (number|expr | [number|expr, ...]): Grid: a number of columns, or a list of tracks: a width (number or expression), "auto" (the widest child in the column) or a share of what is left of w such as "1fr"
+  - `w` (number|expr): Grid: the width the fr columns share. Number literal or expression
+  - `row_gap` (number|expr): Grid: space between rows (default: gap). Number literal or expression
   - `gap` (number|expr)
   - `x` (number|expr)
   - `y` (number|expr)
-  - `align` ("start" | "center" | "end" | string): Which end of the line sits at x (row) or y (column); or an expression that gives one
-  - `cross` ("start" | "center" | "end" | string): Which side of every child sits at y (row) or x (column); or an expression that gives one
+  - `align` ("start" | "center" | "end" | string): Which end of the line sits at x (row) or y (column), or where a child sits across its grid cell; or an expression that gives one
+  - `cross` ("start" | "center" | "end" | string): Which side of every child sits at y (row) or x (column), or where a child sits down its grid cell; or an expression that gives one
 - `include` (string): Takes the layers from a component file (a path from the project folder) instead of "layers"
 - `id_prefix` (string): With include: text put in front of the ids of the component's layers
+- `args` ({ name: object }): With include: values for the component's params, by name. Numbers and true/false are literals, strings are expressions evaluated where the group is (quote fixed text: "'Fire'"), arrays and objects are list literals
 
 Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.bottom`, `bounds.w`, `bounds.h`, `bounds.cx`, `bounds.cy`, `opacity`, `visible`, `rotate`.
+
+### `path`
+
+- `d` (string): SVG path data (M, L, H, V, C, S, Q, T, A, Z; lower case: relative) with {expression} placeholders. Without a box: canvas coordinates
+- `fit` ("contain" | "fill" | "cover" | "none" | string): With a box: contain (default), fill, cover or none, or an expression that gives one
+- `view_box` ([number|expr, ...]): With a box: the frame [x, y, w, h] in path coordinates mapped into the box (default: the path's own bounds)
+- `fill` (color|expr)
+- `fill_rule` ("nonzero" | "evenodd" | string): What is inside the outlines: nonzero (default; an outline running the other way is a hole) or evenodd (every outline inside another one is a hole), or an expression that gives one
+- `stroke` ({ color, width, dash, arrow, gradient })
+  - `color` (color|expr)
+  - `width` (number|expr)
+  - `dash` ([number|expr, ...]): Dash pattern in pixels: on, off, ...
+  - `arrow` ("none" | "start" | "end" | "both"): Arrowheads at the ends of every open outline (closed ones get none)
+  - `gradient` ({ type, angle, stops }): Stroke blended between colors across the layer (instead of color)
+    - `type` ("linear" | "radial" | "conic")
+    - `angle` (number|expr): Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top
+    - `stops` ([string | { color, at }, ...], required)
+- `box` ({ x, y, w, h })
+  - `x` (number|expr)
+  - `y` (number|expr)
+  - `w` (number|expr)
+  - `h` (number|expr)
+- `gradient` ({ type, angle, stops }): Fill blended between colors across the layer (instead of fill)
+  - `type` ("linear" | "radial" | "conic")
+  - `angle` (number|expr): Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top
+  - `stops` ([string | { color, at }, ...], required)
+
+Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.bottom`, `bounds.w`, `bounds.h`, `bounds.cx`, `bounds.cy`, `opacity`, `visible`, `rotate`, `box.x`, `box.y`, `box.w`, `box.h`, `fill`, `stroke.color`, `stroke.width`.
 
 ### `divider`
 
 - `id` (string, required): Unique layer id
-- `type` ("rect" | "ellipse" | "polygon" | "text" | "image" | "qr" | "barcode" | "group" | "divider", required)
+- `type` ("rect" | "ellipse" | "polygon" | "text" | "image" | "qr" | "barcode" | "group" | "divider" | "path", required)
 - `note` (string)
 - `tag` ("red" | "orange" | "yellow" | "green" | "teal" | "blue" | "purple" | "pink" | "gray"): Colour of the layer's row in the editor's layer list; never drawn
 - `label` (boolean|expr): Divider: the title shown in the editor's layer list. Barcode: whether the human-readable text is drawn (true or false, or an expression)
@@ -572,22 +683,27 @@ Fields such as a text layer's `text` and an image's `src` are templates, not exp
 Reported as `file:line:column: severity[code]: message`; `yoshida check --format json` gives them as JSON. Codes are stable.
 
 - 1001 error: JSON syntax error
-- 1101 error: Unknown field
+- 1101 error: Unknown field (also: `id_prefix` or `args` on a group without `include`; `rows`, `cell` or `origin` in a `repeat` without `columns`; `columns`, `w` or `row_gap` in a `layout` that is not a grid; `item` on a typed constant that is not a list)
 - 1102 error: Missing required field (also: a CSV file that no set uses is a *warning* with this code)
-- 1103 error: Wrong JSON type for the field's kind, or a word that is not one of an enum's options
+- 1103 error: Wrong JSON type for the field's kind, or a word that is not one of an enum's options (also: a typed constant whose value, or an item of it, does not have the declared type, or an unknown constant or item type)
 - 1104 error: `format` missing
 - 1105 error: Unsupported `format` version
 - 1106 error: Param, constant or function name is invalid, is a reserved word, or collides with another param, constant or function name
-- 1107 error: Param has neither `default` nor `required`
+- 1107 error: Param has neither `default` nor `required` (not reported for a component's params: those without a default must be given by `args`)
 - 1108 error: Duplicate or invalid layer id
 - 1109 error: Polygon has fewer than 3 points (2 for an open polygon); only checked when every point is written out
 - 1110 error: Image `w` and `h` both `auto`
-- 1111 error: `repeat` needs exactly one of `count` / `each`; a polygon needs exactly one of `points` / `shape`; a point run needs exactly one of `count` / `each`
+- 1111 error: `repeat` needs exactly one of `count` / `each`, or `columns` and `rows`; a polygon needs exactly one of `points` / `shape`; a point run needs exactly one of `count` / `each`
 - 1112 error: `extends` across different layer types (including a group), or of a divider
 - 1113 warning: A design function has the name of a built-in function; the design's function is used in this design instead of the built-in
-- 1114 warning: A rect, ellipse or closed polygon has a `stroke` but no `fill` (and no `gradient`), so it is filled opaque white. Add `"fill": "#00000000"` for an outline, or a color to fill it on purpose. Not reported for an open polygon or an arc with `"pie": false`, which have no fill
+- 1114 warning: A rect, ellipse, path or closed polygon has a `stroke` but no `fill` (and no `gradient`), so it is filled opaque white. Add `"fill": "#00000000"` for an outline, or a color to fill it on purpose. Not reported for an open polygon or an arc with `"pie": false`, which have no fill
 - 1115 warning: A `barcode` layer sets a field its `format` does not read (for example `logo` on a Code 128, or `label` on a QR code)
-- 1116 error: `clip_to` names the layer itself, or a layer that is not a `rect`, `ellipse` or `polygon`
+- 1116 error: `clip_to` names the layer itself, or a layer that is not a `rect`, `ellipse`, `polygon` or `path`
+- 1117 error: `args` of an include group names a param the component does not declare
+- 1118 error: A component param without `default` gets no value in the include group's `args`
+- 1119 error: Two shared files (definitions files or components) define a function or font of the same name differently; names both files
+- 1120 error: A path layer's `d` (without `{…}` placeholders) is not valid SVG path data; the message gives the byte where reading stopped
+- 1121 error: A set's `back` or `sheet.last` in yoshida.json names a set or card that does not exist (or a back set without cards), `last: "back"` with no `back`, or a reserved `last` on a 1x1 sheet
 - 1201 error: File not found
 - 1202 error: CSV syntax error (also a missing header row, or a row with the wrong number of fields)
 - 1203 error: Path escapes the project root
@@ -600,7 +716,7 @@ Reported as `file:line:column: severity[code]: message`; `yoshida check --format
 - 3001 error: Expression syntax error
 - 3002 error: Unknown name or function
 - 3003 error: Type mismatch or wrong function arguments
-- 3004 error: Reference or `extends` cycle (also: an iteration reading a later one, a group's `translate` reading a layer inside it)
+- 3004 error: Reference or `extends` cycle (also: an iteration reading a later one, a group's `translate` or `args` reading a layer inside it, a component that includes itself)
 - 3005 error: Reference to a repeated layer without an iteration index, or into nested repeats; `clip_to` naming a repeated layer, or a layer in a repeated group that does not hold the clipped layer
 - 3006 error: Unit not valid in this field
 - 3101 error: Negative width or height (at render time)
@@ -615,6 +731,9 @@ Reported as `file:line:column: severity[code]: message`; `yoshida check --format
 - 3110 error: A polygon whose points come from point runs has fewer than 3 points (2 for an open polygon) (at render time)
 - 3111 error: A `barcode` layer's text cannot be encoded: characters the format does not hold, text too long for the symbol (at render time)
 - 3112 error: An EAN, UPC or ITF-14 text has the wrong number of digits, or a wrong check digit (at render time)
+- 3113 error: An arg does not fit its component param: not one of the `options`, not a whole number for an `integer`, outside `min`/`max` or longer than `max_length` (at render time)
+- 3114 error: A repeat grid's `columns` or `rows` is below 1 or not a finite number, or a grid layout has fewer than 1 column or a column narrower than 0 (at render time)
+- 3115 error: A path layer's `d` for this card (built from `{…}` placeholders) is not valid SVG path data; the message gives the byte where reading stopped (at render time)
 - 3201 warning: Text truncated by `max_lines`
 - 3202 hint: Layer entirely outside the canvas
 - 3203 warning: Text does not fit `max_width` / `max_height` even at `min_size`
@@ -622,9 +741,10 @@ Reported as `file:line:column: severity[code]: message`; `yoshida check --format
 - 3205 warning: A QR code or barcode has little contrast against its fill, or is lighter than it
 - 3207 warning: A QR code with `logo` is not at level `high`, or the cleared middle covers more than 20 %
 - 3208 warning: A module of a QR code prints narrower than 0.5 mm, of another code narrower than 0.25 mm, at the canvas `dpi`
-- 3209 warning: Text with `markup` uses an icon the design does not know (left out), or `<i>` without `font_italic` (drawn upright)
+- 3209 warning: Text with `markup` uses an icon the design does not know (left out), or `<i>` or `italic` without `font_italic` (drawn upright)
 - 3213 hint: A `barcode` text was changed to fit its format: a leading 0 added to ITF digits, start and stop added to Codabar
 - 3214 warning: A 1D code's label is wider than its bars, or the box is too short for bars and label (the label is left out)
+- 3215 warning: A repeat grid has more iterations than `columns` x `rows` cells; the rest are left out
 - 4001 error: Image not found or unreachable (placeholder in preview)
 - 4002 error: Image could not be decoded
 - 4003 warning: Neither the font nor the bundled fallback fonts have glyphs for some characters (drawn as boxes)

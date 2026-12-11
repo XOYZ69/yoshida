@@ -33,11 +33,12 @@ Layers use them like params and built-in functions:
 | `true` / `false` | a bool |
 | a string | an [expression](@/docs/expressions.md); the constant has the expression's type (number, bool, text, color, image) |
 | a JSON array | a [list constant](#list-constants) |
+| an object with `type` and `value` | a [typed constant](#typed-constants) |
 
 - A constant can use params, `canvas.w`, `canvas.h`, `card.id`, `render.*` and the constants **above** it. Not loop names. It can also read a layer's bounds, see [Constants that read layers](#constants-that-read-layers).
 - It is evaluated once per card (a constant that reads a layer, at each use).
 - A text constant is an expression too, so it needs quotes inside: `"title_prefix": "'No. '"`.
-- An expression cannot give a list or a list item (error 3003); write the list as a JSON array.
+- An expression cannot give a list or a list item (error 3003); write the list as a JSON array or a [typed list](#typed-constants).
 
 ### List constants
 
@@ -55,6 +56,58 @@ A constant can be a list, for values every card shares, such as column widths or
 - The first field is the key: `rows.Defense` is `3` (see [List lookup by key](@/docs/expressions-list-lookup.md)).
 - An empty array is error 3003, because the fields of its items are not known. Items with other fields or types than the first are error 1103.
 - A list constant has fixed values. It cannot use expressions; to compute a list from params use a list param.
+- A list constant's items get their types from the first item, so it cannot have enum or color fields, or defaults. For those, and for an empty list, write a [typed list](#typed-constants).
+
+### Typed constants
+
+A constant written as an object declares its type, and its `value` is fixed, written as it is (not an expression):
+
+```json
+"consts": {
+  "accent": { "type": "color", "value": "#D1495B" },
+  "prefix": { "type": "text", "value": "No. " },
+  "types": { "type": "list", "item": "color", "value": ["#E33", "#3A3", "#36C"], "note": "One colour per kind" }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `type` | `number`, `text`, `bool`, `color` or `list` |
+| `value` | A JSON number, `true`/`false`, a text, a color (`"#RRGGBB"`, `"#RGB"`, with alpha or 16 bit), or for a list an array of items |
+| `item` | Lists only: the type of every item, or the fields of the items (see below) |
+| `note` | A description, for people and editors; not used when drawing |
+
+- A text value needs no inner quotes: `"value": "No. "` is the text `No. `.
+- A value of another type than declared is error 1103 at the value. `"c": { "type": "color", "value": "accent" }` gives `the value of 'c' must be a color like "#RRGGBB", found 'accent'`. For a computed value write the constant as an expression string.
+- An unknown `type` or `item` type is error 1103; a missing `type`, `value` or (for a list) `item` is error 1102.
+
+With `item` a type name (`number`, `text`, `bool` or `color`), the list's items are plain values of that type. An item read from the list is the value itself:
+
+```json
+"fill": "types[kind]",
+"visible": "len(types) > 2",
+"repeat": { "each": "types", "item": "c" }
+```
+
+Here `types[kind]` is a color and the loop name `c` is a color; `last(types)` and, for a text list, `names.Fire` (the text itself) work the same way. List functions read the items' values: `sum(costs)`, `join(names, ', ')`, `has(names, 'Fire')`. Every item must have the item's type ("item 1 of 'types' must be a color", error 1103), and an empty list, `"value": []`, is allowed.
+
+With `item` an object, the items are objects with those fields, written as in a [list param's `item`](@/docs/params.md#item-fields): a type name per field, or `{ "type", "options", "default" }` for an enum field or a field with a default:
+
+```json
+"rows": {
+  "type": "list",
+  "item": {
+    "name": "text",
+    "kind": { "type": "enum", "options": ["attack", "defense"] },
+    "tint": { "type": "color", "default": "#888888" }
+  },
+  "value": [{ "name": "Strike", "kind": "attack", "tint": "#D1495B" }, { "name": "Guard", "kind": "defense" }]
+}
+```
+
+The items are read like those of a list param: `rows[0].tint`, `rows.Guard.kind`, `"repeat": { "each": "rows", "item": "r" }` and `r.name`. A field an item leaves out gets its default (an enum field without one, its first option). An unknown field, a value of the wrong type or a word that is not one of the options is error 1103 at that field.
+
+Typed constants work in designs and in [definitions files](@/docs/params.md#sharing-params-and-constants-between-designs), like other constants.
 
 ### Constants that read layers
 
@@ -73,11 +126,13 @@ A constant may read a layer, such as `"edge": "@frame.bounds.right + gap"`, so a
 | `expr` | The body: an expression with the arguments, params, constants and the functions **above** this one |
 | `note` | A description of the function, shown in the editor |
 
-- Call a function like a built-in one: `tile_x(i)`. The number and types of the arguments are checked when the design loads (error 3003).
+- Call a function like a built-in one: `tile_x(i)`. The number and types of the arguments are checked when the design loads (error 3003). Nothing is converted: with `"args": { "k": "text" }`, `has_n(2)` is "argument 1 of has_n() must be a text, got a number". An argument type that is not one of the four is error 1103.
 - The return type is the type of `expr`.
 - The body cannot read layers or loop names; pass what it needs as arguments. A function cannot call itself or a function below it, so there is no recursion.
 - A function may take a built-in's name. Its body sees only the functions above it, so inside its own body the name is still the built-in. For example, `"round": { "args": { "v": "number" }, "expr": "round(v * 2) / 2" }` rounds to halves, and every later `round(...)` in the design calls this function. The loader gives warning 1113.
 - An error while a body is evaluated (such as a division by zero) is reported at the body, `/functions/<name>/expr`, with the card's id.
+- Functions can also come from [definitions files](@/docs/params.md#sharing-params-and-constants-between-designs) and [components](@/docs/layer-group.md#functions-and-fonts-in-components). They come before the design's own, so the design's functions can call them; a design function of the same name replaces a shared one. Two shared files that define one name differently are error 1119.
+- A function never sees a component's params, not even a function written in that component: give it the value as an argument.
 
 ## Names
 

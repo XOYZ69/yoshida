@@ -145,10 +145,11 @@ function fields(props, required = [], depth = 0, seen = new Set()) {
 		else if (/^Text with \{expression\} placeholders$/.test(text)) [type, text] = ['template', ''];
 		else if (/^(Number|Boolean) literal or expression$/.test(text)) text = '';
 		out.push(`${'  '.repeat(depth)}- \`${name}\` (${type}${req})${text ? `: ${text}` : ''}`);
-		const inner = node.properties ?? node.items?.properties;
-		if (inner && depth < 2 && !seen.has(node)) {
+		// Nested fields: of an object, of an array's items, or of each entry of a name map.
+		const sub = node.properties ? node : node.items?.properties ? node.items : node.additionalProperties?.properties ? node.additionalProperties : null;
+		if (sub && depth < 2 && !seen.has(node)) {
 			seen.add(node);
-			out.push(...fields(inner, node.required ?? node.items?.required, depth + 1, seen));
+			out.push(...fields(sub.properties, sub.required, depth + 1, seen));
 		}
 	}
 	return out;
@@ -193,6 +194,20 @@ async function full() {
 	}
 	p('### `*.design.json`, a design', '', ...fields(Object.fromEntries(Object.entries(design.properties).filter(([k]) => k !== 'layers')), design.required));
 	p('- `layers` ([layer, ...], required): drawn in array order, the first is at the bottom', '');
+
+	const argForms = design.properties.functions.additionalProperties.properties.args.oneOf;
+	const argTypes = argForms.find((f) => f.type === 'object').additionalProperties.enum;
+	p(
+		'#### Function arguments',
+		'',
+		'A function\'s `args` takes one of two forms, both in call order:',
+		'',
+		`- Typed, an object of name to type: \`"label": { "args": { "name": "text", "n": "number" }, "expr": "n > 1 ? upper(name) : name" }\`. The types are ${argTypes.map((t) => `\`${t}\``).join(', ')}.`,
+		'- Untyped, an array of names, each a number: `"tile_x": { "args": ["i"], "expr": "65 + i * 170" }`.',
+		'',
+		'Calls are checked when the design loads, and nothing is converted: a wrong number of arguments, or an argument of another type (`label(3, 2)`: "argument 1 of label() must be a text, got a number"), is error 3003 at the call. An unknown type name is error 1103. The return type is the type of `expr`.',
+		'',
+	);
 
 	p('## Params', '', 'Each entry of a design\'s `params` declares one value a card can set. Card data is checked against it.', '', ...fields(design.$defs.param.properties, design.$defs.param.required), '');
 

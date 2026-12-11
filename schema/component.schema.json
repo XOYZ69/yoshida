@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://yoshida.local/schema/v1/component.schema.json",
   "title": "yoshida component",
-  "description": "Layers shared by designs: a group takes them with \"include\"",
+  "description": "Layers shared by designs: a group takes them with \"include\" and gives the params with \"args\"",
   "type": "object",
   "required": ["format", "layers"],
   "additionalProperties": false,
@@ -11,6 +11,18 @@
     "format": { "const": 1 },
     "name": { "type": "string" },
     "note": { "type": "string" },
+    "params": {
+      "description": "Values the including group gives with \"args\"; the layers see them as names. A param without \"default\" must be given",
+      "$ref": "design.schema.json#/properties/params"
+    },
+    "functions": {
+      "description": "Functions shared with the design that includes the component (they see the design's params, not the component's)",
+      "$ref": "design.schema.json#/properties/functions"
+    },
+    "fonts": {
+      "description": "Fonts shared with the design that includes the component; paths are from the project folder",
+      "$ref": "design.schema.json#/properties/fonts"
+    },
     "layers": {
       "type": "array",
       "description": "Layers of the component, first is bottom",

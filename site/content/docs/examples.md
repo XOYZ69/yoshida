@@ -1,9 +1,9 @@
 +++
 title = "Examples"
-description = "The four example projects, what each one shows and how to open them."
+description = "The five example projects, what each one shows and how to open them."
 +++
 
-yoshida comes with four finished projects. Each is a normal project folder in [`examples/`](https://github.com/XOYZ69/yoshida/tree/master/examples), and each has a `README.md` that explains how it is built.
+yoshida comes with five finished projects. Each is a normal project folder in [`examples/`](https://github.com/XOYZ69/yoshida/tree/master/examples), and each has a `README.md` that explains how it is built.
 
 - **In the editor:** open the project menu (the project's name in the top bar) and pick the example. Changes are saved as your own copy.
 - **On the command line:**
@@ -19,6 +19,7 @@ yoshida render examples/forge --out out
 | [`poker`](#poker) | A full deck: 52 cards, two jokers and a back | Several designs in one project, and shapes placed by formulas |
 | [`cocktails`](#cocktails) | Recipe cards, a menu and a shopping list | Lists, sums, print resolution and QR codes |
 | [`board-game`](#board-game) | A printable A3 party board | One big page built from a list, ready for a print shop |
+| [`tts-die`](#tabletop-simulator-dice) | Six-sided dice for Tabletop Simulator | Images in a fixed template, laid out with a repeat grid |
 
 ## forge
 
@@ -82,6 +83,17 @@ A whole board per card, built from one list param, with a theme per card.
 - `canvas.dpi` and `canvas.bleed` for printing on A3
 
 How it is built, step by step: [Example: Board Game](@/docs/example-board-game.md).
+
+## Tabletop Simulator dice
+
+Four six-sided dice, one 1024 x 1024 image each, in the layout of Tabletop Simulator's custom dice: the top third unused, faces 1 to 3 in the middle row, 4 to 6 in the bottom row, faces 4 and 6 upside down.
+
+- the six faces as one repeated group in a [repeat grid](@/docs/repeat.md#grids), moved into their cells with `cell.x` and `cell.y`
+- faces 4 and 6 turned 180 degrees in their own cells with a `rotate` per iteration
+- pips as a 3 x 3 grid inside the face grid, switched on by a design function
+- pips or numbers per die, and labels per face from a list param
+
+The project folder is `examples/tts-die`; [`examples/tts-die/README.md`](https://github.com/XOYZ69/yoshida/tree/master/examples/tts-die) explains the template and how to import a die.
 
 ## Making your own
 

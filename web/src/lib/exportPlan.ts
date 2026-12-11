@@ -3,10 +3,12 @@
 
 export type ExportScope = "card" | "design" | "all";
 /**
- * "sheet": the cards of a design tiled into PNG sheets (a deck image for a
+ * "sheet": the cards of a design tiled into sheets (a deck image for a
  * tabletop simulator), like `yoshida render --sheet`.
  */
 export type ExportFormat = "png" | "jpeg" | "webp" | "svg" | "pdf" | "sheet";
+/** The image file type of the sheets, like `--sheet` with `--jpg` or `--webp`. */
+export type SheetFormat = "png" | "jpeg" | "webp";
 export type PngCompression = "fast" | "default" | "smallest";
 export type CropMarks = "auto" | "on" | "off";
 /**
@@ -42,17 +44,31 @@ export type ExportSettings = {
 	resolution: "scale" | "dpi";
 	pngDepth: 8 | 16;
 	pngCompression: PngCompression;
+	/** JPEG and WebP quality, 1 to 100 (`--quality`); a WebP at 100 is lossless. */
 	jpegQuality: number;
 	/** JPEG has no transparency: transparent pixels are shown on this color. */
 	jpegBackground: string;
 	webpQuality: number;
-	webpLossless: boolean;
+	/** The opaque color under a WebP's transparent pixels; "" keeps the transparency. */
+	webpBackground: string;
 	cropMarks: CropMarks;
 	/** PDF pages as vector drawing or as one image per page. */
 	pdfVector: boolean;
 	/** Cards per row and rows per sheet. */
 	sheetCols: number;
 	sheetRows: number;
+	/** The sheets' file type, its quality and the color under its transparent pixels ("" for none: white for JPEG). */
+	sheetFormat: SheetFormat;
+	sheetQuality: number;
+	sheetBackground: string;
+	/**
+	 * The bottom-right cell of every sheet: "none" (a card like the others),
+	 * "blank", "back" (the card `sheetBack` names) or "card:ID" (that card of
+	 * the set, not also placed as a front), like `--sheet-last`.
+	 */
+	sheetLast: string;
+	/** The card of a "back" last cell: "SET" (its first card) or "SET:ID"; "" for none. */
+	sheetBack: string;
 	pdfLayout: PdfLayout;
 	/** Print layout: the paper, turned to landscape, and a custom size in mm. */
 	paper: Paper;
@@ -81,6 +97,8 @@ export const EXPORT_FORMATS: ExportFormat[] = [
 export const MAX_SHEET_GRID = 100;
 /** The core's limit for each side of a sheet, in pixels. */
 export const SHEET_MAX_SIDE = 20000;
+/** The WebP format's limit for each side of an image, in pixels. */
+export const WEBP_MAX_SIDE = 16383;
 
 /** The scales an export renders at (what the server and the CLI accept). */
 export const MIN_SCALE = 1;
@@ -118,12 +136,17 @@ export const defaultExportSettings: ExportSettings = {
 	jpegQuality: 90,
 	jpegBackground: "#ffffff",
 	webpQuality: 90,
-	webpLossless: false,
+	webpBackground: "",
 	cropMarks: "auto",
 	pdfVector: true,
 	// Ten by seven: the largest deck image the common tabletop simulators take.
 	sheetCols: 10,
 	sheetRows: 7,
+	sheetFormat: "png",
+	sheetQuality: 90,
+	sheetBackground: "",
+	sheetLast: "none",
+	sheetBack: "",
 	pdfLayout: "card",
 	paper: "a4",
 	landscape: false,
@@ -173,6 +196,12 @@ const extensions: Record<ExportFormat, string> = {
 	sheet: "png",
 };
 
+export const sheetFormatLabels: Record<SheetFormat, string> = {
+	png: "PNG",
+	jpeg: "JPEG",
+	webp: "WebP",
+};
+
 export const formatLabels: Record<ExportFormat, string> = {
 	png: "PNG",
 	jpeg: "JPEG",
@@ -194,9 +223,27 @@ const within = (v: unknown, lo: number, hi: number, fallback: number) =>
 export const cleanQuality = (v: unknown, fallback: number) =>
 	clampInt(v, 1, 100, fallback);
 
+/**
+ * A color as `#rrggbb` (lower case), or "" when `empty` allows none;
+ * anything else gives `fallback`.
+ */
+export const cleanColor = (v: unknown, fallback: string, empty = false) =>
+	typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v)
+		? v.toLowerCase()
+		: empty && v === ""
+			? ""
+			: fallback;
+
 /** A typed number of columns or rows: 1 to 100, anything else gives `fallback`. */
 export const cleanGrid = (v: unknown, fallback: number) =>
 	clampInt(v, 1, MAX_SHEET_GRID, fallback);
+
+/** A last cell: "none", "blank", "back" or "card:ID" with an ID; anything else gives `fallback`. */
+export const cleanLast = (v: unknown, fallback: string) =>
+	typeof v === "string" &&
+	(v === "none" || v === "blank" || v === "back" || /^card:.+/.test(v))
+		? v
+		: fallback;
 
 /** A typed length in mm within `lo` to `hi`: out of range is clamped, anything else gives `fallback`. */
 export const cleanMm = (v: unknown, lo: number, hi: number, fallback: number) =>
@@ -229,18 +276,27 @@ export function cleanSettings(raw: unknown): ExportSettings {
 			d.pngCompression,
 		),
 		jpegQuality: clampInt(r.jpegQuality, 1, 100, d.jpegQuality),
-		jpegBackground:
-			typeof r.jpegBackground === "string" &&
-			/^#[0-9a-f]{6}$/i.test(r.jpegBackground)
-				? r.jpegBackground
-				: d.jpegBackground,
-		webpQuality: clampInt(r.webpQuality, 1, 100, d.webpQuality),
-		webpLossless:
-			typeof r.webpLossless === "boolean" ? r.webpLossless : d.webpLossless,
+		jpegBackground: cleanColor(r.jpegBackground, d.jpegBackground),
+		// The Lossless switch of older versions is quality 100.
+		webpQuality:
+			r.webpLossless === true
+				? 100
+				: clampInt(r.webpQuality, 1, 100, d.webpQuality),
+		webpBackground: cleanColor(r.webpBackground, d.webpBackground, true),
 		cropMarks: pick(r.cropMarks, ["auto", "on", "off"] as const, d.cropMarks),
 		pdfVector: typeof r.pdfVector === "boolean" ? r.pdfVector : d.pdfVector,
 		sheetCols: cleanGrid(r.sheetCols, d.sheetCols),
 		sheetRows: cleanGrid(r.sheetRows, d.sheetRows),
+		sheetFormat: pick(
+			r.sheetFormat,
+			["png", "jpeg", "webp"] as const,
+			d.sheetFormat,
+		),
+		sheetQuality: clampInt(r.sheetQuality, 1, 100, d.sheetQuality),
+		sheetBackground: cleanColor(r.sheetBackground, d.sheetBackground, true),
+		sheetLast: cleanLast(r.sheetLast, d.sheetLast),
+		sheetBack:
+			typeof r.sheetBack === "string" ? r.sheetBack.trim() : d.sheetBack,
 		pdfLayout: pick(r.pdfLayout, ["card", "print"] as const, d.pdfLayout),
 		paper: pick(
 			r.paper,
@@ -404,6 +460,9 @@ export type PlanSet = {
 	cards: string[];
 	/** Its design's canvas; null while it is not known. */
 	canvas?: CanvasInfo | null;
+	/** Its sheet in yoshida.json (`last` as written), and its back ("SET" or "SET:ID"). */
+	sheet?: { cols: number; rows: number; last: string } | null;
+	back?: string | null;
 };
 
 /** The cards of one set that an export renders. */
@@ -424,6 +483,13 @@ export type ExportPlan = {
 	/** Sheets are written, and how many files that makes over all sets. */
 	sheet: boolean;
 	sheets: number;
+	/**
+	 * Sets that get no sheets: the back of a "back" last cell, shown in the
+	 * other sets' sheets (unless it is the only set exported).
+	 */
+	noSheet: string[];
+	/** Why the sheets cannot be made as set (the last cell or its back); "" when they can. */
+	sheetIssue: string;
 	cards: number;
 	files: number;
 	/** The one file to download: the file itself, or the ZIP around many. */
@@ -440,34 +506,203 @@ export const imagePath = (set: string, card: string, f: ExportFormat) =>
 /** Path of a set's PDF inside the ZIP. */
 export const pdfPath = (set: string) => `${set}.pdf`;
 
-/** How many sheets of `cols` x `rows` hold `cards` cards. */
-export const sheetCount = (cards: number, cols: number, rows: number) =>
-	cards > 0 ? Math.ceil(cards / Math.max(1, cols * rows)) : 0;
+/**
+ * How many sheets of `cols` x `rows` hold `cards` cards; with `reserved`
+ * the last cell of each is kept, so a sheet holds one card less.
+ */
+export const sheetCount = (
+	cards: number,
+	cols: number,
+	rows: number,
+	reserved = false,
+) => {
+	const per = cols * rows - (reserved ? 1 : 0);
+	return cards > 0 && per > 0 ? Math.ceil(cards / per) : 0;
+};
+
+/** A back as written: "SET" (its first card) or "SET:ID". */
+export function parseBack(back: string): { set: string; card: string } | null {
+	const b = back.trim();
+	if (!b) return null;
+	const at = b.indexOf(":");
+	if (at < 0) return { set: b, card: "" };
+	if (at === 0 || at === b.length - 1) return null;
+	return { set: b.slice(0, at), card: b.slice(at + 1) };
+}
+
+/** The set and card index of a back, or null when it names nothing there is. */
+export function resolveBack(
+	back: string,
+	sets: Pick<PlanSet, "name" | "cards">[],
+): { set: string; card: number } | null {
+	const b = parseBack(back);
+	if (!b) return null;
+	const set = sets.find((x) => x.name === b.set);
+	if (!set?.cards.length) return null;
+	const card = b.card ? set.cards.indexOf(b.card) : 0;
+	return card < 0 ? null : { set: set.name, card };
+}
+
+/**
+ * The sheets of one set, as the core plans them (core/sheetplan.zig): the
+ * cards in order, `cols * rows` a sheet, or one less with a reserved last
+ * cell (`last` other than "none"), which every sheet then has at
+ * `lastSlot`. For "card:ID" that card (`reserved`, its index, -1 when the
+ * set has none) is left out of the fronts.
+ */
+export function planSheets(
+	cards: number[],
+	ids: string[],
+	cols: number,
+	rows: number,
+	last: string,
+): { sheets: number[][]; per: number; lastSlot: number; reserved: number } {
+	const reserved = last.startsWith("card:")
+		? ids.indexOf(last.slice("card:".length))
+		: -1;
+	const fronts = cards.filter((c) => c !== reserved);
+	const per = cols * rows - (last === "none" ? 0 : 1);
+	const sheets: number[][] = [];
+	if (per > 0)
+		for (let i = 0; i < fronts.length; i += per)
+			sheets.push(fronts.slice(i, i + per));
+	return { sheets, per, lastSlot: cols * rows - 1, reserved };
+}
+
+/**
+ * Why sheets with this last cell cannot be made for `targets`, or "" when
+ * they can (the rules of `--sheet-last`).
+ */
+export function sheetLastProblem(
+	last: string,
+	back: string,
+	cols: number,
+	rows: number,
+	sets: PlanSet[],
+	targets: PlanTarget[],
+): string {
+	if (last === "none") return "";
+	if (cols * rows < 2)
+		return "a 1 x 1 sheet has no room for cards next to a kept last cell";
+	if (last === "back") {
+		if (!back.trim()) return "choose the back for the last cell";
+		const b = parseBack(back);
+		const set = b && sets.find((x) => x.name === b.set);
+		if (!b || !set) return `the back '${back}' is not a design of the project`;
+		if (!set.ok) return `the back's design ${set.label} has errors`;
+		if (!resolveBack(back, sets))
+			return b.card
+				? `${set.label} has no card '${b.card}'`
+				: `${set.label} has no cards`;
+	}
+	if (last.startsWith("card:")) {
+		const id = last.slice("card:".length);
+		for (const t of targets) {
+			const set = sets.find((x) => x.name === t.set);
+			if (set && !set.cards.includes(id))
+				return `${set.label} has no card '${id}'`;
+		}
+	}
+	return "";
+}
 
 /**
  * Path of sheet `n` (from 1) of a set inside the ZIP: `<set>.png`, or
  * `<set>-<n>.png` when the set takes `many` sheets (the names the command
- * line writes).
+ * line writes), with `.jpg` or `.webp` for those formats.
  */
-export const sheetPath = (set: string, n: number, many: boolean) =>
-	many ? `${set}-${n}.png` : `${set}.png`;
+export const sheetPath = (
+	set: string,
+	n: number,
+	many: boolean,
+	format: SheetFormat = "png",
+) => {
+	const ext = extensions[format];
+	return many ? `${set}-${n}.${ext}` : `${set}.${ext}`;
+};
 
 /**
  * Why a sheet of `cols` x `rows` cards of `size` pixels cannot be made
- * (the core's limits for a sheet), or "" when it can.
+ * (the core's limits for a sheet, the WebP format's for a WebP sheet), or ""
+ * when it can.
  */
 export function sheetProblem(
 	size: { w: number; h: number } | null,
 	cols: number,
 	rows: number,
+	format: SheetFormat = "png",
 ): string {
 	if (!size) return "";
 	const w = size.w * cols;
 	const h = size.h * rows;
-	if (w > SHEET_MAX_SIDE || h > SHEET_MAX_SIDE)
-		return `a ${cols} x ${rows} sheet would be ${w} x ${h} px; the limit is ${SHEET_MAX_SIDE} px on each side`;
+	const max = format === "webp" ? WEBP_MAX_SIDE : SHEET_MAX_SIDE;
+	if (w > max || h > max)
+		return `a ${cols} x ${rows} sheet would be ${w} x ${h} px; the limit${format === "webp" ? " of WebP" : ""} is ${max} px on each side`;
 	return "";
 }
+
+/** A JPEG or WebP file's settings: the quality, and the color under it ("" for none). */
+export type LossyOptions = { quality: number; background: string };
+
+/**
+ * The file type and options of the card images of `f`, or of the sheets
+ * ("sheet"): what the core, the browser's encoder or the server is asked for.
+ */
+export function imageOptions(
+	s: Pick<
+		ExportSettings,
+		| "jpegQuality"
+		| "jpegBackground"
+		| "webpQuality"
+		| "webpBackground"
+		| "sheetFormat"
+		| "sheetQuality"
+		| "sheetBackground"
+	>,
+	f: "png" | "jpeg" | "webp" | "sheet",
+): { format: SheetFormat } & LossyOptions {
+	const d = defaultExportSettings;
+	if (f === "jpeg")
+		return {
+			format: f,
+			quality: cleanQuality(s.jpegQuality, d.jpegQuality),
+			background: cleanColor(s.jpegBackground, d.jpegBackground),
+		};
+	if (f === "webp")
+		return {
+			format: f,
+			quality: cleanQuality(s.webpQuality, d.webpQuality),
+			background: cleanColor(s.webpBackground, "", true),
+		};
+	if (f === "sheet" && (s.sheetFormat === "jpeg" || s.sheetFormat === "webp"))
+		return {
+			format: s.sheetFormat,
+			quality: cleanQuality(s.sheetQuality, d.sheetQuality),
+			background: cleanColor(s.sheetBackground, "", true),
+		};
+	return { format: "png", quality: d.jpegQuality, background: "" };
+}
+
+/**
+ * The "format", "quality" and "background" of a server render request (and
+ * of the core's render and sheet_finish ops) for a file of these options,
+ * like `--jpg` / `--webp`, `--quality` and `--background`. PNG has no
+ * quality and no background; a JPEG without a background is drawn over
+ * white.
+ */
+export function lossyFields(
+	o: { format: SheetFormat } & LossyOptions,
+): { format: "png" | "jpg" | "webp"; quality?: number; background?: string } {
+	if (o.format === "png") return { format: "png" };
+	return {
+		format: o.format === "jpeg" ? "jpg" : "webp",
+		quality: o.quality,
+		...(o.background ? { background: o.background } : {}),
+	};
+}
+
+/** True when a WebP of these options keeps every pixel: quality 100, like `--webp --quality 100`. */
+export const webpLossless = (o: LossyOptions) => o.quality >= 100;
 
 /**
  * What an export of `scope` writes. `current` is the set shown, `card` the
@@ -478,7 +713,13 @@ export function planExport(
 		Partial<
 			Pick<
 				ExportSettings,
-				"sheetCols" | "sheetRows" | "pdfLayout" | "printBack"
+				| "sheetCols"
+				| "sheetRows"
+				| "sheetFormat"
+				| "sheetLast"
+				| "sheetBack"
+				| "pdfLayout"
+				| "printBack"
 			>
 		>,
 	project: string,
@@ -518,8 +759,31 @@ export function planExport(
 			? targets.filter((t) => t.set === back).map((t) => t.set)
 			: [];
 	const cards = targets.reduce((a, t) => a + t.cards.length, 0);
+	const last = cleanLast(s.sheetLast, "none");
+	const sheetBack = s.sheetBack ?? "";
+	// The back of the last cell is drawn in the other sets' sheets, not as
+	// sheets of its own (as on the command line).
+	const backSet = last === "back" ? parseBack(sheetBack)?.set : undefined;
+	const noSheet =
+		sheet && backSet && targets.some((t) => t.set !== backSet)
+			? targets.filter((t) => t.set === backSet).map((t) => t.set)
+			: [];
+	const sheetIssue = sheet
+		? sheetLastProblem(
+				last,
+				sheetBack,
+				cols,
+				rows,
+				sets,
+				targets.filter((t) => !noSheet.includes(t.set)),
+			)
+		: "";
 	const sheets = sheet
-		? targets.reduce((a, t) => a + sheetCount(t.cards.length, cols, rows), 0)
+		? targets.reduce((a, t) => {
+				if (noSheet.includes(t.set)) return a;
+				const ids = sets.find((x) => x.name === t.set)?.cards ?? [];
+				return a + planSheets(t.cards, ids, cols, rows, last).sheets.length;
+			}, 0)
 		: 0;
 	const files =
 		cards * imageFormats.length +
@@ -529,10 +793,16 @@ export function planExport(
 		s.scope === "all" ? `${project}.zip` : `${project}-${current}.zip`;
 	const zip = files !== 1;
 	if (!zip) {
-		const t = targets.find((x) => !noPdf.includes(x.set)) ?? targets[0];
+		const t =
+			targets.find(
+				(x) =>
+					!noPdf.includes(x.set) &&
+					!(sheet && !imageFormats.length && !pdf && noSheet.includes(x.set)),
+			) ?? targets[0];
 		const id = sets.find((x) => x.name === t.set)?.cards[t.cards[0]] ?? "";
 		if (imageFormats.length) fileName = `${id}.${extensions[imageFormats[0]]}`;
-		else if (sheet) fileName = `${project}-${t.set}.png`;
+		else if (sheet)
+			fileName = `${project}-${t.set}.${extensions[s.sheetFormat ?? "png"]}`;
 		else if (s.scope === "card") fileName = `${id}.pdf`;
 		else fileName = `${project}-${t.set}.pdf`;
 	}
@@ -544,6 +814,8 @@ export function planExport(
 		noPdf,
 		sheet,
 		sheets,
+		noSheet,
+		sheetIssue,
 		cards,
 		files,
 		fileName,
@@ -725,25 +997,6 @@ export const formatMm = (mm: { w: number; h: number }) =>
 	`${round(mm.w, 1)} × ${round(mm.h, 1)} mm`;
 
 /**
- * Writes `dpi` into a JPEG's JFIF header (the browser's encoder leaves it
- * at 1:1 without units), so the image prints at the design's size. Files
- * without a JFIF header are left as they are.
- */
-export function setJpegDpi(jpeg: Uint8Array, dpi: number): Uint8Array {
-	const d = Math.round(dpi);
-	if (!(d > 0 && d <= 65535) || jpeg.length < 18) return jpeg;
-	const jfif = [0xff, 0xd8, 0xff, 0xe0];
-	if (jfif.some((b, i) => jpeg[i] !== b)) return jpeg;
-	if (String.fromCharCode(...jpeg.subarray(6, 11)) !== "JFIF\0") return jpeg;
-	jpeg[13] = 1; // dots per inch
-	jpeg[14] = d >> 8;
-	jpeg[15] = d & 0xff;
-	jpeg[16] = d >> 8;
-	jpeg[17] = d & 0xff;
-	return jpeg;
-}
-
-/**
  * True when a design's canvas has a bleed (crop marks "auto"): a number
  * above 0, or an expression (worked out only when rendering).
  */
@@ -784,8 +1037,9 @@ export async function canEncodeWebp(): Promise<boolean> {
 
 /**
  * Whether this browser writes true lossless WebP at quality 1 (Chrome and
- * Edge do; others write their highest lossy quality): a few pixels of noise
- * are written and read back.
+ * Edge do; others write their highest lossy quality, near-lossless): a few
+ * pixels of noise are written and read back. The dialog's quality 100 asks
+ * for quality 1.
  */
 export async function canEncodeLosslessWebp(): Promise<boolean> {
 	try {
@@ -854,7 +1108,10 @@ export type SampleRequest = {
 		| "jpegQuality"
 		| "jpegBackground"
 		| "webpQuality"
-		| "webpLossless"
+		| "webpBackground"
+		| "sheetFormat"
+		| "sheetQuality"
+		| "sheetBackground"
 		| "pdfVector"
 		| "cropMarks"
 	>;
@@ -913,25 +1170,35 @@ export function fallbackSample(
 		| "pngCompression"
 		| "jpegQuality"
 		| "webpQuality"
-		| "webpLossless"
 		| "pdfVector"
-	>,
+	> &
+		Partial<Pick<ExportSettings, "sheetFormat" | "sheetQuality">>,
 ): FormatSample {
 	const px = Math.max(1, w * h);
 	const png =
 		1.2 *
 		(s.pngDepth === 16 ? 1.9 : 1) *
 		(s.pngCompression === "fast" ? 1.3 : s.pngCompression === "smallest" ? 0.9 : 1);
-	const q = Math.max(0.01, Math.min(1, s.jpegQuality / 100));
-	const jpeg = 0.05 + 0.55 * q * q;
-	const wq = Math.max(0.01, Math.min(1, s.webpQuality / 100));
-	const webp = s.webpLossless ? 0.8 * png : 0.7 * (0.05 + 0.55 * wq * wq);
+	// Bytes per pixel of a JPEG or a WebP at quality `quality`; a WebP at 100 is lossless.
+	const lossy = (kind: "jpeg" | "webp", quality: number) => {
+		const q = Math.max(0.01, Math.min(1, quality / 100));
+		if (kind === "jpeg") return 0.05 + 0.55 * q * q;
+		return quality >= 100 ? 0.8 * 1.2 : 0.7 * (0.05 + 0.55 * q * q);
+	};
 	if (format === "svg") return { bytes: 30_000, w, h };
 	if (format === "pdf")
 		return s.pdfVector
 			? { bytes: 60_000, w, h, more: 80_000 }
 			: { bytes: Math.round(png * px), w, h, pixels: true };
-	const bpp = format === "jpeg" ? jpeg : format === "webp" ? webp : png;
+	const sheet = s.sheetFormat ?? "png";
+	const bpp =
+		format === "jpeg" || format === "webp"
+			? lossy(format, format === "jpeg" ? s.jpegQuality : s.webpQuality)
+			: format === "sheet" && sheet !== "png"
+				? lossy(sheet, s.sheetQuality ?? 90)
+				: format === "sheet"
+					? 1.2
+					: png;
 	return { bytes: Math.round(bpp * px), w, h };
 }
 
@@ -961,6 +1228,7 @@ export function estimateSizes(
 		for (const t of plan.targets) {
 			if (!sample || !known) break;
 			if (f === "pdf" && plan.noPdf.includes(t.set)) continue;
+			if (f === "sheet" && plan.noSheet.includes(t.set)) continue;
 			const size = outputs.find((o) => o.set === t.set)?.size;
 			const n = t.cards.length;
 			const px = sample.w * sample.h;

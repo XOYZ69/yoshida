@@ -3,7 +3,7 @@ title = "Builder: Card Data"
 description = "Edit the cards of a set as a form or a table, in JSON or CSV."
 +++
 
-The **Card data** tab edits the cards of the design's set, in JSON or CSV files. See [Card Data](@/docs/card-data.md) for the formats.
+The **Card data** tab edits the cards of the design's set, in JSON or CSV files. See [Card Data](@/docs/card-data.md) for the formats. With a component open on its own, it holds the component's preview values and size instead (see [Builder: Components](@/docs/builder-components.md#editing-a-component-on-its-own)).
 
 <img class="only-light" src="../images/editor-card-form-light.png" alt="The card form" width="1500" height="950">
 <img class="only-dark" src="../images/editor-card-form-dark.png" alt="The card form" width="1500" height="950">

@@ -25,6 +25,8 @@ Plus the [fields every layer has](@/docs/layers.md).
 | `box` | `{ x, y, w, h }`, number | required | Position and size |
 | `fit` | enum | `fill` | `fill` stretches, `contain` letterboxes inside the box, `cover` crops to fill the box |
 | `smoothing` | enum | `bilinear` | `nearest` or `bilinear` |
+| `tint` | color | none | Recolours the picture, see [Tint and currentColor](#tint-and-currentcolor) |
+| `tint_strength` | number | `1` | 0 to 1: how much of the tint |
 
 ## Supported formats
 
@@ -87,6 +89,21 @@ A hidden image (`"visible": false`, or an expression that is false for the card)
 ## Rounded corners and clipping
 
 `"radius": 24` clips the image to its box with rounded corners. `"clip"` clips it to a polygon, given as points like a [polygon layer](@/docs/layer-polygon.md): `"clip": [[0, 0], [400, 0], [400, 300], [0, 360]]`. In SVG and vector PDF output a clipped image stays pixels (at the `--scale` resolution). To clip with a real vector clip path, or to clip other layers and groups, use [`clip_to`](@/docs/layers.md#clip-to) with a shape layer.
+
+## Tint and `currentColor`
+
+`tint` recolours the image for each card, so one icon file serves every colour:
+
+```json
+{ "id": "icon", "type": "image", "src": "assets/icons/{kind}.svg", "box": { "x": 24, "y": 24, "w": 48, "h": 48 }, "tint": "kind_color" }
+```
+
+- **An SVG file that uses `currentColor`** (in a `fill`, `stroke`, `stop-color` or `style`, in any letter case): every `currentColor` becomes the tint, and the rest of the file keeps its colours. Only the tint's red, green and blue count; its alpha and `tint_strength` do not apply here (use `opacity`).
+- **Any other image** (PNG, JPEG, WebP, GIF, BMP, or an SVG without `currentColor`): every pixel takes the tint's colour and keeps its own alpha, so a black or white icon on a transparent background becomes a coloured one. `tint_strength` blends between the original colours (0) and the tint (1, the default); a tint with alpha blends by its alpha too.
+
+Without `tint` an image is drawn as it is. An SVG that uses `currentColor` without a `tint` draws it in grey.
+
+In SVG and vector PDF output a tinted image is embedded as pixels at the `--scale` resolution.
 
 ## Images from the web
 

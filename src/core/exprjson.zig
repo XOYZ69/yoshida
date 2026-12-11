@@ -148,6 +148,7 @@ pub fn writeCatalog(w: *Writer) Writer.Error!void {
         &.{"opacity"},          &.{"rotate"},          &.{"visible"},           &.{"fill"},
         &.{"radius"},           &.{"color"},           &.{"text"},              &.{"size"},
         &.{"line_spacing"},     &.{"wrap"},            &.{"max_lines"},         &.{"src"},
+        &.{"tracking"},
     };
     for (std.enums.values(expr.LayerKind), 0..) |kind, i| {
         if (i > 0) try w.writeAll(",");

@@ -1,7 +1,8 @@
 // Checks what the export dialog plans to write: file names, ZIP or single
 // file, the summary line, stored settings, the scale and size of each design
 // (by scale or by target dpi, within the pixel limit, with the trim size),
-// the JPEG dpi patch and the bleed test for crop marks.
+// the JPEG and WebP options (and the server fields they make) and the bleed
+// test for crop marks.
 //
 //   node --experimental-strip-types tests/export-plan.mjs
 import {
@@ -28,7 +29,6 @@ import {
 	planSummary,
 	scaleFits,
 	scaleFor,
-	setJpegDpi,
 	withCardSizes,
 } from "../src/lib/exportPlan.ts";
 
@@ -291,25 +291,6 @@ ok(
 		formatDpi(317.5) === "317.5",
 );
 
-const jfif = Uint8Array.from([
-	0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1,
-	0, 0,
-]);
-setJpegDpi(jfif, 600);
-ok(
-	"JPEG dpi is written to the JFIF header",
-	jfif[13] === 1 &&
-		jfif[14] * 256 + jfif[15] === 600 &&
-		jfif[16] * 256 + jfif[17] === 600,
-);
-const other = Uint8Array.from([
-	0xff, 0xd8, 0xff, 0xe1, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-]);
-ok(
-	"other JPEGs are left alone",
-	setJpegDpi(other.slice(), 300).every((b, i) => b === other[i]),
-);
-
 ok(
 	"bleed is found: above 0, or an expression",
 	designHasBleed('{"canvas":{"bleed":12}}') &&
@@ -356,6 +337,136 @@ ok(
 	);
 	const c = mod.cleanSettings({ sheetCols: 0, sheetRows: 250, formats: ["sheet", "nope"] });
 	ok("sheet: stored grid is kept within 1 to 100", c.sheetCols === 1 && c.sheetRows === 100 && c.formats.join() === "sheet" && mod.cleanSettings({}).sheetCols === 10 && mod.cleanSettings({}).sheetRows === 7 && mod.cleanGrid("x", 4) === 4 && mod.cleanGrid(2.6, 4) === 3);
+
+	// JPEG and WebP sheets: the names and limits of `--sheet --jpg` / `--webp`.
+	pl = plan({ sheetFormat: "jpeg" });
+	ok("sheet: a JPEG sheet is <project>-<set>.jpg", !pl.zip && pl.fileName === "game-a.jpg", pl.fileName);
+	pl = plan({ sheetFormat: "webp" });
+	ok("sheet: a WebP sheet is <project>-<set>.webp", !pl.zip && pl.fileName === "game-a.webp", pl.fileName);
+	ok(
+		"sheet: names with .jpg and .webp",
+		mod.sheetPath("a", 1, false, "jpeg") === "a.jpg" &&
+			mod.sheetPath("a", 3, true, "jpeg") === "a-3.jpg" &&
+			mod.sheetPath("a", 1, false, "webp") === "a.webp" &&
+			mod.sheetPath("a", 2, true, "png") === "a-2.png",
+	);
+	ok(
+		"sheet: a WebP sheet is at most 16383 px a side",
+		mod.sheetProblem({ w: 750, h: 1050 }, 20, 1, "webp") === "" &&
+			/the limit of WebP is 16383 px/.test(mod.sheetProblem({ w: 750, h: 1050 }, 22, 1, "webp")) &&
+			mod.sheetProblem({ w: 750, h: 1050 }, 22, 1, "jpeg") === "" &&
+			mod.WEBP_MAX_SIDE === 16383,
+	);
+	const d = mod.cleanSettings({});
+	ok(
+		"settings: PNG sheets, quality 90 and no background to start with",
+		d.sheetFormat === "png" && d.sheetQuality === 90 && d.sheetBackground === "" && d.webpQuality === 90 && d.webpBackground === "" && d.jpegBackground === "#ffffff" && !("webpLossless" in d),
+	);
+	const st = mod.cleanSettings({ sheetFormat: "gif", sheetQuality: 0, sheetBackground: "#ABCDEF", webpBackground: "blue", jpegBackground: "" });
+	ok(
+		"settings: a stored sheet format, quality and backgrounds are cleaned",
+		st.sheetFormat === "png" && st.sheetQuality === 1 && st.sheetBackground === "#abcdef" && st.webpBackground === "" && st.jpegBackground === "#ffffff",
+		JSON.stringify([st.sheetFormat, st.sheetQuality, st.sheetBackground, st.webpBackground, st.jpegBackground]),
+	);
+	ok(
+		"settings: a WebP sheet and a WebP background are kept",
+		mod.cleanSettings({ sheetFormat: "webp", webpBackground: "#102030" }).sheetFormat === "webp" &&
+			mod.cleanSettings({ webpBackground: "#102030" }).webpBackground === "#102030",
+	);
+	ok(
+		"settings: the old Lossless switch is WebP quality 100",
+		mod.cleanSettings({ webpLossless: true, webpQuality: 70 }).webpQuality === 100 &&
+			mod.cleanSettings({ webpLossless: false, webpQuality: 70 }).webpQuality === 70,
+	);
+	ok(
+		"colors: #rrggbb in lower case, or empty where allowed",
+		mod.cleanColor("#FFAA00", "#ffffff") === "#ffaa00" &&
+			mod.cleanColor("", "#ffffff") === "#ffffff" &&
+			mod.cleanColor("", "#ffffff", true) === "" &&
+			mod.cleanColor("#ffaa0080", "", true) === "" &&
+			mod.cleanColor(12, "#000000") === "#000000",
+	);
+}
+
+// JPEG and WebP options, and the fields of a server request (like --jpg,
+// --webp, --quality and --background).
+{
+	const mod = await import("../src/lib/exportPlan.ts");
+	const st = { ...defaultExportSettings, jpegQuality: 80, jpegBackground: "#000000", webpQuality: 100, webpBackground: "", sheetFormat: "jpeg", sheetQuality: 70, sheetBackground: "" };
+	const jpeg = mod.imageOptions(st, "jpeg");
+	ok("options: JPEG cards", jpeg.format === "jpeg" && jpeg.quality === 80 && jpeg.background === "#000000", JSON.stringify(jpeg));
+	ok("options: JPEG fields", JSON.stringify(mod.lossyFields(jpeg)) === '{"format":"jpg","quality":80,"background":"#000000"}', JSON.stringify(mod.lossyFields(jpeg)));
+	const webp = mod.imageOptions(st, "webp");
+	ok("options: WebP at 100 is lossless and keeps the transparency", mod.webpLossless(webp) && JSON.stringify(mod.lossyFields(webp)) === '{"format":"webp","quality":100}', JSON.stringify(mod.lossyFields(webp)));
+	ok("options: WebP below 100 is lossy", !mod.webpLossless(mod.imageOptions({ ...st, webpQuality: 99 }, "webp")));
+	ok("options: a WebP background is sent", mod.lossyFields(mod.imageOptions({ ...st, webpBackground: "#102030" }, "webp")).background === "#102030");
+	const sheet = mod.lossyFields(mod.imageOptions(st, "sheet"));
+	ok("options: a JPEG sheet without a background is drawn over white", JSON.stringify(sheet) === '{"format":"jpg","quality":70}', JSON.stringify(sheet));
+	ok("options: a PNG sheet has no quality", JSON.stringify(mod.lossyFields(mod.imageOptions({ ...st, sheetFormat: "png" }, "sheet"))) === '{"format":"png"}');
+	ok("options: a WebP sheet", JSON.stringify(mod.lossyFields(mod.imageOptions({ ...st, sheetFormat: "webp", sheetBackground: "#ffffff" }, "sheet"))) === '{"format":"webp","quality":70,"background":"#ffffff"}');
+	ok(
+		"options: typed values out of range are cleaned",
+		mod.imageOptions({ ...st, jpegQuality: 250, jpegBackground: "red" }, "jpeg").quality === 100 &&
+			mod.imageOptions({ ...st, jpegQuality: 250, jpegBackground: "red" }, "jpeg").background === "#ffffff" &&
+			mod.imageOptions({ ...st, sheetQuality: null }, "sheet").quality === 90,
+	);
+	const fbSheet = (f, q) => fallbackSample("sheet", 1000, 1000, { ...defaultExportSettings, sheetFormat: f, sheetQuality: q }).bytes;
+	ok("fallback: a JPEG sheet is smaller than a PNG sheet", fbSheet("jpeg", 90) < fbSheet("png", 90) && fbSheet("jpeg", 50) < fbSheet("jpeg", 90));
+	ok("fallback: a lossless WebP is larger than a lossy one", fallbackSample("webp", 100, 100, { ...defaultExportSettings, webpQuality: 100 }).bytes > fallbackSample("webp", 100, 100, { ...defaultExportSettings, webpQuality: 90 }).bytes);
+}
+
+// Sheets with a kept last cell (--sheet-last): blank, back or a card of the set.
+{
+	const mod = await import("../src/lib/exportPlan.ts");
+	const sets = [
+		{ name: "numbers", label: "Numbers", ok: true, cards: Array.from({ length: 40 }, (_, i) => `n${i}`), sheet: { cols: 10, rows: 7, last: "back" }, back: "back" },
+		{ name: "back", label: "Back", ok: true, cards: ["red", "blue"] },
+		{ name: "empty", label: "Empty", ok: true, cards: [] },
+		{ name: "broken", label: "Broken", ok: false, cards: ["x"] },
+	];
+	const plan = (over, current = "numbers", card = 0) =>
+		mod.planExport({ scope: "design", formats: ["sheet"], sheetCols: 10, sheetRows: 7, ...over }, "poker", sets, current, card);
+	let pl = plan({ sheetLast: "back", sheetBack: "back" });
+	ok("last: 40 cards and the back fit one 10 x 7 sheet", pl.sheets === 1 && pl.files === 1 && pl.fileName === "poker-numbers.png" && pl.sheetIssue === "", JSON.stringify(pl));
+	pl = plan({ sheetCols: 5, sheetRows: 2, sheetLast: "blank" });
+	ok("last: blank keeps a cell, 9 cards a sheet: 40 cards take five", pl.sheets === 5 && mod.planSummary(pl) === "5 Sheet files in poker-numbers.zip", mod.planSummary(pl));
+	pl = plan({ sheetCols: 5, sheetRows: 2 });
+	ok("last: none fills every cell: four sheets", pl.sheets === 4);
+	pl = plan({ sheetCols: 3, sheetRows: 3, sheetLast: "card:n0" });
+	ok("last: card:ID leaves the card out of the fronts: 39 on 8 a sheet", pl.sheets === 5 && pl.sheetIssue === "", JSON.stringify(pl.sheets));
+	ok("last: 1 x 1 with a kept cell is refused", /1 x 1/.test(plan({ sheetCols: 1, sheetRows: 1, sheetLast: "blank" }).sheetIssue));
+	ok("last: 1 x 1 without is fine", plan({ sheetCols: 1, sheetRows: 1 }).sheetIssue === "" && plan({ sheetCols: 1, sheetRows: 1 }).sheets === 40);
+	ok("last: back needs a back", /choose the back/.test(plan({ sheetLast: "back", sheetBack: "" }).sheetIssue));
+	ok("last: an unknown back set", /'nope' is not a design/.test(plan({ sheetLast: "back", sheetBack: "nope" }).sheetIssue));
+	ok("last: an unknown back card", /Back has no card 'green'/.test(plan({ sheetLast: "back", sheetBack: "back:green" }).sheetIssue));
+	ok("last: a back without cards", /Empty has no cards/.test(plan({ sheetLast: "back", sheetBack: "empty" }).sheetIssue));
+	ok("last: a back with errors", /Broken has errors/.test(plan({ sheetLast: "back", sheetBack: "broken" }).sheetIssue));
+	ok("last: an unknown card:ID", /Numbers has no card 'zz'/.test(plan({ sheetLast: "card:zz" }).sheetIssue));
+	ok("last: a known back card", plan({ sheetLast: "back", sheetBack: "back:blue" }).sheetIssue === "");
+	pl = plan({ scope: "all", sheetLast: "back", sheetBack: "back" });
+	ok("last: the back design gets no sheets of its own", pl.noSheet.join() === "back" && pl.sheets === 1 && pl.files === 1 && pl.fileName === "poker-numbers.png", JSON.stringify(pl));
+	pl = plan({ scope: "all", sheetLast: "back", sheetBack: "back" }, "back");
+	ok("last: every design from the back's view too", pl.noSheet.join() === "back" && pl.sheets === 1);
+	pl = plan({ sheetLast: "back", sheetBack: "back" }, "back");
+	ok("last: the back design alone is drawn", pl.noSheet.length === 0 && pl.sheets === 1);
+	pl = plan({ scope: "all", sheetLast: "card:n0" });
+	ok("last: card:ID in every design needs the card in each", /Back has no card 'n0'/.test(pl.sheetIssue), pl.sheetIssue);
+	ok("last: the card itself alone gives no sheet", plan({ scope: "card", sheetLast: "card:n0" }).sheets === 0);
+	ok("last: settings keep a valid last and back", mod.cleanSettings({ sheetLast: "card:a", sheetBack: " back:blue " }).sheetLast === "card:a" && mod.cleanSettings({ sheetBack: " back:blue " }).sheetBack === "back:blue" && mod.cleanSettings({ sheetLast: "card:" }).sheetLast === "none" && mod.cleanSettings({ sheetLast: "Back" }).sheetLast === "none" && mod.cleanSettings({}).sheetBack === "");
+	ok("sheetCount with a kept cell", mod.sheetCount(69, 10, 7, true) === 1 && mod.sheetCount(70, 10, 7, true) === 2 && mod.sheetCount(5, 1, 1, true) === 0 && mod.sheetCount(5, 1, 1) === 5);
+	ok("parseBack", JSON.stringify(mod.parseBack("back")) === '{"set":"back","card":""}' && JSON.stringify(mod.parseBack("back:a:b")) === '{"set":"back","card":"a:b"}' && mod.parseBack("") === null && mod.parseBack(":a") === null && mod.parseBack("a:") === null);
+	ok("resolveBack", JSON.stringify(mod.resolveBack("back", sets)) === '{"set":"back","card":0}' && JSON.stringify(mod.resolveBack("back:blue", sets)) === '{"set":"back","card":1}' && mod.resolveBack("back:green", sets) === null && mod.resolveBack("empty", sets) === null);
+	// The slots each sheet gets, as core/sheetplan.zig places them.
+	let sp = mod.planSheets([0, 1, 2, 3, 4], ["a", "b", "c", "d", "e"], 2, 2, "back");
+	ok("planSheets: back, three fronts a sheet, last cell 3", JSON.stringify(sp.sheets) === "[[0,1,2],[3,4]]" && sp.per === 3 && sp.lastSlot === 3 && sp.reserved === -1, JSON.stringify(sp));
+	sp = mod.planSheets([0, 1, 2, 3, 4], ["a", "b", "c", "d", "e"], 2, 2, "card:b");
+	ok("planSheets: card:ID is skipped and reserved", JSON.stringify(sp.sheets) === "[[0,2,3],[4]]" && sp.reserved === 1, JSON.stringify(sp));
+	sp = mod.planSheets([0, 1, 2, 3, 4], ["a", "b", "c", "d", "e"], 2, 2, "none");
+	ok("planSheets: none fills every cell", JSON.stringify(sp.sheets) === "[[0,1,2,3],[4]]");
+	sp = mod.planSheets([0, 1], ["a", "b"], 1, 1, "blank");
+	ok("planSheets: 1 x 1 with a kept cell has no room", sp.sheets.length === 0 && sp.per === 0);
+	const est = mod.estimateSizes(plan({ scope: "all", sheetLast: "back", sheetBack: "back" }), [{ set: "numbers", size: { w: 100, h: 100 } }, { set: "back", size: { w: 100, h: 100 } }], { sheet: { bytes: 1000, w: 100, h: 100 } });
+	ok("estimate: the back design's cards are not counted as sheets", est.perFormat.sheet === 40000, JSON.stringify(est));
 }
 
 // The side limit follows the server's canvas limit (YOSHIDA_MAX_CANVAS).

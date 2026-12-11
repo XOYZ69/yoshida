@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "name": "Tabletop Simulator dice",
+  "note": "Six-sided dice as Tabletop Simulator custom dice images: one 1024 x 1024 image per die, the faces laid out with a repeat grid.",
+  "sets": [
+    { "name": "dice", "design": "designs/d6.design.json", "cards": "cards/dice.cards.json" }
+  ]
+}

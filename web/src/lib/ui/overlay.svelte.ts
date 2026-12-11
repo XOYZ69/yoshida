@@ -13,6 +13,9 @@ export type DialogRequest =
 			placeholder?: string;
 			confirm: string;
 			validate?: (v: string) => string;
+			/** Check boxes under the field; the dialog sets `checked` when it is confirmed. */
+			checks?: DialogCheck[];
+			checksTitle?: string;
 			resolve: (v: string | null) => void;
 	  }
 	| {
@@ -25,6 +28,8 @@ export type DialogRequest =
 			danger: boolean;
 			resolve: (ok: boolean | "alt") => void;
 	  };
+
+export type DialogCheck = { label: string; detail?: string; checked: boolean };
 
 export type MenuItem =
 	| {
@@ -71,6 +76,8 @@ export function askText(opts: {
 	placeholder?: string;
 	confirm?: string;
 	validate?: (v: string) => string;
+	checks?: DialogCheck[];
+	checksTitle?: string;
 }): Promise<string | null> {
 	return new Promise((resolve) => {
 		overlay.dialog = {
@@ -81,6 +88,27 @@ export function askText(opts: {
 			resolve,
 		};
 	});
+}
+
+/**
+ * Asks for a line of text and a choice of check boxes. Resolves to the
+ * text and which boxes are checked, or null when cancelled.
+ */
+export function askTextChecks(opts: {
+	title: string;
+	message?: string;
+	value?: string;
+	placeholder?: string;
+	confirm?: string;
+	validate?: (v: string) => string;
+	checks: DialogCheck[];
+	checksTitle?: string;
+}): Promise<{ value: string; checked: boolean[] } | null> {
+	const checks = opts.checks.map((c) => ({ ...c }));
+	return askText({ ...opts, checks } as Parameters<typeof askText>[0]).then(
+		(value) =>
+			value === null ? null : { value, checked: checks.map((c) => c.checked) },
+	);
 }
 
 /** Asks a yes/no question. */

@@ -30,4 +30,14 @@ double ystb_round(double x);
 #define atan2f(y, x) ((float)ystb_atan2(y, x))
 #define fmodf(x, y) ((float)ystb_fmod(x, y))
 #define roundf(x) ((float)ystb_round(x))
+/* stb_image_write (frexp) and libwebp (log, log10, expf, logf). */
+double ystb_frexp(double x, int *e);
+double ystb_log(double x);
+double ystb_log10(double x);
+double ystb_exp(double x);
+#define frexp(x, e) ystb_frexp(x, e)
+#define log(x) ystb_log(x)
+#define log10(x) ystb_log10(x)
+#define logf(x) ((float)ystb_log(x))
+#define expf(x) ((float)ystb_exp(x))
 #endif

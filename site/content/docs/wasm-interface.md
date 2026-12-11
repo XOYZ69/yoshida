@@ -41,7 +41,32 @@ Returns `{ "version": "0.9.0", "format": 1, "channel": "" }`. `channel` is `"dev
 
 ### `check`
 
-Returns `{ "diagnostics": [...], "project": {...} }`. The project summary lists the sets with their designs, params, cards (a card that sets its own canvas has `"canvas": { "width"?, "height"?, "dpi"?, "bleed"? }` next to its `values`) and layers; it is written by `src/core/api.zig`, which the editor reads. A list param's `item` maps field names to a type name, or to `{ "type", "options", "default" }` for enum fields and fields with a default. Each diagnostic has the shape described in [Diagnostics](@/docs/diagnostics.md#json-shape).
+Returns `{ "diagnostics": [...], "project": {...}, "components": [...] }`. The project summary lists the sets with their designs, params, cards (a card that sets its own canvas has `"canvas": { "width"?, "height"?, "dpi"?, "bleed"? }` next to its `values`) and layers; it is written by `src/core/api.zig`, which the editor reads. Each set also has `sheet`, its [sheet](@/docs/project-layout-and-manifest.md#sheets-and-backs) in `yoshida.json` as `{ "cols", "rows", "last" }` (`last` is `"none"`, `"blank"`, `"back"` or `"card:ID"`), and `back`, its back card as written (`"SET"` or `"SET:ID"`); both are `null` when the set has none, and the editor's sheet export starts from them. A list param's `item` maps field names to a type name, or to `{ "type", "options", "default" }` for enum fields and fields with a default. Each diagnostic has the shape described in [Diagnostics](@/docs/diagnostics.md#json-shape).
+
+`components` lists every `*.component.json` file of the project, sorted by path:
+
+```json
+[{ "path": "components/pill.component.json", "name": "Pill", "ok": true,
+   "params": [{ "name": "label", "type": "text", "required": true }],
+   "functions": ["half"], "fonts": ["badge"] }]
+```
+
+`params` have the shape of a set's params (a param without a default is `"required": true`). `functions` and `fonts` are the names the file defines. `ok` is false when the component has errors on its own, usually because it uses names of the design that includes it; such a component can only be previewed inside a design. The diagnostics of these checks are not in `diagnostics`.
+
+### Components on their own
+
+A set name `component:<path>`, such as `"set": "component:components/pill.component.json"`, shows one component file alone. It works in `render`, `svg`, `scope`, `eval`, `check_cards`, `pdf`, `pdf_page`, `pdf_back` and `sheet_card`. The set has one card, `preview`, and the component's params are its params. The request may add:
+
+```json
+"component_preview": { "width": 600, "height": 600, "values": { "label": "Fire", "size": 30 } }
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `width`, `height` | `600` | Canvas size in pixels (1 to the canvas limit; other values use the default) |
+| `values` | none | Values of the params by name, as in a card of [JSON card data](@/docs/card-data.md); params left out get their defaults. Unknown names are ignored, a wrong value is error 2006 or 2002 |
+
+In this mode `path` of `scope` and `eval` is a JSON Pointer into the component file, and the `layout` of `render` lists the component's layers without the group that includes it (layers of components it includes have `component` set as usual). A file that is not there answers `{ "error": "unknown set" }`.
 
 ### `render`
 
@@ -53,10 +78,12 @@ Returns `{ "diagnostics": [...], "project": {...} }`. The project summary lists 
 | `now`     | none | UTC instant `YYYY-MM-DDTHH:MM:SSZ`: `render.now`. `render.date` and `render.time` are it shifted by the offset. Overrides `date`. An invalid value is ignored, so the render falls back to `date` at midnight |
 | `utc_offset` | project's | Hours from UTC, -14 to 14, replaces the project's `utc_offset`. Other values are ignored |
 | `preview` | `true`         | Missing or undecodable images become a placeholder and a warning                   |
-| `format`  | `"rgba"`       | `rgba` (raw 8-bit RGBA for a canvas), `png` or `png16`                             |
+| `format`  | `"rgba"`       | `rgba` (raw 8-bit RGBA for a canvas), `png`, `png16` or `jpg` (a JPEG file, the same as [`yoshida render --jpg`](@/docs/command-line.md#jpeg-and-webp) writes, with the dpi) |
 | `layout`  | `false`        | Also return the resolved bounds of every layer                                     |
 | `scale`   | `1`            | Bitmap pixels per canvas pixel. Below 1 a smaller preview render; above 1 a larger export. Each side of the bitmap must stay within 10000 pixels (else error 5001 and no image). Layout and expressions stay in canvas pixels |
 | `compression` | `"default"` | PNG deflate effort: `fast`, `default` or `smallest`. The pixels are the same      |
+| `quality` | `90`           | With `jpg`: a whole number from 1 to 100, like `--quality`. Anything else answers `{ "error": ... }` |
+| `background` | white       | With `jpg`: the opaque colour (`"#rrggbb"`) under transparent pixels, like `--background`. Anything else answers `{ "error": ... }` |
 
 The answer's JSON is:
 
@@ -90,9 +117,17 @@ Renders every card of the set into one PDF (the binary result) and returns `{ "p
 
 The same PDF can be built one page per request, so the page can show progress and stop between cards (the editor does this): `{ "op": "pdf_begin" }`, then `{ "op": "pdf_page", "set", "card", "date", "now", "crop_marks", "vector", "scale" }` per card (answers `{ "pages", "diagnostics" }`), then `{ "op": "pdf_finish" }` (the PDF as the binary result).
 
+### Sheets
+
+A [deck sheet](@/docs/command-line.md#sheets) is built one card per request: `{ "op": "sheet_begin", "cols": 10, "rows": 7 }` (1 to 100 each), then `{ "op": "sheet_card", "set", "card", "date", "now", "utc_offset", "scale" }` per card, then `{ "op": "sheet_finish" }`, which returns the sheet as a PNG (the binary result) and `{ "cards", "filled", "width", "height" }`. The cell size is the size of the first card placed.
+
+`sheet_finish` takes an optional `"format"`: `"png"` (the default), `"jpg"` (a JPEG file with `quality` and `background` as for `render`, the same as `--sheet --jpg` writes) or `"rgba"` (the raw 8-bit RGBA pixels, straight alpha, `width` x `height`). The module has no WebP encoder, which would make it much larger: the editor asks for `"rgba"` and makes a WebP sheet with the browser's encoder. Another format answers `{ "error": ... }`.
+
+`sheet_card` puts the card into the first free cell, counted left to right, top to bottom from 0. With `"slot": n` (0 to `cols x rows - 1`) it goes into cell `n` instead: that is how the back (a card of another set) or the reserved card of `last` goes into the last cell, `cols x rows - 1`. A slot that already holds a card is an error, and a card without a slot skips the cells that hold one, so no card is drawn over another. A `blank` last cell needs no request. The answer is `{ "cards", "filled", "full", "diagnostics" }`: `cards` counts the cards placed without a slot, `filled` the cells that hold a card, and `full` is true when every cell holds one (a card without a slot is then an error until `sheet_finish`). With a reserved last cell a sheet holds `cols x rows - 1` cards in order; the editor counts them and starts the next sheet itself (`core/sheetplan.zig` has the rules).
+
 ### `scope`
 
-What the expression field at `path` (a JSON Pointer into the set's design file, as in diagnostics) can use. A path that is not an expression or template field answers `{ "error": "no expression field at path" }`.
+What the expression field at `path` (a JSON Pointer into the set's design file, as in diagnostics) can use. The pointer goes on into the component a group includes: `/layers/2/layers/0/text` is the `text` of the first layer of the component that the third layer includes. Fields inside a component list its params under `locals`. A path that is not an expression or template field answers `{ "error": "no expression field at path" }`.
 
 ```json
 {

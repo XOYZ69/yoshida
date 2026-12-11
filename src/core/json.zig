@@ -383,21 +383,24 @@ pub fn resolve(root: *const Node, pointer: []const u8) ?*const Node {
     if (pointer[0] != '/') return null;
     var node = root;
     var it = std.mem.splitScalar(u8, pointer[1..], '/');
-    while (it.next()) |seg| {
-        node = switch (node.data) {
-            .array => |items| blk: {
-                const i = std.fmt.parseInt(usize, seg, 10) catch return null;
-                if (i >= items.len) return null;
-                break :blk &items[i];
-            },
-            .object => |fields| blk: {
-                for (fields) |*f| if (segmentIs(seg, f.key)) break :blk &f.value;
-                return null;
-            },
-            else => return null,
-        };
-    }
+    while (it.next()) |seg| node = child(node, seg) orelse return null;
     return node;
+}
+
+/// The value one escaped pointer segment names inside `node`.
+pub fn child(node: *const Node, seg: []const u8) ?*const Node {
+    return switch (node.data) {
+        .array => |items| blk: {
+            const i = std.fmt.parseInt(usize, seg, 10) catch return null;
+            if (i >= items.len) return null;
+            break :blk &items[i];
+        },
+        .object => |fields| blk: {
+            for (fields) |*f| if (segmentIs(seg, f.key)) break :blk &f.value;
+            return null;
+        },
+        else => null,
+    };
 }
 
 /// True when an escaped pointer segment (`~0` for `~`, `~1` for `/`) names `key`.
