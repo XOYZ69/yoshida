@@ -592,6 +592,9 @@ pub const Design = struct {
     icons_pos: u32 = 0,
     params: []const Param = &.{},
     layers: []const Layer = &.{},
+    /// Layer id to its first index in `layers`, filled when the design is
+    /// loaded; `findLayer` scans `layers` when it is empty.
+    layer_index: std.StringHashMapUnmanaged(u32) = .empty,
     symbols: []const expr.Symbol = &.{},
     consts: []const Const = &.{},
     const_symbols: []const expr.Symbol = &.{},
@@ -611,8 +614,18 @@ pub const Design = struct {
     }
 
     pub fn findLayer(d: *const Design, id: []const u8) ?usize {
+        if (d.layer_index.count() > 0) return if (d.layer_index.get(id)) |i| i else null;
         for (d.layers, 0..) |l, i| if (std.mem.eql(u8, l.id, id)) return i;
         return null;
+    }
+
+    /// Fills `layer_index`; the first layer with an id wins, as in a scan.
+    fn indexLayers(d: *Design, arena: Allocator) Allocator.Error!void {
+        try d.layer_index.ensureTotalCapacity(arena, @intCast(d.layers.len));
+        for (d.layers, 0..) |l, i| {
+            const gop = d.layer_index.getOrPutAssumeCapacity(l.id);
+            if (!gop.found_existing) gop.value_ptr.* = @intCast(i);
+        }
     }
 
     /// The file of icon `name`, or null when the design has no such icon.
@@ -1314,6 +1327,7 @@ pub fn loadOpts(arena: Allocator, diags: *diag.List, file: []const u8, text: []c
     if (root.get("layers")) |ln| {
         if (ln.data == .array) {
             d.layers = try loadLayers(&l, d, ln.data.array);
+            try d.indexLayers(arena);
         } else try l.err(1103, ln.pos, "layers must be an array, found {s}", .{ln.kindName()});
     } else try l.err(1102, root.pos, "the design needs \"layers\"", .{});
 

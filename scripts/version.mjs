@@ -36,6 +36,9 @@ const COPIES = [
 	{ file: 'site/content/docs/_index.md', re: /(covers version )(\S+)( of the tool)/, count: 1 },
 	{ file: 'site/content/docs/limits-and-versioning.md', re: /(implemented by yoshida \*\*)([^*]+)(\*\*)/, count: 1 },
 	{ file: 'site/content/docs/server-api.md', re: /(\t"version": ")([^"]*)(")/, count: 1 },
+	// makepkg rewrites pkgver= from pkgver() on every build; keeping it equal
+	// to web/package.json here means a local build leaves no diff.
+	{ file: 'desktop/packaging/arch/PKGBUILD', re: /^(pkgver=)([^\s#]+)( )/m, count: 1 },
 	{ file: 'site/content/docs/wasm-interface.md', re: /(\{ "version": ")([^"]*)(", "format")/, count: 1 },
 ];
 
