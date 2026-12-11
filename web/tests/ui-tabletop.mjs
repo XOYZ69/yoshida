@@ -1,8 +1,8 @@
 // End-to-end checks for the tabletop features of the editor: a path layer
 // from the Add bar (drawn, in a box or on the canvas), tracking on a text
 // layer, a repeat grid (columns, rows and cells, with col, row and cell in
-// the completion), an image tint, gradients the inspector shows but does not
-// edit (text, stroke, conic), and a sheet export whose last cell holds the
+// the completion), an image tint, gradients in the inspector's gradient
+// editor (text, stroke, conic), and a sheet export whose last cell holds the
 // back or stays empty.
 //
 //   npm run build && npx vite preview --port 4173 &
@@ -258,15 +258,20 @@ before = await sum();
 await setField("tint_strength", "0.5");
 ok("tint_strength blends", (await sum()) !== before && !/error/i.test(await status()), await status());
 
-// --- Gradients: shown, not edited, and kept by other edits.
+// --- Gradients: shown in the gradient editor and kept by other edits.
+/** A gradient as the editor shows it, in one line: "conic at 45°, 4 stops". */
+async function gradText(at) {
+	const box = p.locator(`${insp} [data-goto="${at}"]`);
+	if (!(await box.count())) return "";
+	const type = (await box.locator(`button[aria-label="${at} type"]`).innerText().catch(() => "")).trim();
+	const angle = box.locator('.field:not(.unset) .cm-content[aria-label="angle"]');
+	const deg = (await angle.count()) ? ` at ${(await angle.innerText()).trim()}°` : "";
+	const n = await box.locator("[role=listitem]").count();
+	return `${type}${deg}, ${n} stop${n === 1 ? "" : "s"}`;
+}
 await row("header").click();
 await settle();
-ok(
-	"a fill gradient is shown read-only",
-	/^linear/.test(
-		(await p.locator(`${insp} .gradient[data-goto="gradient"] .grad-text`).innerText().catch(() => "")),
-	),
-);
+ok("a fill gradient is shown in the editor", /^linear/.test(await gradText("gradient")), await gradText("gradient"));
 
 const design = {
 	format: 1,
@@ -323,8 +328,6 @@ await settle();
 ok("text and stroke gradients render without error", !/error/i.test(await status()), await status());
 await row("title").click();
 await settle();
-const gradText = (at) =>
-	p.locator(`${insp} .gradient[data-goto="${at}"] .grad-text`).innerText().catch(() => "");
 ok("a text gradient is shown", (await gradText("gradient")) === "conic at 45°, 2 stops", await gradText("gradient"));
 ok("a stroke gradient is shown", (await gradText("stroke.gradient")) === "linear, 2 stops", await gradText("stroke.gradient"));
 ok("the text's tracking is shown", (await field("tracking").innerText()) === "0.1");

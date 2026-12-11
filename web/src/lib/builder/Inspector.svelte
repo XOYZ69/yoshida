@@ -54,7 +54,17 @@ import type { CompletionContext } from "./complete";
 import { BARCODE_FORMATS, ignores, minWidth, quietZone } from "../barcode";
 import BarcodePicker from "./BarcodePicker.svelte";
 import ComponentArgs from "./ComponentArgs.svelte";
+import {
+	constShape,
+	constSummary,
+	constSymbol,
+	NEW_CONST_KINDS,
+	newConst as makeConst,
+	parseConstJson,
+} from "./consts";
 import Field from "./Field.svelte";
+import GradientEditor from "./GradientEditor.svelte";
+import GridColumns from "./GridColumns.svelte";
 import Scope from "./Scope.svelte";
 
 let {
@@ -350,16 +360,28 @@ const completion = $derived.by((): CompletionContext => {
 		if (typeof rep.item === "string") {
 			const each = String(rep.each ?? "");
 			const p = params.find(([n]) => n === each.trim())?.[1];
-			locals.push({
-				name: rep.item,
-				detail: `item of ${each}`,
-				fields: itemTypes(p?.item),
-				source,
-			});
+			const k = p
+				? null
+				: constShape(consts.find(([n]) => n === each.trim())?.[1]);
+			// The item of a typed list of plain values is that value.
+			if (k?.kind === "list" && k.bare)
+				locals.push({
+					name: rep.item,
+					detail: `item of ${each}`,
+					type: k.of,
+					source,
+				});
+			else
+				locals.push({
+					name: rep.item,
+					detail: `item of ${each}`,
+					fields: k?.kind === "list" ? k.fields : itemTypes(p?.item),
+					source,
+				});
 		}
 	}
 	return {
-		consts: consts.map(([name, v]) => ({ name, expr: String(v) })),
+		consts: consts.map(([name, v]) => constSymbol(name, v)),
 		functions: functions.map(([name, f]) => ({
 			name,
 			args: argsText(f.args),
@@ -596,14 +618,18 @@ const repeatCell = $derived(
 );
 const gridOrigins = ["top-left", "top-right", "bottom-left", "bottom-right"];
 
-/** The grid fields of a repeat, kept when the mode changes. */
+/** The grid fields and the index name of a repeat, kept when the mode changes. */
 function gridPart(r: Json | undefined): Obj {
 	const out: Obj = {};
 	if (!isObj(r)) return out;
-	for (const k of ["columns", "rows", "cell", "origin"])
+	for (const k of ["columns", "rows", "cell", "origin", "index"])
 		if (r[k] !== undefined) out[k] = r[k];
 	return out;
 }
+
+/** The item name of an each repeat, kept when the mode changes back to each. */
+const itemOf = (r: Json | undefined) =>
+	isObj(r) && typeof r.item === "string" ? r.item : "item";
 
 function setRepeat(mode: string) {
 	editLayer((l) => {
@@ -616,7 +642,7 @@ function setRepeat(mode: string) {
 		else
 			l.repeat = {
 				each: listParams[0] ?? "items",
-				item: "item",
+				item: itemOf(l.repeat),
 				index: "i",
 				...grid,
 			};
@@ -657,11 +683,43 @@ function setRepeatMode(mode: string) {
 		if (l)
 			l.repeat = {
 				each: name,
-				item: "item",
+				item: itemOf(l.repeat),
 				index: "i",
 				...gridPart(l.repeat),
 			};
 	});
+}
+
+// ------------------------------------------------------------ layout
+
+/** `layout.direction` of a group, "none" without a layout (docs: layer-group.md#layout-rows-and-columns). */
+const layoutDirection = $derived(
+	isObj(eff?.layout)
+		? (() => {
+				const d = (eff!.layout as Obj).direction;
+				return d === "column" || d === "grid" ? d : "row";
+			})()
+		: "none",
+);
+const layoutEnds = ["start", "center", "end"];
+
+/**
+ * Sets the direction. A grid starts with 2 columns; leaving the grid drops
+ * columns, w and row_gap (they belong to a grid only, error 1101 otherwise).
+ */
+function setLayout(dir: string) {
+	editLayer((l) => {
+		if (dir === "none") {
+			delete l.layout;
+			return;
+		}
+		const lay: Obj = isObj(l.layout) ? { ...(l.layout as Obj) } : {};
+		lay.direction = dir;
+		if (dir === "grid") {
+			if (lay.columns === undefined) lay.columns = 2;
+		} else for (const k of ["columns", "w", "row_gap"]) delete lay[k];
+		l.layout = lay;
+	}, "layout.direction");
 }
 
 // ------------------------------------------------------------ polygon points
@@ -814,20 +872,7 @@ function setViewBox(i: number, raw: string) {
 	}, `view_box.${i}`);
 }
 
-// ------------------------------------------------------------ gradients
-
-/**
- * A gradient in one line: "conic at 45°, 4 stops". Gradients have no
- * editor here: they are edited in the design file.
- */
-function gradientText(g: Json | undefined): string {
-	if (!isObj(g)) return "";
-	const type = typeof g.type === "string" ? g.type : "linear";
-	const n = Array.isArray(g.stops) ? g.stops.length : 0;
-	const angle =
-		type !== "radial" && g.angle !== undefined ? ` at ${g.angle}°` : "";
-	return `${type}${angle}, ${n} stop${n === 1 ? "" : "s"}`;
-}
+// ------------------------------------------------------------ dashes and coordinates
 
 /** `[12, 6]` ⇄ "12, 6". */
 function dashText(v: Json | undefined): string {
@@ -971,6 +1016,21 @@ function pickFont(v: unknown) {
 	else set(["font"], v as string | undefined);
 }
 let newConst = $state("");
+let newConstKind = $state("expr");
+/** The constant whose JSON is open for editing, its text and the parse error. */
+let constJson = $state<{ name: string; text: string; error: string } | null>(null);
+function commitConstJson() {
+	if (!constJson) return;
+	const r = parseConstJson(constJson.text);
+	if ("error" in r) {
+		constJson.error = r.error;
+		return;
+	}
+	const { name } = constJson;
+	// No undo key: each commit is its own undo step.
+	editDoc((d) => setPath(d, ["consts", name], r.value));
+	constJson = null;
+}
 let newFunction = $state("");
 </script>
 
@@ -1056,7 +1116,7 @@ let newFunction = $state("");
         {:else}
           <Field label="rows" kind="number" optional value={ownVal(['repeat', 'rows'])} fallback={effVal(['repeat', 'rows'])} placeholder="no limit" title="The most rows there is room for; iterations past the last cell are left out" bindings={numberParams} error={errorAt(['repeat', 'rows'])} path={pathOf(['repeat', 'rows'])} onchange={(v) => set(['repeat', 'rows'], v)} />
         {/if}
-        <Field label="origin" kind="enum" optional value={ownVal(['repeat', 'origin'])} fallback={String(effVal(['repeat', 'origin']) ?? 'top-left')} options={gridOrigins} title="The corner the first iteration sits in" error={errorAt(['repeat', 'origin'])} onchange={(v) => set(['repeat', 'origin'], v === 'top-left' ? undefined : v)} />
+        <Field label="origin" kind="enum" exprOk optional value={ownVal(['repeat', 'origin'])} fallback={String(effVal(['repeat', 'origin']) ?? 'top-left')} options={gridOrigins} title="The corner the first iteration sits in; or an expression that gives one" error={errorAt(['repeat', 'origin'])} path={pathOf(['repeat', 'origin'])} onchange={(v) => set(['repeat', 'origin'], v === 'top-left' ? undefined : v)} />
         <div class="field-like">
           <span class="lbl">cell</span>
           <input type="checkbox" aria-label="Cell size" title="Give the cells a size: adds the name cell, with cell.x, cell.y, cell.w and cell.h" checked={repeatCell} onchange={(e) => setCell(e.currentTarget.checked)} />
@@ -1079,16 +1139,52 @@ let newFunction = $state("");
 
 {/snippet}
 
-{#snippet gradientRow(at: string[], instead: string)}
-  {@const g = effVal(at)}
-  {#if g !== undefined}
-    <div class="field-like gradient" data-goto={at.join('.')}>
-      <span class="lbl">{at.join('.')}</span>
-      <span class="grad-text mono" title="Gradients are edited in the design file; {instead} is not used while one is set">{gradientText(g)}</span>
-      <button class="mini" title="Remove the gradient: {instead} is used again" aria-label="Remove {at.join('.')}" onclick={() => set(at, undefined)}>×</button>
+{#snippet layoutSection()}
+  {@const dir = layoutDirection}
+  <section data-goto="layout">
+    <h3>Layout</h3>
+    <div class="field-like">
+      <span class="lbl">direction</span>
+      <Select
+        value={dir}
+        label="Layout direction"
+        options={[
+          { value: 'none', label: 'none', detail: 'children keep their positions' },
+          { value: 'row', label: 'row', detail: 'left to right' },
+          { value: 'column', label: 'column', detail: 'top to bottom' },
+          { value: 'grid', label: 'grid', detail: 'in the cells of columns' },
+        ]}
+        onchange={setLayout} />
     </div>
-    {#if errorAt(at)}<div class="err">{errorAt(at)}</div>{/if}
-  {/if}
+    {#if dir === 'grid'}
+      <GridColumns value={effVal(['layout', 'columns'])} {numberParams} error={errorAt(['layout', 'columns'])} path={pathOf(['layout', 'columns'])} onchange={(v, key) => editLayer((l) => setPath(l, ['layout', 'columns'], v), key)} />
+      <Field label="w" kind="number" optional value={ownVal(['layout', 'w'])} fallback={effVal(['layout', 'w'])} placeholder="none: fr columns are auto" title="The width the fr columns share, after the other columns and the gaps" bindings={numberParams} error={errorAt(['layout', 'w'])} path={pathOf(['layout', 'w'])} onchange={(v) => set(['layout', 'w'], v)} />
+      <Field label="gap" kind="number" optional value={ownVal(['layout', 'gap'])} fallback={effVal(['layout', 'gap']) ?? 0} title="Space between columns" bindings={numberParams} error={errorAt(['layout', 'gap'])} path={pathOf(['layout', 'gap'])} onchange={(v) => set(['layout', 'gap'], v)} />
+      <Field label="row_gap" kind="number" optional value={ownVal(['layout', 'row_gap'])} fallback={effVal(['layout', 'row_gap']) ?? effVal(['layout', 'gap']) ?? 0} title="Space between rows; the same as gap when empty" bindings={numberParams} error={errorAt(['layout', 'row_gap'])} path={pathOf(['layout', 'row_gap'])} onchange={(v) => set(['layout', 'row_gap'], v)} />
+    {:else if dir !== 'none'}
+      <Field label="gap" kind="number" optional value={ownVal(['layout', 'gap'])} fallback={effVal(['layout', 'gap']) ?? 0} title="Space between children" bindings={numberParams} error={errorAt(['layout', 'gap'])} path={pathOf(['layout', 'gap'])} onchange={(v) => set(['layout', 'gap'], v)} />
+    {/if}
+    {#if dir !== 'none'}
+      <Field label="x" kind="number" optional value={ownVal(['layout', 'x'])} fallback={effVal(['layout', 'x']) ?? 0} title={dir === 'grid' ? "The grid's left edge, in the group's coordinates" : "Where the line goes, in the group's coordinates (after translate)"} bindings={numberParams} error={errorAt(['layout', 'x'])} path={pathOf(['layout', 'x'])} onchange={(v) => set(['layout', 'x'], v)} />
+      <Field label="y" kind="number" optional value={ownVal(['layout', 'y'])} fallback={effVal(['layout', 'y']) ?? 0} title={dir === 'grid' ? "The grid's top edge, in the group's coordinates" : "Where the line goes, in the group's coordinates (after translate)"} bindings={numberParams} error={errorAt(['layout', 'y'])} path={pathOf(['layout', 'y'])} onchange={(v) => set(['layout', 'y'], v)} />
+      <Field label="align" kind="enum" exprOk optional value={ownVal(['layout', 'align'])} fallback={String(effVal(['layout', 'align']) ?? 'start')} options={layoutEnds} title={dir === 'grid' ? 'Where a child sits across its cell: start (left), center or end (right)' : dir === 'row' ? 'start: the first child at x; center: the row centred on x; end: the row ends at x' : 'start: the first child at y; center: the column centred on y; end: the column ends at y'} error={errorAt(['layout', 'align'])} path={pathOf(['layout', 'align'])} onchange={(v) => set(['layout', 'align'], v)} />
+      <Field label="cross" kind="enum" exprOk optional value={ownVal(['layout', 'cross'])} fallback={String(effVal(['layout', 'cross']) ?? 'start')} options={layoutEnds} title={dir === 'grid' ? 'Where a child sits down its cell: start (top), center or end (bottom)' : dir === 'row' ? "Every child's top (start), middle (center) or bottom (end) at y" : "Every child's left (start), middle (center) or right (end) at x"} error={errorAt(['layout', 'cross'])} path={pathOf(['layout', 'cross'])} onchange={(v) => set(['layout', 'cross'], v)} />
+      <p class="hint">{dir === 'grid' ? 'The children fill the cells row by row, in the order of the layer list. A column is a width, auto (its widest child) or a share of w (1fr).' : `The children are placed ${dir === 'row' ? 'left to right' : 'top to bottom'}, measured by their bounds, in the order of the layer list.`} Their own positions are replaced; hidden children take no room and every iteration of a repeated child is one item.</p>
+    {/if}
+  </section>
+{/snippet}
+
+{#snippet gradientRow(at: string[], instead: string, color: Json | undefined)}
+  <GradientEditor
+    label={at.join('.')}
+    value={effVal(at)}
+    inherited={ownVal(at) === undefined && effVal(at) !== undefined}
+    {instead}
+    {color}
+    {numberParams}
+    error={errorAt(at)}
+    path={pathOf(at)}
+    onchange={(v, key) => editLayer((l) => setPath(l, at, v), key)} />
 {/snippet}
 
 {#snippet problemChip()}
@@ -1224,6 +1320,7 @@ let newFunction = $state("");
       <Field label="translate.y" kind="number" optional value={ownVal(['translate', 'y'])} fallback={0} bindings={numberParams} error={errorAt(['translate', 'y'])} path={pathOf(['translate', 'y'])} onchange={(v) => set(['translate', 'y'], v)} />
       <p class="hint">With a translate, the layers inside use coordinates relative to it, and moving the group on the canvas changes only the translate.</p>
     </section>
+    {@render layoutSection()}
     {@render repeatSection()}
     {@render effectsSection()}
   {:else if ids.length === 1 && id && own && eff}
@@ -1350,7 +1447,7 @@ let newFunction = $state("");
         </Field>
         <Field label="size" kind="number" optional value={ownVal(['size'])} fallback={effVal(['size']) ?? 16} bindings={numberParams} error={errorAt(['size'])} path={pathOf(['size'])} onchange={(v) => set(['size'], v)} />
         <Field label="color" kind="color" optional value={ownVal(['color'])} fallback={effVal(['color']) ?? '#000000FF'} bindings={colorParams} error={errorAt(['color'])} path={pathOf(['color'])} onchange={(v) => set(['color'], v)} />
-        {@render gradientRow(['gradient'], 'color')}
+        {@render gradientRow(['gradient'], 'color', effVal(['color']) ?? '#000000')}
         <Field label="align" kind="enum" optional value={ownVal(['align'])} fallback={String(effVal(['align']) ?? 'left')} options={['left', 'center', 'right', 'justify']} onchange={(v) => set(['align'], v)} />
         <Field label="bold" kind="bool" optional value={ownVal(['bold'])} fallback={effVal(['bold']) ?? false} bindings={boolParams} error={errorAt(['bold'])} path={pathOf(['bold'])} title="Draw the whole text bold: with font_bold, or with thickened letters without it" onchange={(v) => set(['bold'], v === false ? undefined : v)} />
         <Field label="italic" kind="bool" optional value={ownVal(['italic'])} fallback={effVal(['italic']) ?? false} bindings={boolParams} error={errorAt(['italic'])} path={pathOf(['italic'])} title="Draw the whole text italic: needs font_italic, without it the letters stay upright" onchange={(v) => set(['italic'], v === false ? undefined : v)} />
@@ -1458,7 +1555,10 @@ let newFunction = $state("");
           {/if}
         {/if}
         <Field label="fill" kind="color" optional value={ownVal(['fill'])} fallback={effVal(['fill']) ?? '#FFFFFFFF'} bindings={colorParams} error={errorAt(['fill'])} path={pathOf(['fill'])} onchange={(v) => set(['fill'], v)} />
-        {@render gradientRow(['gradient'], 'fill')}
+        {@render gradientRow(['gradient'], 'fill', effVal(['fill']) ?? '#FFFFFF')}
+        {#if type === 'path'}
+          <Field label="fill_rule" kind="enum" exprOk optional value={ownVal(['fill_rule'])} fallback={String(effVal(['fill_rule']) ?? 'nonzero')} options={[{ value: 'nonzero', label: 'nonzero', detail: 'direction decides holes' }, { value: 'evenodd', label: 'even-odd', detail: 'inner outlines are holes' }]} title="Which parts of overlapping outlines are filled: nonzero (an outline running the other way round is a hole) or even-odd (every outline inside another is a hole); or an expression that gives one" error={errorAt(['fill_rule'])} path={pathOf(['fill_rule'])} onchange={(v) => set(['fill_rule'], v === 'nonzero' ? undefined : v)} />
+        {/if}
         {#if type === 'rect'}
           <Field label="radius" kind="number" optional value={ownVal(['radius'])} fallback={effVal(['radius']) ?? 0} bindings={numberParams} error={errorAt(['radius'])} path={pathOf(['radius'])} onchange={(v) => set(['radius'], v)} />
         {/if}
@@ -1482,7 +1582,7 @@ let newFunction = $state("");
         {#if isObj(eff.stroke)}
           <Field label="stroke.color" kind="color" value={ownVal(['stroke', 'color']) ?? effVal(['stroke', 'color'])} bindings={colorParams} error={errorAt(['stroke', 'color'])} path={pathOf(['stroke', 'color'])} onchange={(v) => set(['stroke', 'color'], v)} />
           <Field label="stroke.width" kind="number" value={ownVal(['stroke', 'width']) ?? effVal(['stroke', 'width'])} bindings={numberParams} error={errorAt(['stroke', 'width'])} path={pathOf(['stroke', 'width'])} onchange={(v) => set(['stroke', 'width'], v)} />
-          {@render gradientRow(['stroke', 'gradient'], 'stroke.color')}
+          {@render gradientRow(['stroke', 'gradient'], 'stroke.color', effVal(['stroke', 'color']) ?? '#000000')}
           {#if type !== 'text'}
             <div class="field-like">
               <span class="lbl">stroke.dash</span>
@@ -1490,8 +1590,8 @@ let newFunction = $state("");
             </div>
             {#if errorAt(['stroke', 'dash'])}<div class="err">{errorAt(['stroke', 'dash'])}</div>{/if}
           {/if}
-          {#if type === 'polygon' && !isShape && effVal(['closed']) === false}
-            <Field label="stroke.arrow" kind="enum" optional value={ownVal(['stroke', 'arrow'])} fallback={String(effVal(['stroke', 'arrow']) ?? 'none')} options={['none', 'start', 'end', 'both']} title="Arrowheads at the ends of an open line" onchange={(v) => set(['stroke', 'arrow'], v === 'none' ? undefined : v)} />
+          {#if (type === 'polygon' && !isShape && effVal(['closed']) === false) || type === 'path'}
+            <Field label="stroke.arrow" kind="enum" optional value={ownVal(['stroke', 'arrow'])} fallback={String(effVal(['stroke', 'arrow']) ?? 'none')} options={['none', 'start', 'end', 'both']} title={type === 'path' ? 'Arrowheads at the ends of every open outline (one without Z)' : 'Arrowheads at the ends of an open line'} error={errorAt(['stroke', 'arrow'])} onchange={(v) => set(['stroke', 'arrow'], v === 'none' ? undefined : v)} />
           {/if}
         {/if}
       {/if}
@@ -1526,9 +1626,36 @@ let newFunction = $state("");
     </section>
     <section>
       <h3>Constants</h3>
-      {#each consts as [name, v]}
+      {#each consts as [name, v] (name)}
+        {@const shape = constShape(v)}
         <div class="const" data-goto="const:{name}">
-          <Field label={name} kind="expr" value={v} error={errorAt(['consts', name])} path={pathOf(['consts', name])} onchange={(x) => setDoc(['consts', name], x ?? 0)} />
+          {#if shape.kind === 'expr'}
+            <Field label={name} kind="expr" value={v} error={errorAt(['consts', name])} path={pathOf(['consts', name])} onchange={(x) => setDoc(['consts', name], x ?? 0)} />
+          {:else if shape.kind === 'scalar'}
+            <div class="typed">
+              <Field label={name} literal kind={shape.type === 'number' ? 'number' : shape.type === 'bool' ? 'bool' : shape.type === 'color' ? 'color' : 'text'} value={shape.value} title={shape.note ?? ''} error={errorAt(['consts', name])} onchange={(x) => setDoc(['consts', name, 'value'], x ?? (shape.type === 'text' ? '' : shape.type === 'number' ? 0 : shape.type === 'bool' ? false : '#000000'))} />
+              <span class="type-tag" title="A typed constant: its value is written as it is, not an expression">{shape.type}</span>
+            </div>
+          {:else}
+            <div class="typed-list">
+              <div class="field-like">
+                <span class="lbl" title={name}>{name}</span>
+                <span class="const-summary" title={shape.note ?? ''}>{constSummary(v)}</span>
+              </div>
+              {#if shape.note}<p class="hint const-note">{shape.note}</p>{/if}
+              {#if errorAt(['consts', name])}<div class="err">{errorAt(['consts', name])}</div>{/if}
+              {#if constJson?.name === name}
+                <textarea class="mono const-json" aria-label="{name} as JSON" rows="6" spellcheck="false" bind:value={constJson.text} onkeydown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) commitConstJson(); if (e.key === 'Escape') constJson = null; }}></textarea>
+                {#if constJson.error}<div class="err const-json-err">{constJson.error}</div>{/if}
+                <div class="row const-json-actions">
+                  <button class="mini" onclick={commitConstJson}>Apply</button>
+                  <button class="mini" onclick={() => (constJson = null)}>Cancel</button>
+                </div>
+              {:else}
+                <button class="mini const-edit" onclick={() => (constJson = { name, text: JSON.stringify(v, null, 2), error: '' })}>Edit as JSON</button>
+              {/if}
+            </div>
+          {/if}
           <button class="mini" title="Remove" onclick={() => editDoc((d) => {
             if (isObj(d.consts)) delete (d.consts as Obj)[name];
             if (isObj(d.consts) && !Object.keys(d.consts).length) delete d.consts;
@@ -1537,9 +1664,10 @@ let newFunction = $state("");
       {/each}
       <div class="row">
         <input class="mono" placeholder="name" bind:value={newConst} />
-        <button disabled={!identRe.test(newConst) || consts.some(([n]) => n === newConst)} onclick={() => { setDoc(['consts', newConst], 0); newConst = ''; }}>Add</button>
+        <Select value={newConstKind} label="Kind of new constant" options={NEW_CONST_KINDS} onchange={(v) => (newConstKind = String(v))} />
+        <button disabled={!identRe.test(newConst) || consts.some(([n]) => n === newConst)} onclick={() => { setDoc(['consts', newConst], makeConst(newConstKind)); newConst = ''; }}>Add</button>
       </div>
-      <p class="hint">A value every layer can use by name, such as a tile size. It can use params and the constants above it.</p>
+      <p class="hint">A value every layer can use by name, such as a tile size. An expression can use params and the constants above it; a typed constant (number, text, bool, color or a list of them) holds a value as it is.</p>
     </section>
     {/if}
     <section>
@@ -1684,15 +1812,6 @@ let newFunction = $state("");
   }
   .field-like > input[type='checkbox'] {
     justify-self: start;
-  }
-  .field-like.gradient {
-    grid-template-columns: 84px minmax(0, 1fr) auto;
-  }
-  .grad-text {
-    color: var(--muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .vb {
     display: flex;
@@ -1844,6 +1963,47 @@ let newFunction = $state("");
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 4px;
     align-items: center;
+  }
+  .typed {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px;
+    align-items: center;
+    min-width: 0;
+  }
+  .typed-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .type-tag {
+    font-size: 10px;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 0 4px;
+  }
+  .const-summary {
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .const-note {
+    padding-left: 92px;
+  }
+  .const-json {
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+  }
+  .const-json-err {
+    padding-left: 0;
+  }
+  .const-edit {
+    align-self: flex-start;
+    margin-left: 92px;
   }
   .points {
     display: flex;

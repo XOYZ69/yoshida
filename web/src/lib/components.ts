@@ -550,6 +550,23 @@ export function extractPlan(
 	}
 	const consts = isObj(design.consts) ? design.consts : {};
 	for (const [name, v] of Object.entries(consts)) {
+		// A typed number, text, bool or color constant is a param of that type
+		// (docs: expressions-constants-and-functions.md#typed-constants).
+		// Typed lists are left out.
+		if (isObj(v)) {
+			const t = v.type;
+			if (t !== "number" && t !== "text" && t !== "bool" && t !== "color") continue;
+			const decl: Obj = { type: t, default: clone(v.value) };
+			if (typeof v.note === "string") decl.note = v.note;
+			add({
+				name,
+				from: "const",
+				decl,
+				checked: false,
+				detail: `constant (${JSON.stringify(v.value)})`,
+			});
+			continue;
+		}
 		const type =
 			typeof v === "number"
 				? "number"

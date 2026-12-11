@@ -198,7 +198,7 @@ Written by the editor. The command line does not read it. An approval stays vali
 - `icons` (string | { name: string }): Icons for {icon:name} in text with markup: an object of name to path, or a path with '*' for the name
 - `import` ([string, ...]): Definitions files (*.defs.json) whose params, consts, functions and fonts this design takes. The design's own of the same name replace them.
 - `params` ({ name: param })
-- `consts` ({ name: [any, ...] }): Named values every layer can use
+- `consts` ({ name: [any, ...] | typed_const }): Named values every layer can use
 - `functions` ({ name: { args, expr, note } }): Named formulas with arguments
   - `args` ({ name: "number" | "text" | "bool" | "color" } | [string, ...]): The arguments in call order: an object of name to type (number, text, bool or color), or an array of names, each a number
   - `expr` (string, required): The expression; sees its arguments, params, constants and earlier functions
@@ -519,13 +519,15 @@ Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.
 ### `path`
 
 - `d` (string): SVG path data (M, L, H, V, C, S, Q, T, A, Z; lower case: relative) with {expression} placeholders. Without a box: canvas coordinates
+- `fit` ("contain" | "fill" | "cover" | "none" | string): With a box: contain (default), fill, cover or none, or an expression that gives one
+- `view_box` ([number|expr, ...]): With a box: the frame [x, y, w, h] in path coordinates mapped into the box (default: the path's own bounds)
 - `fill` (color|expr)
-- `stroke` ({ color, width, dash, fit, view_box, gradient })
+- `fill_rule` ("nonzero" | "evenodd" | string): What is inside the outlines: nonzero (default; an outline running the other way is a hole) or evenodd (every outline inside another one is a hole), or an expression that gives one
+- `stroke` ({ color, width, dash, arrow, gradient })
   - `color` (color|expr)
   - `width` (number|expr)
   - `dash` ([number|expr, ...]): Dash pattern in pixels: on, off, ...
-  - `fit` ("contain" | "fill" | "cover" | "none" | string): With a box: contain (default), fill, cover or none, or an expression that gives one
-  - `view_box` ([number|expr, ...]): With a box: the frame [x, y, w, h] in path coordinates mapped into the box (default: the path's own bounds)
+  - `arrow` ("none" | "start" | "end" | "both"): Arrowheads at the ends of every open outline (closed ones get none)
   - `gradient` ({ type, angle, stops }): Stroke blended between colors across the layer (instead of color)
     - `type` ("linear" | "radial" | "conic")
     - `angle` (number|expr): Linear: direction in degrees clockwise, 0 from left to right. Conic: start direction in degrees clockwise from the top
@@ -681,9 +683,9 @@ Fields such as a text layer's `text` and an image's `src` are templates, not exp
 Reported as `file:line:column: severity[code]: message`; `yoshida check --format json` gives them as JSON. Codes are stable.
 
 - 1001 error: JSON syntax error
-- 1101 error: Unknown field (also: `id_prefix` or `args` on a group without `include`; `rows`, `cell` or `origin` in a `repeat` without `columns`; `columns`, `w` or `row_gap` in a `layout` that is not a grid)
+- 1101 error: Unknown field (also: `id_prefix` or `args` on a group without `include`; `rows`, `cell` or `origin` in a `repeat` without `columns`; `columns`, `w` or `row_gap` in a `layout` that is not a grid; `item` on a typed constant that is not a list)
 - 1102 error: Missing required field (also: a CSV file that no set uses is a *warning* with this code)
-- 1103 error: Wrong JSON type for the field's kind, or a word that is not one of an enum's options
+- 1103 error: Wrong JSON type for the field's kind, or a word that is not one of an enum's options (also: a typed constant whose value, or an item of it, does not have the declared type, or an unknown constant or item type)
 - 1104 error: `format` missing
 - 1105 error: Unsupported `format` version
 - 1106 error: Param, constant or function name is invalid, is a reserved word, or collides with another param, constant or function name
