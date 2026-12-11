@@ -16,8 +16,9 @@ description = "Draw a layer once per item, for example a row of stars or one lin
 | `each` | expression yielding a list | Iterate over the list |
 | `index` | ident | Name for the 0-based index. Default `i` |
 | `item` | ident | Name for the current list item. Only with `each` |
+| `columns`, `rows`, `cell`, `origin` | | Lay the iterations out in a grid, see [Grids](#grids) |
 
-Exactly one of `count` and `each` must be given (error 1111). `item` without `each` is error 1101.
+Exactly one of `count` and `each` must be given (error 1111); a [grid](#grids) may give `columns` and `rows` instead. `item` without `each` is error 1101.
 
 ## Example: a row of stars
 
@@ -53,6 +54,56 @@ A card with `level` 3 gets three stars, centred as a row.
 ```
 
 `s.name` reads a field of the current item, see [Params](@/docs/params.md#lists).
+
+## Grids
+
+With `columns`, the iterations fill a grid row by row, and the layer sees two more names: `col` and `row`, the cell of the iteration counted from 0 at the top left. With `cell`, it also sees `cell`, the cell's place and size.
+
+```json
+"repeat": { "count": 6, "columns": 3, "cell": { "w": 300, "h": 300, "gap": 10 } }
+```
+
+| Field | Kind | Meaning |
+| --- | --- | --- |
+| `columns` | number | Cells per row. Rounded down; below 1 is error 3114 when the card is drawn |
+| `rows` | number | Without `count` and `each`: the number of rows, and the layer is drawn once per cell (`columns` x `rows` times). With them: the most rows there is room for; iterations past the last cell are left out (warning 3215) |
+| `cell` | object | `w` and `h`: the size of a cell; `gap`: space between columns (default 0); `row_gap`: space between rows (default `gap`) |
+| `origin` | `top-left`, `top-right`, `bottom-left`, `bottom-right` | The corner iteration 0 sits in. Default `top-left`. May be an expression that gives one of the words |
+
+`cell` is an item with four fields: `cell.x` is `col * (cell.w + gap)`, `cell.y` is `row * (cell.h + row_gap)`, `cell.w` and `cell.h` are the size. They are measured from the grid's corner, so the layer adds its own start:
+
+```json
+{
+  "id": "slot",
+  "type": "rect",
+  "repeat": { "each": "items", "item": "it", "columns": 4, "cell": { "w": 120, "h": 80, "gap": 8 } },
+  "box": { "x": "60 + cell.x", "y": "300 + cell.y", "w": "cell.w", "h": "cell.h" }
+}
+```
+
+Nothing is placed by itself: the fields of the layer decide where it goes. A repeated [group](@/docs/layer-group.md#repeat) puts everything in a cell with `translate`:
+
+```json
+{
+  "id": "face",
+  "type": "group",
+  "repeat": { "count": 6, "index": "f", "columns": 3, "cell": { "w": "side", "h": "side" } },
+  "translate": { "x": "cell.x", "y": "canvas.h / 3 + cell.y" },
+  "rotate": "f + 1 in [4, 6] ? 180 : 0",
+  "layers": [
+    { "id": "face_bg", "type": "rect", "box": { "x": 0, "y": 0, "w": "cell.w", "h": "cell.h" }, "fill": "body" }
+  ]
+}
+```
+
+A group turns around the centre of its bounds, so a group that fills its cell with a background turns in place. The [dice example](@/docs/examples.md#tabletop-simulator-dice) draws a die net this way.
+
+- `col` and `row` are always counted from the top left, whatever the `origin`: with `bottom-right`, iteration 0 has the highest `col` and `row`.
+- Without `rows`, the grid has as many rows as the iterations need.
+- `columns`, `rows`, `cell` and `origin` are evaluated like `count`: they see params, constants and the loop names of the groups around the layer, not the layer's own.
+- `rows`, `cell` or `origin` without `columns` is error 1101. `cell` without `w` or `h` is error 1102. Using `cell` in a grid without `cell` is error 3002.
+- A grid inside a repeated group that is a grid too hides the outer `col`, `row` and `cell`, like nested `i`. Give the outer group an `index` and keep what it needs in it, or read the outer cell before the names are hidden (for example in the group's `translate`).
+- To place the children of one group in a grid by their sizes instead, use a [grid layout](@/docs/layer-group.md#layout-grid).
 
 ## Rules
 

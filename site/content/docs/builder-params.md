@@ -20,7 +20,8 @@ The **Params** tab edits the design's [params](@/docs/params.md).
 - **Drag** a param to reorder the file (that order is the card form's order), or into another group.
 - **Add** a param with the name box and type menu at the bottom; **rename**, **retype** and **delete** existing ones.
 - Edit label, note, group, default, required, min/max, max_length and the item fields of list params.
-- Renaming a param updates every layer field and every card file of the design in one undo step.
+- Renaming a param updates every layer field and every card file of the design in one undo step. A component that declares a param of the same name keeps its own: its layers are left alone, and only the `args` of the group that includes it are updated.
+- With a component open on its own, the tab edits the component's params. A param without a default is required: every include must give it. Renaming one also renames the arg in every group that includes the component. See [Builder: Components](@/docs/builder-components.md).
 
 ## Enum options
 

@@ -29,6 +29,7 @@ export const icons = {
 		"M8 3.5c3 0 5.5 2 5.5 4.5S11 12.5 8 12.5 2.5 10.5 2.5 8 5 3.5 8 3.5Z",
 	text: "M3.5 4h9M8 4v9M6.25 13h3.5",
 	polygon: "M8 2.75l5.5 9.75h-11z",
+	path: "M2.5 12.5C5 3 11 13 13.5 3.5",
 	qr: "M2.5 2.5h4v4h-4zM9.5 2.5h4v4h-4zM2.5 9.5h4v4h-4zM9.5 9.5h1.5v1.5H9.5zM12 12h1.5v1.5H12zM12 9.5h1.5M9.5 12h1.5v1.5",
 	barcode:
 		"M2.5 3v10M4.5 3v10M6 3v10M8.5 3v10M10 3v10M12 3v10M13.5 3v10",
@@ -100,6 +101,7 @@ const layerIcons: Record<string, IconName> = {
 	rect: "rect",
 	ellipse: "ellipse",
 	polygon: "polygon",
+	path: "path",
 	text: "text",
 	image: "image",
 	qr: "qr",

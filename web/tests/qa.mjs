@@ -50,6 +50,10 @@ const inc = new Map(files).set("designs/a.design.json", bytes('{"layers":[{"incl
 const incPrint = designFingerprint(inc, "designs/a.design.json").print;
 ok("an included component counts", incPrint !== designFingerprint(new Map(inc).set("components/r.component.json", bytes('{"r":2}')), "designs/a.design.json").print);
 ok("a component that is not included does not", inputs === inputs && designFingerprint(new Map(files).set("components/r.component.json", bytes('{"r":9}')), "designs/a.design.json").print === inputs.print);
+const imp = new Map(files).set("designs/a.design.json", bytes('{"import":["shared/f.defs.json","shared/p.defs.json"]}')).set("shared/f.defs.json", bytes('{"functions":{"h":{"expr":"1"}}}')).set("shared/p.defs.json", bytes('{"params":{"a":{"type":"text"}}}'));
+const impPrint = designFingerprint(imp, "designs/a.design.json").print;
+ok("an import with functions or fonts counts", impPrint !== designFingerprint(new Map(imp).set("shared/f.defs.json", bytes('{"functions":{"h":{"expr":"2"}}}')), "designs/a.design.json").print);
+ok("an import with only params and constants does not", impPrint === designFingerprint(new Map(imp).set("shared/p.defs.json", bytes('{"params":{"b":{"type":"text"}}}')), "designs/a.design.json").print);
 const edited = new Map(files).set("designs/a.design.json", bytes('{"name":"B"}'));
 ok("a design edit changes the hash", h !== cardHash(card, designFingerprint(edited, "designs/a.design.json")));
 const img = new Map(files).set("assets/x.png", bytes("other"));

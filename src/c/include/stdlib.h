@@ -5,7 +5,9 @@
 void *ystb_malloc(size_t size);
 void *ystb_realloc(void *ptr, size_t size);
 void ystb_free(void *ptr);
+void *ystb_calloc(size_t n, size_t size);
 #define malloc ystb_malloc
+#define calloc ystb_calloc
 #define realloc ystb_realloc
 #define free ystb_free
 static inline int ystb_abs(int x) { return x < 0 ? -x : x; }

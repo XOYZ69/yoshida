@@ -12,6 +12,8 @@ const Value = value.Value;
 const Type = value.Type;
 const LayerKind = expr.LayerKind;
 const project = @import("project.zig");
+const pathdata = @import("pathdata.zig");
+const vector = @import("vector.zig");
 
 /// A compiled number, bool or color field.
 pub const Prop = struct {
@@ -105,6 +107,11 @@ pub fn EnumOrExpr(comptime E: type) type {
 pub const Side = enum { top, bottom, left, right };
 pub const Align = enum { left, center, right, justify };
 pub const Fit = enum { fill, contain, cover };
+/// How a path layer's frame (`view_box`, or the path's bounds) is mapped
+/// into its `box`.
+pub const PathFit = enum { contain, fill, cover, none };
+/// How a path layer decides what is inside its outlines.
+pub const FillRule = enum { nonzero, evenodd };
 pub const Smoothing = enum { nearest, bilinear };
 /// Error correction level of a QR code layer.
 pub const QrLevel = enum { low, medium, quartile, high };
@@ -139,6 +146,85 @@ pub const Repeat = struct {
     each: ?Prop = null,
     index_name: []const u8 = "i",
     item_name: ?[]const u8 = null,
+    /// `columns`: the iterations fill a grid, row by row.
+    grid: ?RepeatGrid = null,
+};
+
+/// The corner of a repeat grid that iteration 0 sits in.
+pub const GridOrigin = enum { @"top-left", @"top-right", @"bottom-left", @"bottom-right" };
+
+/// The tracks of a grid layout's `columns` list: numbers and expressions
+/// are widths, "auto" fits the widest child, "<n>fr" shares what is left.
+fn gridTracks(l: *Loader, v: *const Node, scope: *const expr.Scope) Allocator.Error![]const Track {
+    const hint = "a track is a width, \"auto\" or a share such as \"1fr\"";
+    if (v.data.array.len == 0) {
+        try l.errHint(1103, v.pos, "layout columns is an empty list", hint);
+        return &.{};
+    }
+    var out: std.ArrayList(Track) = .empty;
+    for (v.data.array) |*t| {
+        switch (t.data) {
+            .number => if (try l.prop(t, .number, scope)) |p| try out.append(l.arena, .{ .fixed = p }),
+            .string => |str| {
+                if (std.mem.eql(u8, str, "auto")) {
+                    try out.append(l.arena, .auto);
+                } else if (frShare(str)) |n| {
+                    try out.append(l.arena, .{ .fr = n });
+                } else if (looksLikeFr(str)) {
+                    try l.errHint(1103, t.pos, try std.fmt.allocPrint(l.arena, "'{s}' is not a grid track", .{str}), hint);
+                } else if (try l.prop(t, .number, scope)) |p| try out.append(l.arena, .{ .fixed = p });
+            },
+            else => try l.errHint(1103, t.pos, "a grid track is a number or a string", hint),
+        }
+    }
+    return out.items;
+}
+
+/// A string meant as an `fr` share that is not a valid one ("fr", "0fr",
+/// "2 fr", "1.2.3fr"), rather than an expression.
+fn looksLikeFr(s: []const u8) bool {
+    if (!std.mem.endsWith(u8, s, "fr")) return false;
+    for (s[0 .. s.len - 2]) |ch| if (!(std.ascii.isDigit(ch) or ch == '.' or ch == ' ' or ch == '-')) return false;
+    return true;
+}
+
+/// "2fr", "0.5fr": the share; null for anything else.
+fn frShare(s: []const u8) ?f64 {
+    if (!std.mem.endsWith(u8, s, "fr")) return null;
+    const n = s[0 .. s.len - 2];
+    if (n.len == 0 or !std.ascii.isDigit(n[0]) or !std.ascii.isDigit(n[n.len - 1])) return null;
+    var dots: usize = 0;
+    for (n) |ch| {
+        if (ch == '.') dots += 1 else if (!std.ascii.isDigit(ch)) return null;
+    }
+    if (dots > 1) return null;
+    const x = std.fmt.parseFloat(f64, n) catch return null;
+    return if (x > 0) x else null;
+}
+
+/// `repeat.columns` and the fields that go with it. The layer sees `col`
+/// and `row` (and `cell` when `cell` is given) per iteration.
+pub const RepeatGrid = struct {
+    columns: Prop,
+    /// Without count or each: the number of rows; with them: the most
+    /// rows there are room for.
+    rows: ?Prop = null,
+    /// `cell`: the size of one cell and the space between cells.
+    cell_w: ?Prop = null,
+    cell_h: ?Prop = null,
+    gap: ?Prop = null,
+    row_gap: ?Prop = null,
+    origin: GridOrigin = .@"top-left",
+    origin_expr: ?Prop = null,
+    /// `cell` is given: the layer sees the `cell` name.
+    cell: bool = false,
+};
+
+/// The fields of the `cell` name of a repeat grid. One shared definition,
+/// so every `cell` has the same type.
+pub const cell_def: value.ItemDef = .{
+    .names = &.{ "x", "y", "w", "h" },
+    .types = &.{ .number, .number, .number, .number },
 };
 
 pub const Box = struct {
@@ -170,12 +256,14 @@ pub const PointSpec = union(enum) {
 
 pub const Arrow = enum { none, start, end, both };
 
-pub const GradientKind = enum { linear, radial };
+pub const GradientKind = enum { linear, radial, conic };
 
-/// A fill that blends colors across the layer's bounds (`gradient`).
+/// A fill that blends colors across the layer's bounds (`gradient`): a
+/// shape's or a text's fill, or a stroke (`stroke.gradient`).
 pub const Gradient = struct {
     kind: GradientKind = .linear,
     /// Linear: direction in degrees clockwise, 0 from left to right.
+    /// Conic: start direction in degrees clockwise from the top.
     angle: ?Prop = null,
     stops: []const Stop,
 
@@ -184,26 +272,45 @@ pub const Gradient = struct {
     pub const Stop = struct { color: Prop, at: ?Prop = null };
 };
 
-pub const Direction = enum { row, column };
+pub const Direction = enum { row, column, grid };
+
+/// One column of a grid layout: a width, the widest child in the column
+/// (`auto`), or a share of the width that is left (`<n>fr`).
+pub const Track = union(enum) {
+    fixed: Prop,
+    auto,
+    fr: f64,
+};
 pub const LayoutAlign = enum { start, center, end };
 
 /// A group that places its children one after another (`layout`): along
-/// x for a row, along y for a column, `gap` apart. The children's own
-/// positions are replaced; only their sizes count.
+/// x for a row, along y for a column, `gap` apart, or in the cells of a
+/// grid, row by row. The children's own positions are replaced; only their
+/// sizes count.
 pub const Flow = struct {
     direction: Direction = .row,
     gap: ?Prop = null,
     /// Where the line of children starts (`align` start), is centred
-    /// (center) or ends (end), in the group's coordinates.
+    /// (center) or ends (end), in the group's coordinates. Grid: its
+    /// top-left corner.
     x: ?Prop = null,
     y: ?Prop = null,
     /// Along the line: which end of it sits at x (row) or y (column).
+    /// Grid: where a child sits across its cell.
     alignment: LayoutAlign = .start,
     alignment_expr: ?Prop = null,
     /// Across the line: which side of every child sits at y (row) or x
-    /// (column).
+    /// (column). Grid: where a child sits down its cell.
     cross: LayoutAlign = .start,
     cross_expr: ?Prop = null,
+    /// Grid: the columns as a list of tracks, or (`columns_n`) as a
+    /// number of equal columns.
+    tracks: []const Track = &.{},
+    columns_n: ?Prop = null,
+    /// Grid: the width `fr` columns share (`w`).
+    width: ?Prop = null,
+    /// Grid: space between rows (default: `gap`).
+    row_gap: ?Prop = null,
 
     pub fn fraction(a: LayoutAlign) f64 {
         return switch (a) {
@@ -219,8 +326,10 @@ pub const Stroke = struct {
     width: Prop,
     /// Dash pattern: on, off, on, off... in pixels.
     dash: []const Prop = &.{},
-    /// Arrowheads on open polygons.
+    /// Arrowheads on open polygons and the open outlines of a path.
     arrow: Arrow = .none,
+    /// Paints the stroke with a gradient instead of `color`.
+    gradient: ?Gradient = null,
 };
 
 /// Part of an ellipse: degrees clockwise from the top.
@@ -260,12 +369,20 @@ pub const Layer = struct {
     flow: ?Flow = null,
     /// Groups: the component file the layers inside come from.
     include: ?[]const u8 = null,
+    /// Include groups: the values of the component's params, which the
+    /// layers inside see as names.
+    args: []const Arg = &.{},
     /// Text: layers with the same name use the smallest auto-shrunk size
     /// of all of them (and of all their iterations).
     shrink_group: ?[]const u8 = null,
     /// Text: `<b>`, `<i>` and `{icon:name}` in the text are markup.
     markup: bool = false,
-    /// Text with markup: fonts for bold, italic and bold italic runs.
+    /// Text: the whole text is bold or italic (per card). With markup these
+    /// are the base style the tags add to.
+    bold: ?Prop = null,
+    italic: ?Prop = null,
+    /// Text with markup, `bold` or `italic`: fonts for bold, italic and bold
+    /// italic runs.
     font_bold: ?[]const u8 = null,
     font_italic: ?[]const u8 = null,
     font_bold_italic: ?[]const u8 = null,
@@ -281,19 +398,19 @@ pub const Layer = struct {
     anchor_expr: ?Prop = null,
     repeat: ?Repeat = null,
     effects: []const Effect = &.{},
-    /// Every layer and group: the id of a rect, ellipse or polygon layer
+    /// Every layer and group: the id of a rect, ellipse, polygon or path layer
     /// whose shape clips this layer; nothing outside the shape is drawn
     /// [1116, 3002, 3005]. `clip_pos` is where the id is written.
     clip_to: ?[]const u8 = null,
     clip_pos: u32 = 0,
     /// Index of `clip_to` in `Design.layers`, set once every layer is compiled.
     clip_layer: ?usize = null,
-    // rect, ellipse, image
+    // rect, ellipse, image; path (optional)
     box: ?Box = null,
     // rect, ellipse, polygon
     fill: ?Prop = null,
     stroke: ?Stroke = null,
-    // rect, ellipse, polygon
+    // rect, ellipse, polygon; text (replaces `color`)
     gradient: ?Gradient = null,
     // rect; image (clips the image to a rounded box)
     radius: ?Prop = null,
@@ -324,6 +441,8 @@ pub const Layer = struct {
     /// Squeeze sideways: the narrowest horizontal scale (0 to 1) the glyphs
     /// may get so a line fits `max_width`, tried before the size shrinks.
     min_squeeze: ?Prop = null,
+    /// Letter spacing in ems, added between code points (may be negative).
+    tracking: ?Prop = null,
     // qr and barcode (also use text, color, fill and box)
     margin: ?Prop = null,
     // barcode only; `font`, `size` and `align` shape its label
@@ -359,6 +478,24 @@ pub const Layer = struct {
     smoothing_expr: ?Prop = null,
     /// A missing file hides the layer instead of being an error.
     optional: bool = false,
+    /// Image: replaces the colours of the picture (an SVG's `currentColor`
+    /// only), by `tint_strength` (0 to 1, default 1).
+    tint: ?Prop = null,
+    tint_strength: ?Prop = null,
+    // path
+    /// SVG path data, with `{expr}` holes.
+    d: ?Tmpl = null,
+    /// `d` read when the design loads (it has no holes).
+    d_path: ?vector.Path = null,
+    /// With a box: how the frame is mapped into it.
+    path_fit: PathFit = .contain,
+    path_fit_expr: ?Prop = null,
+    /// Inside or outside: the nonzero or the even-odd rule.
+    fill_rule: FillRule = .nonzero,
+    fill_rule_expr: ?Prop = null,
+    /// With a box: the frame (x, y, w, h) in path coordinates; default the
+    /// path's own bounds.
+    view_box: ?[4]Prop = null,
 };
 
 /// A named value shared by every layer (`consts`), evaluated once per card.
@@ -402,6 +539,26 @@ pub const Part = struct {
     text: []const u8,
     root: Node,
     base: u32,
+    /// Components: the params the including group passes with `args`.
+    params: []const Param = &.{},
+    param_syms: []const expr.Symbol = &.{},
+    /// `params` were read (once, the first time the file is included).
+    params_loaded: bool = false,
+    /// Read ahead of the layers (`scanIncludes`); its top-level fields are
+    /// checked when the layers include it, and `pending` reported then.
+    checked: bool = true,
+    pending: []const diag.Diagnostic = &.{},
+};
+
+/// A value an include group gives one of the component's params (`args`):
+/// an expression evaluated where the group is, or a fixed value (a list
+/// literal, or the param's default when the arg is left out).
+pub const Arg = struct {
+    name: []const u8,
+    param: *const Param,
+    prop: ?Prop = null,
+    literal: ?Value = null,
+    pos: u32,
 };
 
 /// A position in a design, in the file it is in.
@@ -444,6 +601,9 @@ pub const Design = struct {
     fields: []const FieldInfo = &.{},
     /// False when loading found errors; such a design is never rendered.
     ok: bool = false,
+    /// A component shown on its own (`LoadOptions.preview_component`): its
+    /// index in `parts`. The design is then one group that includes it.
+    preview_part: ?usize = null,
 
     pub fn findParam(d: *const Design, name: []const u8) ?usize {
         for (d.params, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) return i;
@@ -777,7 +937,7 @@ const Loader = struct {
                     if (try l.literalString(itn, "points.item")) |s| {
                         if (expr.isIdent(s) and !expr.isReserved(s)) {
                             run.item_name = s;
-                            try extra.append(arena, .{ .name = s, .ty = .{ .item = src.def } });
+                            try extra.append(arena, .{ .name = s, .ty = src.def.itemType() });
                         } else {
                             try l.err(1103, itn.pos, "'{s}' is not a valid loop name", .{s});
                             failed = true;
@@ -819,11 +979,12 @@ fn kindFields(kind: LayerKind) []const []const u8 {
         .rect => &.{ "box", "fill", "radius", "stroke", "gradient" },
         .ellipse => &.{ "box", "fill", "stroke", "arc", "gradient" },
         .polygon => &.{ "points", "closed", "fill", "stroke", "shape", "box", "gradient" },
-        .text => &.{ "text", "at", "font", "size", "color", "align", "wrap", "line_spacing", "max_lines", "max_width", "max_height", "min_size", "min_squeeze", "stroke", "shrink_group", "markup", "font_bold", "font_italic", "font_bold_italic", "icon_scale" },
-        .image => &.{ "src", "box", "fit", "smoothing", "optional", "radius", "clip" },
+        .text => &.{ "text", "at", "font", "size", "color", "align", "wrap", "line_spacing", "max_lines", "max_width", "max_height", "min_size", "min_squeeze", "tracking", "stroke", "gradient", "shrink_group", "markup", "bold", "italic", "font_bold", "font_italic", "font_bold_italic", "icon_scale" },
+        .image => &.{ "src", "box", "fit", "smoothing", "optional", "radius", "clip", "tint", "tint_strength" },
         .qr => &.{ "text", "box", "color", "fill", "margin", "level", "mode", "style", "eye", "eye_color", "logo", "logo_src" },
         .barcode => &.{ "format", "text", "box", "color", "fill", "margin", "check", "label", "label_text", "label_color", "label_gap", "font", "size", "align", "level", "mode", "ecc", "style", "eye", "eye_color", "logo", "logo_src" },
         .group => &.{"layers"},
+        .path => &.{ "d", "box", "fit", "view_box", "fill", "fill_rule", "stroke", "gradient" },
     };
 }
 
@@ -1033,9 +1194,21 @@ pub fn load(arena: Allocator, diags: *diag.List, file: []const u8, text: []const
     return loadWith(arena, diags, file, text, null);
 }
 
+pub const LoadOptions = struct {
+    /// A component file shown on its own (the editor's component preview):
+    /// its params become the design's params. The design is expected to be
+    /// one group, its first layer, that includes this file without `args`
+    /// (see `project.componentSet`).
+    preview_component: ?[]const u8 = null,
+};
+
 /// `load` for a design in a project: groups can `include` component files
 /// that `vfs` reads.
 pub fn loadWith(arena: Allocator, diags: *diag.List, file: []const u8, text: []const u8, vfs: ?project.Vfs) Allocator.Error!*Design {
+    return loadOpts(arena, diags, file, text, vfs, .{});
+}
+
+pub fn loadOpts(arena: Allocator, diags: *diag.List, file: []const u8, text: []const u8, vfs: ?project.Vfs, opts: LoadOptions) Allocator.Error!*Design {
     const d = try arena.create(Design);
     const src: diag.Source = .{ .file = file, .text = text };
     d.* = .{ .file = file, .source = text, .root = .{ .pos = 0, .data = .null } };
@@ -1053,6 +1226,17 @@ pub fn loadWith(arena: Allocator, diags: *diag.List, file: []const u8, text: []c
     var shared_params: std.ArrayList(json.Node.Field) = .empty;
     var shared_consts: std.ArrayList(json.Node.Field) = .empty;
     try loadImports(&l, &shared_params, &shared_consts);
+    if (opts.preview_component) |path| {
+        if (try includePart(&l, root.pos, path)) |pi| d.preview_part = pi;
+    }
+    // The components the layers include, read now for their functions and fonts.
+    if (root.get("layers")) |ln| if (ln.data == .array) {
+        var stack: std.ArrayList([]const u8) = .empty;
+        try scanIncludes(&l, ln.data.array, &stack, 0);
+    };
+    var shared_fns: std.ArrayList(Sourced) = .empty;
+    var shared_fonts: std.ArrayList(Sourced) = .empty;
+    try collectShared(&l, &shared_fns, &shared_fonts);
 
     // Params
     var params: std.ArrayList(Param) = .empty;
@@ -1061,11 +1245,15 @@ pub fn loadWith(arena: Allocator, diags: *diag.List, file: []const u8, text: []c
     const all_params = try mergeFields(l.arena, shared_params.items, own_params);
     {
         for (all_params) |*f| {
-            if (try loadParam(&l, f)) |p| {
+            if (try loadParam(&l, f, false)) |p| {
                 try params.append(arena, p);
                 try symbols.append(arena, .{ .name = p.name, .ty = p.ty });
             }
         }
+    }
+    if (d.preview_part) |pi| {
+        try params.appendSlice(arena, l.parts.items[pi].params);
+        try symbols.appendSlice(arena, l.parts.items[pi].param_syms);
     }
     d.params = params.items;
     d.symbols = symbols.items;
@@ -1085,24 +1273,23 @@ pub fn loadWith(arena: Allocator, diags: *diag.List, file: []const u8, text: []c
 
     const own_consts: []const json.Node.Field = if (root.get("consts")) |cn| (if (cn.data == .object) cn.data.object else &.{}) else &.{};
     try loadConsts(&l, d, try mergeFields(l.arena, shared_consts.items, own_consts));
-    try loadFunctions(&l, d);
+    {
+        const own_fns: []const json.Node.Field = if (root.get("functions")) |fnode| (if (try l.expectObject(fnode, "functions")) fnode.data.object else &.{}) else &.{};
+        const imported = try mergeShared(&l, shared_fns.items, own_fns, "function");
+        var all: std.ArrayList(json.Node.Field) = .empty;
+        for (imported) |sf| try all.append(arena, sf.field);
+        try all.appendSlice(arena, own_fns);
+        try loadFunctions(&l, d, all.items);
+    }
 
-    // Fonts
-    var fonts: std.ArrayList(Font) = .empty;
-    if (root.get("fonts")) |fnode| if (try l.expectObject(fnode, "fonts")) {
-        for (fnode.data.object) |f| {
-            if (!expr.isIdent(f.key)) try l.err(1103, f.key_pos, "font name '{s}' must be lowercase letters, digits and '_'", .{f.key});
-            if (f.value.data == .object) {
-                // { "path": "...", "note": "..." }: note is for editors and is not used when rendering.
-                try l.checkFields(&f.value, &.{ "path", "note" }, "a font");
-                if (f.value.get("note")) |nn| _ = try l.literalString(nn, "a font note");
-                if (f.value.get("path")) |pn| {
-                    if (try l.literalString(pn, "a font path")) |p| try fonts.append(arena, .{ .name = f.key, .path = p, .pos = f.value.pos });
-                } else try l.err(1102, f.value.pos, "font '{s}' needs a \"path\"", .{f.key});
-            } else if (try l.literalString(&f.value, "a font path")) |p| try fonts.append(arena, .{ .name = f.key, .path = p, .pos = f.value.pos });
-        }
-    };
-    d.fonts = fonts.items;
+    // Fonts: the design's own, then those of definitions files and components.
+    {
+        var fonts: std.ArrayList(Font) = .empty;
+        const own_fonts: []const json.Node.Field = if (root.get("fonts")) |fnode| (if (try l.expectObject(fnode, "fonts")) fnode.data.object else &.{}) else &.{};
+        for (own_fonts) |*f| try addFont(&l, &fonts, f, null);
+        for (try mergeShared(&l, shared_fonts.items, own_fonts, "font")) |*sf| try addFont(&l, &fonts, &sf.field, sf.file);
+        d.fonts = fonts.items;
+    }
 
     // Icons: { "steel": "icons/steel.png" } or "icons/*.png".
     if (root.get("icons")) |inode| {
@@ -1159,9 +1346,89 @@ fn mergeFields(arena: Allocator, shared: []const json.Node.Field, own: []const j
     return out.items;
 }
 
+/// A field of a shared file (a definitions file or a component): a
+/// function or font, with the file it comes from.
+const Sourced = struct { field: json.Node.Field, file: []const u8 };
+
+/// The functions and fonts of the definitions files and components read so
+/// far, in the order the files were read [1103].
+fn collectShared(l: *Loader, fns: *std.ArrayList(Sourced), fonts: *std.ArrayList(Sourced)) Allocator.Error!void {
+    for (l.parts.items) |*p| {
+        inline for (.{ .{ "functions", fns }, .{ "fonts", fonts } }) |kind| {
+            if (p.root.get(kind[0])) |n| {
+                if (n.data != .object) {
+                    try l.err(1103, n.pos, "{s} must be an object, found {s}", .{ kind[0], n.kindName() });
+                } else for (n.data.object) |f| try kind[1].append(l.arena, .{ .field = f, .file = p.file });
+            }
+        }
+    }
+}
+
+/// The shared functions or fonts the design does not define itself. A name
+/// in two shared files is kept once when both define it the same way, and
+/// is an error otherwise [1119].
+fn mergeShared(l: *Loader, shared: []const Sourced, own: []const json.Node.Field, what: []const u8) Allocator.Error![]const Sourced {
+    var out: std.ArrayList(Sourced) = .empty;
+    next: for (shared) |s| {
+        for (own) |o| if (std.mem.eql(u8, o.key, s.field.key)) continue :next;
+        for (out.items) |k| if (std.mem.eql(u8, k.field.key, s.field.key)) {
+            if (!nodeEql(&k.field.value, &s.field.value)) {
+                try l.errHint(1119, s.field.key_pos, try std.fmt.allocPrint(l.arena, "{s} '{s}' is defined differently in '{s}' and '{s}'", .{ what, s.field.key, k.file, s.file }), "rename one of them, or define it in the design: the design's own definition wins");
+            }
+            continue :next;
+        };
+        try out.append(l.arena, s);
+    }
+    return out.items;
+}
+
+/// Equal JSON values, wherever they are written.
+fn nodeEql(a: *const Node, b: *const Node) bool {
+    if (std.meta.activeTag(a.data) != std.meta.activeTag(b.data)) return false;
+    return switch (a.data) {
+        .null => true,
+        .bool => |x| x == b.data.bool,
+        .number => |x| x == b.data.number,
+        .string => |x| std.mem.eql(u8, x, b.data.string),
+        .array => |xs| xs.len == b.data.array.len and for (xs, b.data.array) |*x, *y| {
+            if (!nodeEql(x, y)) break false;
+        } else true,
+        .object => |xs| xs.len == b.data.object.len and for (xs, b.data.object) |x, y| {
+            if (!std.mem.eql(u8, x.key, y.key) or !nodeEql(&x.value, &y.value)) break false;
+        } else true,
+    };
+}
+
+/// A path written in a shared file (`part_file`), as a project path. Paths
+/// are relative to the project folder wherever they are written.
+fn resolvePartPath(l: *Loader, part_file: []const u8, raw: []const u8) Allocator.Error![]const u8 {
+    _ = l;
+    _ = part_file;
+    return raw;
+}
+
+/// One entry of `fonts`: a path, or { "path", "note" }. `part_file` is the
+/// shared file it is written in, null for the design.
+fn addFont(l: *Loader, fonts: *std.ArrayList(Font), f: *const json.Node.Field, part_file: ?[]const u8) Allocator.Error!void {
+    if (!expr.isIdent(f.key)) try l.err(1103, f.key_pos, "font name '{s}' must be lowercase letters, digits and '_'", .{f.key});
+    var path: ?[]const u8 = null;
+    if (f.value.data == .object) {
+        // { "path": "...", "note": "..." }: note is for editors and is not used when rendering.
+        try l.checkFields(&f.value, &.{ "path", "note" }, "a font");
+        if (f.value.get("note")) |nn| _ = try l.literalString(nn, "a font note");
+        if (f.value.get("path")) |pn| {
+            path = try l.literalString(pn, "a font path");
+        } else try l.err(1102, f.value.pos, "font '{s}' needs a \"path\"", .{f.key});
+    } else path = try l.literalString(&f.value, "a font path");
+    const raw = path orelse return;
+    const resolved = if (part_file) |pf| try resolvePartPath(l, pf, raw) else raw;
+    try fonts.append(l.arena, .{ .name = f.key, .path = resolved, .pos = f.value.pos });
+}
+
 /// `"import": ["shared/base.defs.json"]`: the params and constants of
 /// definitions files, in order; a later file overrides an earlier one
-/// [1201, 1203, 1103].
+/// [1201, 1203, 1103]. Their functions and fonts are read with those of
+/// components (`collectShared`).
 fn loadImports(l: *Loader, params: *std.ArrayList(json.Node.Field), consts: *std.ArrayList(json.Node.Field)) Allocator.Error!void {
     const imp = l.root.get("import") orelse return;
     if (imp.data != .array) {
@@ -1174,10 +1441,10 @@ fn loadImports(l: *Loader, params: *std.ArrayList(json.Node.Field), consts: *std
             try l.errHint(1203, pn.pos, try std.fmt.allocPrint(l.arena, "import path '{s}' is outside the project", .{raw}), "paths are relative to the project folder");
             continue;
         };
-        const part = (try readPart(l, pn.pos, path, &defs_fields, "definitions", "import", "a definitions file")) orelse continue;
-        const r = &part.root;
-        if (r.get("params") == null and r.get("consts") == null) {
-            try l.report(.warning, 1102, r.pos, "the definitions file has neither \"params\" nor \"consts\"", null);
+        const pi = (try readPart(l, pn.pos, path, .defs)) orelse continue;
+        const r = &l.parts.items[pi].root;
+        if (r.get("params") == null and r.get("consts") == null and r.get("functions") == null and r.get("fonts") == null) {
+            try l.report(.warning, 1102, r.pos, "the definitions file has no \"params\", \"consts\", \"functions\" or \"fonts\"", null);
         }
         inline for (.{ .{ "params", params }, .{ "consts", consts } }) |kind| {
             if (r.get(kind[0])) |n| {
@@ -1249,7 +1516,7 @@ fn hasLayerRef(arena: Allocator, n: *const expr.Node) Allocator.Error!bool {
 fn listConst(l: *Loader, items: []const Node, pos: u32) Allocator.Error!?struct { def: *const value.ItemDef, v: Value } {
     const arena = l.arena;
     if (items.len == 0) {
-        try l.errHint(3003, pos, "an empty list constant has no fields to know", "give it at least one item");
+        try l.errHint(3003, pos, "an empty list constant has no fields to know", "give it at least one item, or write a typed list: { \"type\": \"list\", \"item\": ..., \"value\": [] } (see Constants: Typed constants)");
         return null;
     }
     var names: std.ArrayList([]const u8) = .empty;
@@ -1303,6 +1570,139 @@ fn listConst(l: *Loader, items: []const Node, pos: u32) Allocator.Error!?struct 
     return .{ .def = def, .v = .{ .list = rows } };
 }
 
+/// The types a typed constant (and a typed list's bare items) can have.
+const ConstType = enum { number, text, bool, color, list };
+
+/// A typed constant: `{ "type": "color", "value": "#E33" }`, or a typed
+/// list, `{ "type": "list", "item": "color", "value": ["#E33", "#3A3"] }`
+/// whose item is a type name (bare items) or fields like a list param's
+/// `item`. The value is fixed, as written [1101, 1102, 1103].
+fn typedConst(l: *Loader, name: []const u8, n: *const Node) Allocator.Error!?struct { v: Value, ty: Type } {
+    const arena = l.arena;
+    try l.checkFields(n, &.{ "type", "item", "value", "note" }, "a typed constant");
+    const tn = n.get("type") orelse {
+        try l.errHint(1102, n.pos, try std.fmt.allocPrint(arena, "constant '{s}' needs a \"type\"", .{name}), "an object constant is typed: { \"type\": \"color\", \"value\": \"#E33\" }");
+        return null;
+    };
+    const ty = (try l.enumField(ConstType, tn, "constant type")) orelse return null;
+    if (n.get("note")) |nn| _ = try l.literalString(nn, "a note");
+    const vn = n.get("value") orelse {
+        try l.err(1102, n.pos, "constant '{s}' needs a \"value\"", .{name});
+        return null;
+    };
+    if (ty != .list) {
+        if (n.get("item")) |in| try l.err(1101, in.pos, "'item' only applies to a constant of type list", .{});
+        const sc: value.Scalar = switch (ty) {
+            .number => .number,
+            .text => .text,
+            .bool => .bool,
+            .color => .color,
+            .list => unreachable,
+        };
+        const v = (try bareValue(l, name, sc, vn, null)) orelse return null;
+        return .{ .v = v, .ty = sc.toType() };
+    }
+    const in = n.get("item") orelse {
+        try l.errHint(1102, n.pos, try std.fmt.allocPrint(arena, "typed list constant '{s}' needs \"item\"", .{name}), "the type of its items: \"item\": \"color\", or fields like a list param's item, { \"name\": \"text\", \"cost\": \"number\" }");
+        return null;
+    };
+    const def: *const value.ItemDef = switch (in.data) {
+        .string => |s| blk: {
+            const it = std.meta.stringToEnum(ConstType, s);
+            if (it == null or it.? == .list) {
+                const hint = if (std.mem.eql(u8, s, "enum")) "an enum needs options: give item as an object of fields, e.g. { \"kind\": { \"type\": \"enum\", \"options\": [\"a\", \"b\"] } }" else "use number, text, bool or color, or an object of fields";
+                try l.errHint(1103, in.pos, try std.fmt.allocPrint(arena, "'{s}' is not an item type of a typed list constant", .{s}), hint);
+                return null;
+            }
+            const d = try arena.create(value.ItemDef);
+            const types = try arena.alloc(value.Scalar, 1);
+            types[0] = switch (it.?) {
+                .number => .number,
+                .text => .text,
+                .bool => .bool,
+                .color => .color,
+                .list => unreachable,
+            };
+            d.* = .{ .names = &.{"value"}, .types = types, .bare = true };
+            break :blk d;
+        },
+        .object => |fields| blk: {
+            if (fields.len == 0) {
+                try l.err(1103, in.pos, "the item of typed list constant '{s}' needs at least one field", .{name});
+                return null;
+            }
+            for (fields) |fl| if (!expr.isIdent(fl.key)) {
+                try l.err(1103, fl.key_pos, "item field '{s}' must be lowercase letters, digits and '_'", .{fl.key});
+                return null;
+            };
+            const d = try itemDef(l, in);
+            if (d.names.len != fields.len) return null;
+            break :blk d;
+        },
+        else => {
+            try l.err(1103, in.pos, "item must be a type name or an object of fields, found {s}", .{in.kindName()});
+            return null;
+        },
+    };
+    if (vn.data != .array) {
+        try l.err(1103, vn.pos, "the value of typed list constant '{s}' must be an array, found {s}", .{ name, vn.kindName() });
+        return null;
+    }
+    const rows = try arena.alloc([]const Value, vn.data.array.len);
+    var ok = true;
+    for (vn.data.array, rows, 0..) |*it, *row, i| {
+        const vals = try arena.alloc(Value, def.names.len);
+        row.* = vals;
+        if (def.bare) {
+            if (try bareValue(l, name, def.types[0], it, i)) |v| vals[0] = v else ok = false;
+            continue;
+        }
+        if (it.data != .object) {
+            try l.err(1103, it.pos, "item {d} of '{s}' must be an object with the fields of item, found {s}", .{ i, name, it.kindName() });
+            ok = false;
+            continue;
+        }
+        for (vals, 0..) |*v, j| v.* = def.defaultOf(j);
+        for (it.data.object) |fl| {
+            const j = def.find(fl.key) orelse {
+                try l.errHint(1103, fl.key_pos, try std.fmt.allocPrint(arena, "item {d} of '{s}' has unknown field '{s}'", .{ i, name, fl.key }), diag.suggest(arena, fl.key, def.names));
+                ok = false;
+                continue;
+            };
+            if (try itemFieldValue(arena, def, j, &fl.value)) |v| {
+                vals[j] = v;
+                continue;
+            }
+            ok = false;
+            const opts = def.optionsOf(j);
+            if (opts.len > 0 and fl.value.data == .string) {
+                const all = try std.mem.join(arena, ", ", opts);
+                try l.err(1103, fl.value.pos, "item {d} of '{s}', field '{s}': '{s}' is not one of {s}", .{ i, name, fl.key, fl.value.data.string, all });
+            } else try l.err(1103, fl.value.pos, "item {d} of '{s}', field '{s}' must be a{s} {s}, found {s}", .{ i, name, fl.key, if (opts.len > 0) "n" else "", if (opts.len > 0) "enum option" else @tagName(def.types[j]), fl.value.kindName() });
+        }
+    }
+    if (!ok) return null;
+    return .{ .v = .{ .list = rows }, .ty = .{ .list = def } };
+}
+
+/// A fixed number, text, bool or color of a typed constant (`index`: the
+/// item of a typed list), or null after reporting why it does not fit.
+fn bareValue(l: *Loader, name: []const u8, sc: value.Scalar, n: *const Node, index: ?usize) Allocator.Error!?Value {
+    const fake: value.ItemDef = .{ .names = &.{"value"}, .types = &.{sc} };
+    if (try itemFieldValue(l.arena, &fake, 0, n)) |v| return v;
+    const what: []const u8 = switch (sc) {
+        .number => "a number",
+        .bool => "true or false",
+        .color => "a color like \"#RRGGBB\"",
+        else => "a string",
+    };
+    const at = if (index) |i| try std.fmt.allocPrint(l.arena, "item {d} of '{s}'", .{ i, name }) else try std.fmt.allocPrint(l.arena, "the value of '{s}'", .{name});
+    const found = if (sc == .color and n.data == .string) try std.fmt.allocPrint(l.arena, "'{s}'", .{n.data.string}) else n.kindName();
+    const hint: ?[]const u8 = if (index != null) "every item of a typed list has the item's type" else if (n.data == .string and sc != .text) "the value is fixed, not an expression; for a computed value write the constant as an expression string" else null;
+    try l.errHint(1103, n.pos, try std.fmt.allocPrint(l.arena, "{s} must be {s}, found {s}", .{ at, what, found }), hint);
+    return null;
+}
+
 fn scalarOf(n: *const Node) ?value.Scalar {
     return switch (n.data) {
         .number => .number,
@@ -1328,6 +1728,12 @@ fn loadConstList(l: *Loader, d: *Design, fields: []const json.Node.Field, layers
             continue;
         }
         const scope: expr.Scope = .{ .arena = l.arena, .params = d.symbols, .consts = syms.items, .layers = layers };
+        if (f.value.data == .object) {
+            const got = (try typedConst(l, f.key, &f.value)) orelse continue;
+            try consts.append(l.arena, .{ .name = f.key, .prop = (try constProp(l.arena, .{ .number = 0 }, f.value.pos)).?, .value = got.v });
+            try syms.append(l.arena, .{ .name = f.key, .ty = got.ty });
+            continue;
+        }
         if (f.value.data == .array) {
             const got = (try listConst(l, f.value.data.array, f.value.pos)) orelse continue;
             try consts.append(l.arena, .{ .name = f.key, .prop = (try constProp(l.arena, .{ .number = 0 }, f.value.pos)).?, .value = got.v });
@@ -1357,7 +1763,7 @@ fn loadConstList(l: *Loader, d: *Design, fields: []const json.Node.Field, layers
                     },
                 };
                 if (t == .list or t == .item) {
-                    try l.err(3003, f.value.pos, "a constant cannot be a list or a list item", .{});
+                    try l.errHint(3003, f.value.pos, "a constant cannot be a list or a list item", "write the list as a JSON array, or as a typed list: { \"type\": \"list\", \"item\": ..., \"value\": [...] } (see Constants: Typed constants)");
                     continue;
                 }
                 try consts.append(l.arena, .{ .name = f.key, .prop = .{ .node = node, .pos = f.value.pos }, .reads_layers = layers != null });
@@ -1365,7 +1771,7 @@ fn loadConstList(l: *Loader, d: *Design, fields: []const json.Node.Field, layers
                 continue;
             },
             else => {
-                try l.err(1103, f.value.pos, "a constant is a number, true/false, an expression string or a list", .{});
+                try l.err(1103, f.value.pos, "a constant is a number, true/false, an expression string, a list or a typed constant {{ \"type\", \"value\" }}", .{});
                 continue;
             },
         };
@@ -1377,13 +1783,15 @@ fn loadConstList(l: *Loader, d: *Design, fields: []const json.Node.Field, layers
 
 /// `"functions": { "tile_x": { "args": { "i": "number" }, "expr": "65 + i * 170" } }`:
 /// each sees its arguments, params, constants and the functions before it.
-fn loadFunctions(l: *Loader, d: *Design) Allocator.Error!void {
-    const fnode = d.root.get("functions") orelse return;
-    if (!try l.expectObject(fnode, "functions")) return;
+/// `entries`: those of definitions files and components, then the design's.
+/// A component's own params are not seen (functions are shared by the design).
+fn loadFunctions(l: *Loader, d: *Design, entries: []const json.Node.Field) Allocator.Error!void {
+    if (entries.len == 0) return;
     const arena = l.arena;
+    const fn_params = if (d.preview_part) |pi| d.symbols[0 .. d.symbols.len - l.parts.items[pi].param_syms.len] else d.symbols;
     var fns: std.ArrayList(Function) = .empty;
     var sigs: std.ArrayList(expr.FnSig) = .empty;
-    for (fnode.data.object) |*f| {
+    for (entries) |*f| {
         if (!expr.isIdent(f.key) or nameTaken(d, d.const_symbols, sigs.items, f.key)) {
             try l.err(1106, f.key_pos, "function name '{s}' must be lowercase letters, digits and '_', and not a param, constant or reserved word", .{f.key});
             continue;
@@ -1414,7 +1822,7 @@ fn loadFunctions(l: *Loader, d: *Design) Allocator.Error!void {
             continue;
         };
         const src = (try l.literalString(en, "expr")) orelse continue;
-        const scope: expr.Scope = .{ .arena = arena, .params = d.symbols, .locals = args.items, .consts = d.const_symbols, .functions = sigs.items, .layers = null };
+        const scope: expr.Scope = .{ .arena = arena, .params = fn_params, .locals = args.items, .consts = d.const_symbols, .functions = sigs.items, .layers = null };
         try l.note(en.pos, null, false, &scope);
         var problem: ?expr.Problem = null;
         const node = expr.parse(arena, src, 0, &problem) catch |e| switch (e) {
@@ -1439,7 +1847,64 @@ fn loadFunctions(l: *Loader, d: *Design) Allocator.Error!void {
     d.fn_sigs = sigs.items;
 }
 
-fn loadParam(l: *Loader, f: *const Node.Field) Allocator.Error!?Param {
+/// A param of the design, a definitions file or (`component`) a component.
+/// A component param without a default must be given by every include.
+/// The fields of a list's items from an `item` object (list params and
+/// typed list constants): name to type name, or to { type, options,
+/// default } [1101, 1102, 1103].
+fn itemDef(l: *Loader, in: *const Node) Allocator.Error!*const value.ItemDef {
+    const arena = l.arena;
+    const def = try arena.create(value.ItemDef);
+    var names: std.ArrayList([]const u8) = .empty;
+    var types: std.ArrayList(value.Scalar) = .empty;
+    var options: std.ArrayList([]const []const u8) = .empty;
+    var defaults: std.ArrayList(?Value) = .empty;
+    var default_nodes: std.ArrayList(?*const Node) = .empty;
+    for (in.data.object) |*itf| {
+        // "kind": "text", or "kind": { "type": "enum", "options": [...], "default": "plain" }.
+        var type_node: *const Node = &itf.value;
+        var opts: std.ArrayList([]const u8) = .empty;
+        var default_node: ?*const Node = null;
+        if (itf.value.data == .object) {
+            try l.checkFields(&itf.value, &.{ "type", "options", "default" }, "an item field");
+            type_node = itf.value.get("type") orelse {
+                try l.err(1102, itf.value.pos, "item field '{s}' needs a \"type\"", .{itf.key});
+                continue;
+            };
+            default_node = itf.value.get("default");
+            if (itf.value.get("options")) |on| {
+                if (on.data == .array and on.data.array.len > 0) {
+                    for (on.data.array) |*o| if (try l.literalString(o, "an option")) |os| try opts.append(arena, os);
+                } else try l.err(1103, on.pos, "options must be a non-empty array of strings", .{});
+            }
+        }
+        const s = (try l.literalString(type_node, "an item field type")) orelse continue;
+        const is_enum = std.mem.eql(u8, s, "enum");
+        const sc = if (is_enum) value.Scalar.text else value.Scalar.fromName(s) orelse {
+            try l.errHint(1103, type_node.pos, try std.fmt.allocPrint(arena, "'{s}' is not an item field type", .{s}), "use number, integer, text, bool, color or enum");
+            continue;
+        };
+        if (is_enum and opts.items.len == 0) {
+            try l.err(1102, itf.value.pos, "enum item field '{s}' needs \"options\"", .{itf.key});
+            continue;
+        }
+        if (!is_enum and opts.items.len > 0) try l.err(1101, itf.value.pos, "'options' only applies to enum item fields", .{});
+        try names.append(arena, itf.key);
+        try types.append(arena, sc);
+        try options.append(arena, if (is_enum) opts.items else &.{});
+        try defaults.append(arena, null);
+        try default_nodes.append(arena, default_node);
+    }
+    def.* = .{ .names = names.items, .types = types.items, .options = options.items, .defaults = defaults.items };
+    for (default_nodes.items, 0..) |dn, j| if (dn) |n2| {
+        if (try itemFieldValue(arena, def, j, n2)) |v| {
+            defaults.items[j] = v;
+        } else try l.err(1103, n2.pos, "default of item field '{s}' does not fit its type", .{def.names[j]});
+    };
+    return def;
+}
+
+fn loadParam(l: *Loader, f: *const Node.Field, component: bool) Allocator.Error!?Param {
     const arena = l.arena;
     const name = f.key;
     if (!expr.isIdent(name)) {
@@ -1502,53 +1967,7 @@ fn loadParam(l: *Loader, f: *const Node.Field) Allocator.Error!?Param {
             return null;
         };
         if (!try l.expectObject(in, "item")) return null;
-        const def = try arena.create(value.ItemDef);
-        var names: std.ArrayList([]const u8) = .empty;
-        var types: std.ArrayList(value.Scalar) = .empty;
-        var options: std.ArrayList([]const []const u8) = .empty;
-        var defaults: std.ArrayList(?Value) = .empty;
-        var default_nodes: std.ArrayList(?*const Node) = .empty;
-        for (in.data.object) |*itf| {
-            // "kind": "text", or "kind": { "type": "enum", "options": [...], "default": "plain" }.
-            var type_node: *const Node = &itf.value;
-            var opts: std.ArrayList([]const u8) = .empty;
-            var default_node: ?*const Node = null;
-            if (itf.value.data == .object) {
-                try l.checkFields(&itf.value, &.{ "type", "options", "default" }, "an item field");
-                type_node = itf.value.get("type") orelse {
-                    try l.err(1102, itf.value.pos, "item field '{s}' needs a \"type\"", .{itf.key});
-                    continue;
-                };
-                default_node = itf.value.get("default");
-                if (itf.value.get("options")) |on| {
-                    if (on.data == .array and on.data.array.len > 0) {
-                        for (on.data.array) |*o| if (try l.literalString(o, "an option")) |os| try opts.append(arena, os);
-                    } else try l.err(1103, on.pos, "options must be a non-empty array of strings", .{});
-                }
-            }
-            const s = (try l.literalString(type_node, "an item field type")) orelse continue;
-            const is_enum = std.mem.eql(u8, s, "enum");
-            const sc = if (is_enum) value.Scalar.text else value.Scalar.fromName(s) orelse {
-                try l.errHint(1103, type_node.pos, try std.fmt.allocPrint(arena, "'{s}' is not an item field type", .{s}), "use number, integer, text, bool, color or enum");
-                continue;
-            };
-            if (is_enum and opts.items.len == 0) {
-                try l.err(1102, itf.value.pos, "enum item field '{s}' needs \"options\"", .{itf.key});
-                continue;
-            }
-            if (!is_enum and opts.items.len > 0) try l.err(1101, itf.value.pos, "'options' only applies to enum item fields", .{});
-            try names.append(arena, itf.key);
-            try types.append(arena, sc);
-            try options.append(arena, if (is_enum) opts.items else &.{});
-            try defaults.append(arena, null);
-            try default_nodes.append(arena, default_node);
-        }
-        def.* = .{ .names = names.items, .types = types.items, .options = options.items, .defaults = defaults.items };
-        for (default_nodes.items, 0..) |dn, j| if (dn) |n2| {
-            if (try itemFieldValue(arena, def, j, n2)) |v| {
-                defaults.items[j] = v;
-            } else try l.err(1103, n2.pos, "default of item field '{s}' does not fit its type", .{def.names[j]});
-        };
+        const def = try itemDef(l, in);
         p.item = def;
         p.ty = .{ .list = def };
     } else if (n.get("item")) |v| try l.err(1101, v.pos, "'item' only applies to list params", .{});
@@ -1561,6 +1980,8 @@ fn loadParam(l: *Loader, f: *const Node.Field) Allocator.Error!?Param {
             },
             .bad => |msg| try l.err(1103, dv.pos, "default of '{s}': {s}", .{ name, msg }),
         }
+    } else if (component) {
+        p.required = true;
     } else if (!p.required) {
         try l.errHint(1107, f.key_pos, try std.fmt.allocPrint(arena, "param '{s}' has neither a default nor required: true", .{name}), "add a \"default\" or \"required\": true");
     }
@@ -1570,6 +1991,8 @@ fn loadParam(l: *Loader, f: *const Node.Field) Allocator.Error!?Param {
 const Raw = struct {
     node: *const Node,
     parent: ?usize = null,
+    /// Include groups: the component (index in `Loader.parts`).
+    part: ?usize = null,
     id: []const u8 = "",
     kind: ?LayerKind = null,
     /// Dividers only organise the layer list: they keep their id but are
@@ -1579,9 +2002,21 @@ const Raw = struct {
     state: enum { todo, busy, done } = .todo,
 };
 
-const group_fields = [_][]const u8{ "id", "type", "note", "tag", "visible", "opacity", "rotate", "effects", "clip_to", "layers", "repeat", "translate", "layout", "include", "id_prefix" };
-const defs_fields = [_][]const u8{ "$schema", "format", "name", "note", "params", "consts" };
-const component_fields = [_][]const u8{ "$schema", "format", "name", "note", "layers" };
+const group_fields = [_][]const u8{ "id", "type", "note", "tag", "visible", "opacity", "rotate", "effects", "clip_to", "layers", "repeat", "translate", "layout", "include", "id_prefix", "args" };
+const defs_fields = [_][]const u8{ "$schema", "format", "name", "note", "params", "consts", "functions", "fonts" };
+const component_fields = [_][]const u8{ "$schema", "format", "name", "note", "params", "functions", "fonts", "layers" };
+
+const PartKind = enum {
+    defs,
+    component,
+
+    fn fields(k: PartKind) []const []const u8 {
+        return switch (k) {
+            .defs => &defs_fields,
+            .component => &component_fields,
+        };
+    }
+};
 const divider_fields = [_][]const u8{ "id", "type", "note", "tag", "label" };
 
 fn isGroup(n: *const Node) bool {
@@ -1610,7 +2045,9 @@ fn flatten(l: *Loader, out: *std.ArrayList(Raw), nodes: []const Node, parent: ?u
                 try l.err(5001, inc.pos, "groups are nested more than 16 deep", .{});
                 continue;
             }
-            const layers = (try includeComponent(l, inc)) orelse continue;
+            const got = (try includeComponent(l, inc)) orelse continue;
+            const layers = got.layers;
+            out.items[i].part = got.part;
             var full = prefix;
             if (n.get("id_prefix")) |pn| if (try l.literalString(pn, "id_prefix")) |own| {
                 if (own.len == 0 or !expr.isIdent(own)) {
@@ -1641,9 +2078,25 @@ fn flatten(l: *Loader, out: *std.ArrayList(Raw), nodes: []const Node, parent: ?u
 
 /// Reads a project file next to the design (a component or a definitions
 /// file) once, with its positions moved past the design's text and the parts
-/// before it [1201, 1202]. `fields` are the keys it may have at the top.
-fn readPart(l: *Loader, pos: u32, path: []const u8, fields: []const []const u8, noun: []const u8, verb: []const u8, what: []const u8) Allocator.Error!?*const Part {
-    for (l.parts.items) |*p| if (std.mem.eql(u8, p.file, path)) return p;
+/// before it [1201, 1202]. Returns its index in `parts`.
+fn readPart(l: *Loader, pos: u32, path: []const u8, kind: PartKind) Allocator.Error!?usize {
+    const noun, const verb, const what = switch (kind) {
+        .defs => .{ "definitions", "import", "a definitions file" },
+        .component => .{ "component", "include", "a component" },
+    };
+    for (l.parts.items, 0..) |*p, i| if (std.mem.eql(u8, p.file, path)) {
+        if (!p.checked) {
+            // Read ahead by `scanIncludes`: its problems are reported now,
+            // in the order they would have been without reading ahead.
+            p.checked = true;
+            for (p.pending) |dg| {
+                if (dg.severity == .err) l.errors += 1;
+                try l.diags.add(dg);
+            }
+            try l.checkFields(&l.parts.items[i].root, kind.fields(), what);
+        }
+        return i;
+    };
     const vfs = l.vfs orelse {
         try l.err(1201, pos, "{s} '{s}' cannot be read here; {s} works in a project", .{ noun, path, verb });
         return null;
@@ -1658,13 +2111,91 @@ fn readPart(l: *Loader, pos: u32, path: []const u8, fields: []const []const u8, 
         return null;
     };
     if (!try checkFormat(&root, l.diags, src)) l.errors += 1;
+    const i = try appendPart(l, path, text, root);
+    try l.checkFields(&l.parts.items[i].root, kind.fields(), what);
+    return i;
+}
+
+fn appendPart(l: *Loader, path: []const u8, text: []const u8, parsed: Node) Allocator.Error!usize {
+    var root = parsed;
     var base: u32 = @intCast(l.src.text.len + 1);
     for (l.parts.items) |p| base = p.base + @as(u32, @intCast(p.text.len + 1));
     shift(&root, base);
     try l.parts.append(l.arena, .{ .file = path, .text = text, .root = root, .base = base });
-    const p = &l.parts.items[l.parts.items.len - 1];
-    try l.checkFields(&p.root, fields, what);
-    return p;
+    return l.parts.items.len - 1;
+}
+
+/// Reads the components the layers include, in the order `flatten` will
+/// include them, so that their functions and fonts are known before the
+/// layers are compiled. Nothing is reported here: files that cannot be read
+/// are left to `flatten`, which reports them.
+fn scanIncludes(l: *Loader, nodes: []const Node, stack: *std.ArrayList([]const u8), depth: usize) Allocator.Error!void {
+    for (nodes) |*n| {
+        if (n.data != .object or !isGroup(n)) continue;
+        if (depth >= 16) continue;
+        if (n.get("include")) |inc| {
+            if (n.get("layers") != null or inc.data != .string) continue;
+            const path = (try project.normalize(l.arena, inc.data.string)) orelse continue;
+            const cycle = for (stack.items) |f| {
+                if (std.mem.eql(u8, f, path)) break true;
+            } else false;
+            if (cycle) continue;
+            const pi = (try peekPart(l, path)) orelse continue;
+            const ln = l.parts.items[pi].root.get("layers") orelse continue;
+            if (ln.data != .array) continue;
+            try stack.append(l.arena, path);
+            try scanIncludes(l, ln.data.array, stack, depth + 1);
+            _ = stack.pop();
+            continue;
+        }
+        const ln = n.get("layers") orelse continue;
+        if (ln.data == .array) try scanIncludes(l, ln.data.array, stack, depth + 1);
+    }
+}
+
+/// `readPart` without reporting: the problems of the file's format are kept
+/// for when it is read for real.
+fn peekPart(l: *Loader, path: []const u8) Allocator.Error!?usize {
+    for (l.parts.items, 0..) |p, i| if (std.mem.eql(u8, p.file, path)) return i;
+    const vfs = l.vfs orelse return null;
+    const text = vfs.read(path) orelse return null;
+    const src: diag.Source = .{ .file = path, .text = text };
+    var scratch = diag.List.init(l.arena);
+    const root = (try parseJson(l.arena, &scratch, src)) orelse return null;
+    _ = try checkFormat(&root, &scratch, src);
+    const i = try appendPart(l, path, text, root);
+    l.parts.items[i].checked = false;
+    l.parts.items[i].pending = scratch.items.items;
+    return i;
+}
+
+/// Reads a component file and its params [1201, 1203].
+fn includePart(l: *Loader, pos: u32, raw: []const u8) Allocator.Error!?usize {
+    const path = (try project.normalize(l.arena, raw)) orelse {
+        try l.errHint(1203, pos, try std.fmt.allocPrint(l.arena, "include path '{s}' is outside the project", .{raw}), "paths are relative to the project folder");
+        return null;
+    };
+    const pi = (try readPart(l, pos, path, .component)) orelse return null;
+    try loadComponentParams(l, pi);
+    return pi;
+}
+
+/// A component's `params`, read the first time it is included [1103, 1106].
+fn loadComponentParams(l: *Loader, pi: usize) Allocator.Error!void {
+    if (l.parts.items[pi].params_loaded) return;
+    l.parts.items[pi].params_loaded = true;
+    const pn = l.parts.items[pi].root.get("params") orelse return;
+    if (!try l.expectObject(pn, "params")) return;
+    var params: std.ArrayList(Param) = .empty;
+    var syms: std.ArrayList(expr.Symbol) = .empty;
+    for (pn.data.object) |*f| {
+        if (try loadParam(l, f, true)) |p| {
+            try params.append(l.arena, p);
+            try syms.append(l.arena, .{ .name = p.name, .ty = p.ty });
+        }
+    }
+    l.parts.items[pi].params = params.items;
+    l.parts.items[pi].param_syms = syms.items;
 }
 
 /// Copies a component's layers with `prefix` in front of every layer id, and
@@ -1755,7 +2286,7 @@ fn prefixRefs(arena: Allocator, s: []const u8, ids: []const []const u8, prefix: 
 /// The layers of the component file a group includes [1201, 1203, 3004].
 /// On success the file is pushed on `including` (the caller pops it once
 /// the layers are flattened).
-fn includeComponent(l: *Loader, inc: *const Node) Allocator.Error!?[]const Node {
+fn includeComponent(l: *Loader, inc: *const Node) Allocator.Error!?struct { layers: []const Node, part: usize } {
     const raw = (try l.literalString(inc, "include")) orelse return null;
     const path = (try project.normalize(l.arena, raw)) orelse {
         try l.errHint(1203, inc.pos, try std.fmt.allocPrint(l.arena, "include path '{s}' is outside the project", .{raw}), "paths are relative to the project folder");
@@ -1765,7 +2296,8 @@ fn includeComponent(l: *Loader, inc: *const Node) Allocator.Error!?[]const Node 
         try l.err(3004, inc.pos, "include cycle through '{s}'", .{path});
         return null;
     };
-    const part = (try readPart(l, inc.pos, path, &component_fields, "component", "include", "a component")) orelse return null;
+    const pi = (try includePart(l, inc.pos, path)) orelse return null;
+    const part = &l.parts.items[pi];
     const r = &part.root;
     const ln = r.get("layers") orelse {
         try l.err(1102, r.pos, "the component needs \"layers\"", .{});
@@ -1776,7 +2308,7 @@ fn includeComponent(l: *Loader, inc: *const Node) Allocator.Error!?[]const Node 
         return null;
     }
     try l.including.append(l.arena, part.file);
-    return ln.data.array;
+    return .{ .layers = ln.data.array, .part = pi };
 }
 
 /// Moves every position in a parsed tree by `base`.
@@ -1846,7 +2378,7 @@ fn loadLayers(l: *Loader, d: *Design, top: []const Node) Allocator.Error![]const
         const k = r.kind orelse continue;
         if (r.id.len == 0) continue;
         const m = r.merged orelse continue;
-        try lsyms.append(arena, .{ .id = r.id, .kind = k, .repeated = m.get("repeat") != null, .rgroups = rgroups[i] });
+        try lsyms.append(arena, .{ .id = r.id, .kind = k, .repeated = m.get("repeat") != null, .rgroups = rgroups[i], .boxless = k == .path and m.get("box") == null });
     }
 
     // Constants that read layers.
@@ -1863,7 +2395,7 @@ fn loadLayers(l: *Loader, d: *Design, top: []const Node) Allocator.Error![]const
         const m = r.merged orelse continue;
         if (r.id.len == 0) continue;
         const outer: []const expr.Symbol = if (r.parent) |p| exposed[p] else &.{};
-        if (try compileLayer(l, d, lsyms.items, &m, r.id, k, i, outer, rgroups[i], &exposed[i])) |layer| {
+        if (try compileLayer(l, d, lsyms.items, &m, r.id, k, i, outer, rgroups[i], r.part, &exposed[i])) |layer| {
             var x = layer;
             x.parent = if (r.parent) |p| at[p] else null;
             at[i] = layers.items.len;
@@ -1885,7 +2417,7 @@ fn loadLayers(l: *Loader, d: *Design, top: []const Node) Allocator.Error![]const
 }
 
 /// The layer `clip_to` of layer `i` names [1116, 3002, 3005]: a rect,
-/// ellipse or polygon other than the layer itself, not repeated, and not
+/// ellipse, polygon or path other than the layer itself, not repeated, and not
 /// inside a repeated group that does not also hold the clipped layer (its
 /// shape is taken from the same iteration the clipped layer is drawn in).
 fn clipTarget(l: *Loader, raws: []const Raw, ls: []const Layer, i: usize, cid: []const u8) Allocator.Error!?usize {
@@ -1898,7 +2430,7 @@ fn clipTarget(l: *Loader, raws: []const Raw, ls: []const Layer, i: usize, cid: [
         // A layer that failed to compile has had its error already.
         for (raws) |r| if (std.mem.eql(u8, r.id, cid) and !r.divider) return null;
         var ids: std.ArrayList([]const u8) = .empty;
-        for (ls) |o| if (o.kind == .rect or o.kind == .ellipse or o.kind == .polygon) try ids.append(l.arena, o.id);
+        for (ls) |o| if (o.kind == .rect or o.kind == .ellipse or o.kind == .polygon or o.kind == .path) try ids.append(l.arena, o.id);
         try l.errHint(3002, x.clip_pos, try std.fmt.allocPrint(l.arena, "unknown layer '{s}' in clip_to", .{cid}), diag.suggest(l.arena, cid, ids.items));
         return null;
     };
@@ -1907,8 +2439,8 @@ fn clipTarget(l: *Loader, raws: []const Raw, ls: []const Layer, i: usize, cid: [
         try l.err(1116, x.clip_pos, "layer '{s}' cannot clip itself", .{x.id});
         return null;
     }
-    if (!(target.kind == .rect or target.kind == .ellipse or target.kind == .polygon)) {
-        try l.errHint(1116, x.clip_pos, try std.fmt.allocPrint(l.arena, "'{s}' is a {s} layer; clip_to needs a rect, ellipse or polygon", .{ cid, @tagName(target.kind) }), "add a shape layer (it may be \"visible\": false) and clip to it");
+    if (!(target.kind == .rect or target.kind == .ellipse or target.kind == .polygon or target.kind == .path)) {
+        try l.errHint(1116, x.clip_pos, try std.fmt.allocPrint(l.arena, "'{s}' is a {s} layer; clip_to needs a rect, ellipse, polygon or path", .{ cid, @tagName(target.kind) }), "add a shape layer (it may be \"visible\": false) and clip to it");
         return null;
     }
     if (target.repeat != null) {
@@ -2007,7 +2539,39 @@ fn merge(l: *Loader, raws: []Raw, r: *Raw) Allocator.Error!?Node {
     return r.merged;
 }
 
-fn compileLayer(l: *Loader, d: *Design, lsyms: []const expr.LayerSymbol, m: *const Node, id: []const u8, kind: LayerKind, index: usize, outer: []const expr.Symbol, rgroups: []const usize, exposed: *[]const expr.Symbol) Allocator.Error!?Layer {
+/// A `gradient` object (a fill, a text's fill or `stroke.gradient`); null
+/// when it is not valid (reported). Any layer that paints a colour can use it.
+fn gradient(l: *Loader, gn: *const Node, scope: *const expr.Scope) Allocator.Error!?Gradient {
+    if (!try l.expectObject(gn, "gradient")) return null;
+    try l.checkFields(gn, &.{ "type", "angle", "stops" }, "gradient");
+    var g: Gradient = .{ .stops = &.{} };
+    if (gn.get("type")) |v| g.kind = (try l.enumField(GradientKind, v, "gradient type")) orelse .linear;
+    if (gn.get("angle")) |v| {
+        if (g.kind == .radial) try l.err(1101, v.pos, "'angle' only applies to linear and conic gradients", .{});
+        g.angle = try l.prop(v, .number, scope);
+    }
+    var stops: std.ArrayList(Gradient.Stop) = .empty;
+    if (gn.get("stops")) |sn| {
+        if (sn.data == .array and sn.data.array.len >= 2) {
+            // "#FF0000" or { "color": "#FF0000", "at": 0.3 }
+            for (sn.data.array) |*st| {
+                if (st.data == .object) {
+                    try l.checkFields(st, &.{ "color", "at" }, "a gradient stop");
+                    const cn = st.get("color") orelse {
+                        try l.err(1102, st.pos, "a gradient stop needs \"color\"", .{});
+                        continue;
+                    };
+                    const cp = (try l.prop(cn, .color, scope)) orelse continue;
+                    try stops.append(l.arena, .{ .color = cp, .at = if (st.get("at")) |an| try l.prop(an, .number, scope) else null });
+                } else if (try l.prop(st, .color, scope)) |cp| try stops.append(l.arena, .{ .color = cp });
+            }
+        } else try l.err(1103, sn.pos, "stops must be an array of at least 2 colors", .{});
+    } else try l.err(1102, gn.pos, "a gradient needs \"stops\"", .{});
+    g.stops = stops.items;
+    return if (g.stops.len >= 2) g else null;
+}
+
+fn compileLayer(l: *Loader, d: *Design, lsyms: []const expr.LayerSymbol, m: *const Node, id: []const u8, kind: LayerKind, index: usize, outer: []const expr.Symbol, rgroups: []const usize, part: ?usize, exposed: *[]const expr.Symbol) Allocator.Error!?Layer {
     const arena = l.arena;
     var layer: Layer = .{ .id = id, .kind = kind, .index = index, .pos = m.pos };
     var base_scope: expr.Scope = .{ .arena = arena, .params = d.symbols, .locals = outer, .layers = lsyms, .consts = d.const_symbols, .functions = d.fn_sigs, .rgroups = rgroups };
@@ -2017,11 +2581,16 @@ fn compileLayer(l: *Loader, d: *Design, lsyms: []const expr.LayerSymbol, m: *con
     var locals: std.ArrayList(expr.Symbol) = .empty;
     try locals.appendSlice(arena, outer);
     if (m.get("repeat")) |rn| if (try l.expectObject(rn, "repeat")) {
-        try l.checkFields(rn, &.{ "count", "each", "index", "item" }, "repeat");
+        try l.checkFields(rn, &.{ "count", "each", "index", "item", "columns", "rows", "cell", "origin" }, "repeat");
         var rep: Repeat = .{};
         const has_count = rn.get("count") != null;
         const has_each = rn.get("each") != null;
-        if (has_count == has_each) try l.err(1111, rn.pos, "repeat needs exactly one of \"count\" and \"each\"", .{});
+        const has_columns = rn.get("columns") != null;
+        if (has_count and has_each) {
+            try l.err(1111, rn.pos, "repeat needs exactly one of \"count\" and \"each\", or \"columns\" and \"rows\"", .{});
+        } else if (!has_count and !has_each and !(has_columns and rn.get("rows") != null)) {
+            try l.err(1111, rn.pos, "repeat needs exactly one of \"count\" and \"each\", or \"columns\" and \"rows\"", .{});
+        }
         if (rn.get("index")) |v| {
             if (try l.literalString(v, "repeat.index")) |s| {
                 if (expr.isIdent(s) and !expr.isReserved(s)) rep.index_name = s else try l.err(1103, v.pos, "'{s}' is not a valid loop name", .{s});
@@ -2040,12 +2609,17 @@ fn compileLayer(l: *Loader, d: *Design, lsyms: []const expr.LayerSymbol, m: *con
                     if (try l.literalString(itn, "repeat.item")) |s| {
                         if (expr.isIdent(s) and !expr.isReserved(s)) {
                             rep.item_name = s;
-                            try locals.append(arena, .{ .name = s, .ty = .{ .item = src.def } });
+                            try locals.append(arena, .{ .name = s, .ty = src.def.itemType() });
                         } else try l.err(1103, itn.pos, "'{s}' is not a valid loop name", .{s});
                     }
                 }
             }
         } else if (rn.get("item")) |itn| try l.err(1101, itn.pos, "repeat.item only applies with \"each\"", .{});
+        if (has_columns) {
+            rep.grid = try repeatGrid(l, rn, &base_scope, &locals);
+        } else for ([_][]const u8{ "rows", "cell", "origin" }) |k| if (rn.get(k)) |v| {
+            try l.errHint(1101, v.pos, try std.fmt.allocPrint(arena, "repeat.{s} only applies with \"columns\"", .{k}), "add repeat.columns");
+        };
         layer.repeat = rep;
     };
     base_scope.locals = locals.items;
@@ -2063,12 +2637,35 @@ fn compileLayer(l: *Loader, d: *Design, lsyms: []const expr.LayerSymbol, m: *con
     if (kind == .group) if (m.get("include")) |v| {
         if (v.data == .string) layer.include = v.data.string;
     };
+    // args: evaluated where the group is (with its own loop names); the
+    // layers inside see the component's params, which hide the same names
+    // of the design and of the groups around.
+    if (part) |pi| {
+        // A component shown on its own (the only layer of the design): its
+        // params are the design's, so the group passes nothing on.
+        if (d.preview_part != pi or index != 0) {
+            const pt = &l.parts.items[pi];
+            layer.args = try compileArgs(l, m, pt, scope);
+            exposed.* = try std.mem.concat(arena, expr.Symbol, &.{ locals.items, pt.param_syms });
+        }
+    } else if (m.get("args")) |an| if (m.get("include") == null) {
+        try l.errHint(1101, an.pos, "args only applies to a group with \"include\"", "remove it, or include a component");
+    };
     if (kind == .group) if (m.get("layout")) |fnode| if (try l.expectObject(fnode, "layout")) {
-        try l.checkFields(fnode, &.{ "direction", "gap", "x", "y", "align", "cross" }, "layout");
+        try l.checkFields(fnode, &.{ "direction", "gap", "x", "y", "align", "cross", "columns", "w", "row_gap" }, "layout");
         var flow: Flow = .{};
         if (fnode.get("direction")) |v| flow.direction = (try l.enumField(Direction, v, "layout direction")) orelse .row;
-        const main_scope = if (flow.direction == .row) &sx else &sy;
+        const main_scope = if (flow.direction == .column) &sy else &sx;
         if (fnode.get("gap")) |v| flow.gap = try l.prop(v, .number, main_scope);
+        if (flow.direction == .grid) {
+            if (fnode.get("columns")) |v| {
+                if (v.data == .array) flow.tracks = try gridTracks(l, v, &sx) else flow.columns_n = try l.prop(v, .number, scope);
+            } else try l.errHint(1102, fnode.pos, "a grid layout needs \"columns\"", "a number of columns, or a list of tracks such as [100, \"auto\", \"1fr\"]");
+            if (fnode.get("w")) |v| flow.width = try l.prop(v, .number, &sx);
+            if (fnode.get("row_gap")) |v| flow.row_gap = try l.prop(v, .number, &sy);
+        } else for ([_][]const u8{ "columns", "w", "row_gap" }) |k| if (fnode.get(k)) |v| {
+            try l.errHint(1101, v.pos, try std.fmt.allocPrint(arena, "layout {s} only applies to direction \"grid\"", .{k}), "set \"direction\": \"grid\"");
+        };
         if (fnode.get("x")) |v| flow.x = try l.prop(v, .number, &sx);
         if (fnode.get("y")) |v| flow.y = try l.prop(v, .number, &sy);
         if (fnode.get("align")) |v| {
@@ -2134,7 +2731,7 @@ fn compileLayer(l: *Loader, d: *Design, lsyms: []const expr.LayerSymbol, m: *con
 
     const shape_polygon = kind == .polygon and m.get("shape") != null;
     switch (kind) {
-        .rect, .ellipse, .image, .qr, .barcode, .polygon => if (kind != .polygon or shape_polygon) {
+        .rect, .ellipse, .image, .qr, .barcode, .polygon, .path => if (kind != .polygon or shape_polygon) {
             if (m.get("box")) |bn| {
                 if (try l.expectObject(bn, "box")) {
                     try l.checkFields(bn, &.{ "x", "y", "w", "h" }, "box");
@@ -2164,17 +2761,17 @@ fn compileLayer(l: *Loader, d: *Design, lsyms: []const expr.LayerSymbol, m: *con
                     }
                     if (ok) layer.box = .{ .x = props[0].?, .y = props[1].?, .w = props[2], .h = props[3] };
                 }
-            } else try l.err(1102, m.pos, "{s} layer '{s}' needs a \"box\"", .{ @tagName(kind), id });
+            } else if (kind != .path) try l.err(1102, m.pos, "{s} layer '{s}' needs a \"box\"", .{ @tagName(kind), id });
         } else if (m.get("box")) |bn| try l.err(1101, bn.pos, "a polygon has \"box\" only with \"shape\"", .{}),
         else => {},
     }
     switch (kind) {
-        .rect, .ellipse, .polygon, .text => {
+        .rect, .ellipse, .polygon, .text, .path => {
             if (kind != .text) if (m.get("fill")) |v| {
                 layer.fill = try l.prop(v, .color, scope);
             };
             if (m.get("stroke")) |sn| if (try l.expectObject(sn, "stroke")) {
-                try l.checkFields(sn, &.{ "color", "width", "dash", "arrow" }, "stroke");
+                try l.checkFields(sn, &.{ "color", "width", "dash", "arrow", "gradient" }, "stroke");
                 const cp = if (sn.get("color")) |v| try l.prop(v, .color, scope) else try constProp(arena, .{ .color = value.Color.black }, sn.pos);
                 const wp = if (sn.get("width")) |v| try l.prop(v, .number, scope) else try constProp(arena, .{ .number = 1 }, sn.pos);
                 var dash: std.ArrayList(Prop) = .empty;
@@ -2187,9 +2784,10 @@ fn compileLayer(l: *Loader, d: *Design, lsyms: []const expr.LayerSymbol, m: *con
                 }
                 var arrow: Arrow = .none;
                 if (sn.get("arrow")) |an| {
-                    if (kind != .polygon) try l.err(1101, an.pos, "arrowheads only apply to polygons", .{}) else arrow = (try l.enumField(Arrow, an, "arrow")) orelse .none;
+                    if (kind != .polygon and kind != .path) try l.err(1101, an.pos, "arrowheads only apply to polygons and paths", .{}) else arrow = (try l.enumField(Arrow, an, "arrow")) orelse .none;
                 }
-                if (cp != null and wp != null) layer.stroke = .{ .color = cp.?, .width = wp.?, .dash = dash.items, .arrow = arrow };
+                const sg = if (sn.get("gradient")) |gn| try gradient(l, gn, scope) else null;
+                if (cp != null and wp != null) layer.stroke = .{ .color = cp.?, .width = wp.?, .dash = dash.items, .arrow = arrow, .gradient = sg };
                 // A shape with a stroke and no fill is filled white: usually not the outline that was meant.
                 const closed_open = if (m.get("closed")) |cv| (cv.data == .bool and !cv.data.bool) else false;
                 const curve_only = if (m.get("arc")) |an| (if (an.get("pie")) |pv| (pv.data == .bool and !pv.data.bool) else false) else false;
@@ -2210,34 +2808,7 @@ fn compileLayer(l: *Loader, d: *Design, lsyms: []const expr.LayerSymbol, m: *con
             if (kind == .rect) if (m.get("radius")) |v| {
                 layer.radius = try l.prop(v, .number, scope);
             };
-            if (kind != .text) if (m.get("gradient")) |gn| if (try l.expectObject(gn, "gradient")) {
-                try l.checkFields(gn, &.{ "type", "angle", "stops" }, "gradient");
-                var g: Gradient = .{ .stops = &.{} };
-                if (gn.get("type")) |v| g.kind = (try l.enumField(GradientKind, v, "gradient type")) orelse .linear;
-                if (gn.get("angle")) |v| {
-                    if (g.kind == .radial) try l.err(1101, v.pos, "'angle' only applies to linear gradients", .{});
-                    g.angle = try l.prop(v, .number, scope);
-                }
-                var stops: std.ArrayList(Gradient.Stop) = .empty;
-                if (gn.get("stops")) |sn| {
-                    if (sn.data == .array and sn.data.array.len >= 2) {
-                        // "#FF0000" or { "color": "#FF0000", "at": 0.3 }
-                        for (sn.data.array) |*st| {
-                            if (st.data == .object) {
-                                try l.checkFields(st, &.{ "color", "at" }, "a gradient stop");
-                                const cn = st.get("color") orelse {
-                                    try l.err(1102, st.pos, "a gradient stop needs \"color\"", .{});
-                                    continue;
-                                };
-                                const cp = (try l.prop(cn, .color, scope)) orelse continue;
-                                try stops.append(arena, .{ .color = cp, .at = if (st.get("at")) |an| try l.prop(an, .number, scope) else null });
-                            } else if (try l.prop(st, .color, scope)) |cp| try stops.append(arena, .{ .color = cp });
-                        }
-                    } else try l.err(1103, sn.pos, "stops must be an array of at least 2 colors", .{});
-                } else try l.err(1102, gn.pos, "a gradient needs \"stops\"", .{});
-                g.stops = stops.items;
-                if (g.stops.len >= 2) layer.gradient = g;
-            };
+            if (m.get("gradient")) |gn| layer.gradient = try gradient(l, gn, scope);
         },
         else => {},
     }
@@ -2319,6 +2890,7 @@ fn compileLayer(l: *Loader, d: *Design, lsyms: []const expr.LayerSymbol, m: *con
             if (m.get("max_height")) |v| layer.max_height = try l.prop(v, .number, &sy);
             if (m.get("min_size")) |v| layer.min_size = try l.prop(v, .number, scope);
             if (m.get("min_squeeze")) |v| layer.min_squeeze = try l.prop(v, .number, scope);
+            if (m.get("tracking")) |v| layer.tracking = try l.prop(v, .number, scope);
             if (m.get("shrink_group")) |v| layer.shrink_group = try l.literalString(v, "shrink_group");
             if (m.get("markup")) |v| {
                 if (v.data == .bool) layer.markup = v.data.bool else try l.err(1103, v.pos, "markup must be true or false", .{});
@@ -2328,9 +2900,22 @@ fn compileLayer(l: *Loader, d: *Design, lsyms: []const expr.LayerSymbol, m: *con
                 @field(layer, key) = fs;
             };
             if (m.get("icon_scale")) |v| layer.icon_scale = try l.prop(v, .number, scope);
-            if (!layer.markup) for ([_][]const u8{ "font_bold", "font_italic", "font_bold_italic", "icon_scale" }) |key| if (m.get(key)) |v| {
-                try l.report(.warning, 1101, v.pos, try std.fmt.allocPrint(arena, "'{s}' only applies with \"markup\": true", .{key}), "add \"markup\": true to the layer");
-            };
+            if (m.get("bold")) |v| layer.bold = try l.prop(v, .bool, scope);
+            if (m.get("italic")) |v| layer.italic = try l.prop(v, .bool, scope);
+            if (!layer.markup) {
+                // `bold` and `italic` use the style fonts too, unless they are a literal false.
+                const b = styleSet(m.get("bold"));
+                const i = styleSet(m.get("italic"));
+                const uses = [_]struct { key: []const u8, used: bool, with: []const u8 }{
+                    .{ .key = "font_bold", .used = b, .with = "\"markup\": true or \"bold\": true" },
+                    .{ .key = "font_italic", .used = i, .with = "\"markup\": true or \"italic\": true" },
+                    .{ .key = "font_bold_italic", .used = b and i, .with = "\"markup\": true, or \"bold\" and \"italic\"" },
+                    .{ .key = "icon_scale", .used = false, .with = "\"markup\": true" },
+                };
+                for (uses) |u| if (!u.used) if (m.get(u.key)) |v| {
+                    try l.report(.warning, 1101, v.pos, try std.fmt.allocPrint(arena, "'{s}' only applies with {s}", .{ u.key, u.with }), try std.fmt.allocPrint(arena, "add {s} to the layer", .{u.with}));
+                };
+            }
         },
         .qr, .barcode => {
             if (kind == .barcode) {
@@ -2392,8 +2977,11 @@ fn compileLayer(l: *Loader, d: *Design, lsyms: []const expr.LayerSymbol, m: *con
             if (m.get("logo")) |v| layer.logo = try l.prop(v, .number, scope);
             if (m.get("logo_src")) |v| layer.logo_src = try l.template(v, scope);
         },
+        .path => try compilePath(l, m, &layer, id, scope, &sx, &sy),
         .image => {
             if (m.get("src")) |v| layer.src = try l.template(v, scope) else try l.err(1102, m.pos, "image layer '{s}' needs \"src\"", .{id});
+            if (m.get("tint")) |v| layer.tint = try l.prop(v, .color, scope);
+            if (m.get("tint_strength")) |v| layer.tint_strength = try l.prop(v, .number, scope);
             if (m.get("fit")) |v| {
                 const got = try l.enumOrExpr(Fit, v, "fit", scope);
                 layer.fit = got.lit orelse .fill;
@@ -2430,6 +3018,210 @@ fn compileLayer(l: *Loader, d: *Design, lsyms: []const expr.LayerSymbol, m: *con
 }
 
 const text_isIconName = @import("text.zig").isIconName;
+
+/// The fields only a path layer has: `d` (read now when it has no holes)
+/// [1102, 1120], `fill_rule`, and `fit` and `view_box`, which need a box
+/// [1101].
+fn compilePath(l: *Loader, m: *const Node, layer: *Layer, id: []const u8, scope: *const expr.Scope, sx: *const expr.Scope, sy: *const expr.Scope) Allocator.Error!void {
+    if (m.get("d")) |v| {
+        layer.d = try l.template(v, scope);
+        if (layer.d) |t| if (try literalText(l.arena, t.t)) |s| {
+            switch (try pathdata.parse(l.arena, s)) {
+                .ok => |path| layer.d_path = path,
+                .err => |e| try l.errHint(1120, v.pos, try std.fmt.allocPrint(l.arena, "path layer '{s}': d is not valid path data at byte {d}: {s}", .{ id, e.at, e.msg }), "commands are M, L, H, V, C, S, Q, T, A and Z (lower case: relative), each followed by its numbers"),
+            }
+        };
+    } else try l.err(1102, m.pos, "path layer '{s}' needs \"d\"", .{id});
+    if (m.get("fill_rule")) |v| {
+        const got = try l.enumOrExpr(FillRule, v, "fill_rule", scope);
+        layer.fill_rule = got.lit orelse .nonzero;
+        layer.fill_rule_expr = got.expr;
+    }
+    const boxed = m.get("box") != null;
+    if (m.get("fit")) |v| {
+        if (!boxed) try l.errHint(1101, v.pos, "fit only applies to a path with a \"box\"", "add a box, or remove fit: without a box the path is drawn in canvas coordinates");
+        const got = try l.enumOrExpr(PathFit, v, "fit", scope);
+        layer.path_fit = got.lit orelse .contain;
+        layer.path_fit_expr = got.expr;
+    }
+    if (m.get("view_box")) |v| {
+        if (!boxed) try l.errHint(1101, v.pos, "view_box only applies to a path with a \"box\"", "add a box, or remove view_box: without a box the path is drawn in canvas coordinates");
+        if (v.data == .array and v.data.array.len == 4) {
+            var props: [4]Prop = undefined;
+            var ok = true;
+            for (v.data.array, 0..) |*vn, i| {
+                const p = try l.prop(vn, .number, if (i % 2 == 0) sx else sy);
+                if (p) |q| props[i] = q else ok = false;
+            }
+            if (ok) layer.view_box = props;
+        } else try l.err(1103, v.pos, "view_box must be an array [x, y, w, h]", .{});
+    }
+}
+
+/// The text of a template without `{…}` holes; null when it has any.
+fn literalText(arena: Allocator, t: expr.Template) Allocator.Error!?[]const u8 {
+    for (t.parts) |part| if (part != .lit) return null;
+    if (t.parts.len == 1) return t.parts[0].lit;
+    var out: std.ArrayList(u8) = .empty;
+    for (t.parts) |part| try out.appendSlice(arena, part.lit);
+    return out.items;
+}
+
+/// The `args` of a group that includes component `pt`: one per param of
+/// the component, the default where an arg is left out [1103, 1117, 1118].
+/// `repeat.columns` and the fields that go with it; adds `col`, `row` and
+/// (with `cell`) `cell` to the loop names.
+fn repeatGrid(l: *Loader, rn: *const Node, scope: *const expr.Scope, locals: *std.ArrayList(expr.Symbol)) Allocator.Error!?RepeatGrid {
+    const arena = l.arena;
+    const sx = Loader.withAxis(scope, .x);
+    const sy = Loader.withAxis(scope, .y);
+    try locals.append(arena, .{ .name = "col", .ty = .number });
+    try locals.append(arena, .{ .name = "row", .ty = .number });
+    const columns = (try l.prop(rn.get("columns").?, .number, scope)) orelse return null;
+    var g: RepeatGrid = .{ .columns = columns };
+    if (rn.get("rows")) |v| g.rows = try l.prop(v, .number, scope);
+    if (rn.get("origin")) |v| {
+        const got = try l.enumOrExpr(GridOrigin, v, "repeat origin", scope);
+        g.origin = got.lit orelse .@"top-left";
+        g.origin_expr = got.expr;
+    }
+    if (rn.get("cell")) |cn| if (try l.expectObject(cn, "repeat.cell")) {
+        try l.checkFields(cn, &.{ "w", "h", "gap", "row_gap" }, "repeat.cell");
+        if (cn.get("w")) |v| g.cell_w = try l.prop(v, .number, &sx) else try l.err(1102, cn.pos, "repeat.cell needs \"w\"", .{});
+        if (cn.get("h")) |v| g.cell_h = try l.prop(v, .number, &sy) else try l.err(1102, cn.pos, "repeat.cell needs \"h\"", .{});
+        if (cn.get("gap")) |v| g.gap = try l.prop(v, .number, &sx);
+        if (cn.get("row_gap")) |v| g.row_gap = try l.prop(v, .number, &sy);
+        try locals.append(arena, .{ .name = "cell", .ty = .{ .item = &cell_def } });
+        g.cell = true;
+    };
+    return g;
+}
+
+fn compileArgs(l: *Loader, m: *const Node, pt: *const Part, scope: *const expr.Scope) Allocator.Error![]const Arg {
+    const arena = l.arena;
+    var given: []const Node.Field = &.{};
+    var at = if (m.get("include")) |v| v.pos else m.pos;
+    if (m.get("args")) |an| {
+        at = an.pos;
+        if (try l.expectObject(an, "args")) given = an.data.object;
+    }
+    var names: std.ArrayList([]const u8) = .empty;
+    for (pt.params) |p| try names.append(arena, p.name);
+    for (given) |f| {
+        for (pt.params) |p| {
+            if (std.mem.eql(u8, p.name, f.key)) break;
+        } else {
+            const hint = diag.suggest(arena, f.key, names.items) orelse if (pt.params.len == 0)
+                "the component has no params; declare it in the component's \"params\""
+            else
+                try std.fmt.allocPrint(arena, "its params are {s}", .{try std.mem.join(arena, ", ", names.items)});
+            try l.errHint(1117, f.key_pos, try std.fmt.allocPrint(arena, "'{s}' is not a param of component '{s}'", .{ f.key, pt.file }), hint);
+        }
+    }
+    var args: std.ArrayList(Arg) = .empty;
+    for (pt.params) |*p| {
+        const v: ?*const Node = for (given) |*f| {
+            if (std.mem.eql(u8, f.key, p.name)) break &f.value;
+        } else null;
+        if (v) |n| {
+            if (try compileArg(l, p, n, scope)) |a| try args.append(arena, a);
+        } else if (p.default) |dv| {
+            try args.append(arena, .{ .name = p.name, .param = p, .literal = dv, .pos = at });
+        } else {
+            try l.errHint(1118, at, try std.fmt.allocPrint(arena, "component '{s}' needs a value for its param '{s}'", .{ pt.file, p.name }), try std.fmt.allocPrint(arena, "add \"args\": {{ \"{s}\": ... }} to the group, or give the param a \"default\" in the component", .{p.name}));
+        }
+    }
+    return args.items;
+}
+
+/// One arg: a number or true/false is a literal, a string an expression
+/// (seen from the group), an array or object a list literal [1103, 3003].
+fn compileArg(l: *Loader, p: *const Param, n: *const Node, scope: *const expr.Scope) Allocator.Error!?Arg {
+    const arena = l.arena;
+    var a: Arg = .{ .name = p.name, .param = p, .pos = n.pos };
+    switch (p.kind) {
+        .list => {
+            if (n.data == .array or n.data == .object) {
+                switch (try convertJson(arena, p, n)) {
+                    .ok => |v| a.literal = v,
+                    .bad => |msg| {
+                        try l.err(1103, n.pos, "arg '{s}': {s}", .{ p.name, msg });
+                        return null;
+                    },
+                }
+                return a;
+            }
+            const what = try std.fmt.allocPrint(arena, "arg '{s}'", .{p.name});
+            const src = (try l.listSource(n, what, scope)) orelse return null;
+            const want = p.item.?;
+            if (!src.def.sameShape(want)) {
+                var fields: std.ArrayList([]const u8) = .empty;
+                for (want.names, want.types) |fname, ft| try fields.append(arena, try std.fmt.allocPrint(arena, "{s} ({s})", .{ fname, ft.toType().name() }));
+                try l.errHint(3003, n.pos, try std.fmt.allocPrint(arena, "arg '{s}': the list's items do not have the fields of the param's items", .{p.name}), try std.fmt.allocPrint(arena, "the items need the fields {s}, in this order", .{try std.mem.join(arena, ", ", fields.items)}));
+                return null;
+            }
+            a.prop = src.prop;
+            return a;
+        },
+        .text, .@"enum", .image => {
+            a.prop = (try textArg(l, p, n, scope)) orelse return null;
+            return a;
+        },
+        else => {
+            a.prop = (try l.prop(n, p.ty, scope)) orelse return null;
+            return a;
+        },
+    }
+}
+
+/// A text, enum or image arg: an expression giving text (or an image).
+/// A bare word is a name, so fixed text needs quotes [1103, 3002, 3003].
+fn textArg(l: *Loader, p: *const Param, n: *const Node, scope: *const expr.Scope) Allocator.Error!?Prop {
+    const arena = l.arena;
+    const quote_hint = "fixed text is quoted inside the string: \"'Fire'\"";
+    if (n.data != .string) {
+        try l.errHint(1103, n.pos, try std.fmt.allocPrint(arena, "arg '{s}' must be an expression string, found {s}", .{ p.name, n.kindName() }), quote_hint);
+        return null;
+    }
+    try l.note(n.pos, if (p.kind == .image) null else .text, false, scope);
+    var problem: ?expr.Problem = null;
+    const node = expr.parse(arena, n.data.string, 0, &problem) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Invalid => {
+            var pr = problem.?;
+            if (pr.hint == null) pr.hint = quote_hint;
+            try l.exprProblem(n.pos, pr);
+            return null;
+        },
+    };
+    var c: expr.Checker = .{ .scope = scope, .problem = &problem };
+    const t = c.check(node) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Invalid => {
+            var pr = problem.?;
+            if (pr.code == 3002 and pr.hint == null) pr.hint = quote_hint;
+            try l.exprProblem(n.pos, pr);
+            return null;
+        },
+    };
+    if (!(t == .text or (p.kind == .image and t == .image))) {
+        try l.exprProblem(n.pos, .{
+            .code = 3003,
+            .start = node.start,
+            .end = node.end,
+            .message = try std.fmt.allocPrint(arena, "arg '{s}' needs {s}, the expression gives a {s}", .{ p.name, if (p.kind == .image) "text or an image" else "text", t.name() }),
+        });
+        return null;
+    }
+    return .{ .node = node, .pos = n.pos };
+}
+
+/// Whether a `bold` or `italic` field can switch the style on: present and
+/// not a literal false.
+fn styleSet(v: ?*const json.Node) bool {
+    const n = v orelse return false;
+    return !(n.data == .bool and !n.data.bool);
+}
 
 /// A font name must be "default" or declared in `fonts` [4004].
 fn checkFontName(l: *Loader, d: *const Design, s: []const u8, pos: u32) Allocator.Error!void {
@@ -2796,6 +3588,86 @@ test "list constants: empty, mixed and ragged lists are errors; layer reading co
     try std.testing.expect(d.consts[2].reads_layers);
 }
 
+test "typed constants: types the checker sees, and every error" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var diags = diag.List.init(a);
+    const ok =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 100, "height": 50 },
+        \\  "consts": {
+        \\    "types": { "type": "list", "item": "color", "value": ["#E33", "#3A3"] },
+        \\    "names": { "type": "list", "item": "text", "value": ["Fire", "Ice"] },
+        \\    "none": { "type": "list", "item": "number", "value": [] },
+        \\    "rows": { "type": "list", "item": { "name": "text", "kind": { "type": "enum", "options": ["a", "b"] }, "cost": "number" }, "value": [{ "name": "x", "cost": 1 }, { "name": "y", "kind": "b", "cost": 2 }] },
+        \\    "accent": { "type": "color", "value": "#112233" },
+        \\    "prefix": { "type": "text", "value": "No. " },
+        \\    "old": [1, 2],
+        \\    "plain": "accent"
+        \\  },
+        \\  "layers": [
+        \\    { "id": "r", "type": "rect", "box": { "x": "len(types) + sum(none) + rows.y.cost + old[1].value", "y": 0, "w": 10, "h": 10 }, "fill": "types[1]", "visible": "has(names, 'Ice') and names[0] == 'Fire' and names.Ice == 'Ice' and rows[0].kind == 'a'" },
+        \\    { "id": "g", "type": "group", "repeat": { "each": "types", "item": "c" }, "layers": [
+        \\      { "id": "e", "type": "ellipse", "box": { "x": 0, "y": 0, "w": 5, "h": 5 }, "fill": "c", "stroke": { "color": "last(types)" } }
+        \\    ] },
+        \\    { "id": "t", "type": "text", "text": "{prefix}{join(names, ', ')}", "at": { "x": 0, "y": 20 }, "color": "plain" }
+        \\  ]
+        \\}
+    ;
+    const d = try load(a, &diags, "t.design.json", ok);
+    try std.testing.expectEqual(@as(usize, 0), diags.items.items.len);
+    try std.testing.expectEqual(@as(usize, 8), d.consts.len);
+    const types = d.const_symbols[0].ty.list;
+    try std.testing.expect(types.bare and types.types[0] == .color);
+    try std.testing.expectEqual(@as(usize, 2), d.consts[0].value.?.list.len);
+    try std.testing.expect(d.const_symbols[3].ty.list.find("kind") != null);
+    // A left-out enum field is its first option.
+    try std.testing.expectEqualStrings("a", d.consts[3].value.?.list[0][1].text);
+    try std.testing.expect(d.const_symbols[4].ty == .color);
+    try std.testing.expectEqualStrings("No. ", d.consts[5].value.?.text);
+    // An untyped scalar list keeps items with a `value` field.
+    try std.testing.expect(!d.const_symbols[6].ty.list.bare);
+    try std.testing.expect(d.const_symbols[7].ty == .color);
+
+    const bad =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 100, "height": 50 },
+        \\  "consts": {
+        \\    "a": { "type": "colour", "value": "#FFF" },
+        \\    "b": { "value": 1 },
+        \\    "c": { "type": "color" },
+        \\    "d": { "type": "color", "value": "accent" },
+        \\    "e": { "type": "number", "value": "1" },
+        \\    "f": { "type": "list", "value": [] },
+        \\    "g": { "type": "list", "item": "color", "value": ["#FFF", 1] },
+        \\    "h": { "type": "list", "item": "enum", "value": [] },
+        \\    "i": { "type": "list", "item": "color", "value": "#FFF" },
+        \\    "j": { "type": "list", "item": { "n": "number" }, "value": [{ "n": "x" }, { "m": 1 }, 3] },
+        \\    "k": { "type": "text", "value": "x", "item": "text" },
+        \\    "l": { "type": "list", "item": {}, "value": [] },
+        \\    "m": { "type": "text", "value": "x", "extra": 1 },
+        \\    "n": { "type": "list", "item": "color", "value": ["#FFF"] }
+        \\  },
+        \\  "layers": [
+        \\    { "id": "r", "type": "rect", "box": { "x": 0, "y": 0, "w": 10, "h": 10 }, "fill": "n[0].value" }
+        \\  ]
+        \\}
+    ;
+    var d2 = diag.List.init(a);
+    _ = try load(a, &d2, "t.design.json", bad);
+    var codes: std.ArrayList(u16) = .empty;
+    for (d2.items.items) |x| try codes.append(a, x.code);
+    try std.testing.expectEqualSlices(u16, &.{ 1103, 1102, 1102, 1103, 1103, 1102, 1103, 1103, 1103, 1103, 1103, 1103, 1101, 1103, 1101, 3003 }, codes.items);
+    try std.testing.expectEqualStrings("/consts/g/value/1", d2.items.items[6].path);
+    try std.testing.expectEqualStrings("item 1 of 'g' must be a color like \"#RRGGBB\", found a number", d2.items.items[6].message);
+    try std.testing.expectEqualStrings("/consts/j/value/0/n", d2.items.items[9].path);
+}
+
 test "polygon point runs: shapes of the entries are checked when the design loads" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
@@ -2828,4 +3700,163 @@ test "polygon point runs: shapes of the entries are checked when the design load
     try std.testing.expectEqual(@as(usize, 1), countCode(&diags, 1101));
     try std.testing.expectEqual(@as(usize, 1), countCode(&diags, 3002));
     try std.testing.expectEqual(@as(usize, 1), countCode(&diags, 1109));
+}
+
+test "text bold and italic: booleans or expressions; style fonts need markup, bold or italic" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var diags = diag.List.init(a);
+    const src =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 100, "height": 50 },
+        \\  "fonts": { "b": "b.ttf", "i": "i.ttf", "bi": "bi.ttf" },
+        \\  "params": { "rare": { "type": "bool", "default": false } },
+        \\  "layers": [
+        \\    { "id": "lit", "type": "text", "text": "x", "at": { "x": 0, "y": 0 }, "bold": true, "font_bold": "b" },
+        \\    { "id": "ex", "type": "text", "text": "x", "at": { "x": 0, "y": 0 }, "bold": "rare", "italic": "not rare", "font_bold": "b", "font_italic": "i", "font_bold_italic": "bi" },
+        \\    { "id": "off", "type": "text", "text": "x", "at": { "x": 0, "y": 0 }, "bold": false, "font_bold": "b" },
+        \\    { "id": "it", "type": "text", "text": "x", "at": { "x": 0, "y": 0 }, "italic": true, "font_bold": "b", "font_bold_italic": "bi" }
+        \\  ]
+        \\}
+    ;
+    const d = try load(a, &diags, "t.design.json", src);
+    try std.testing.expectEqual(@as(usize, 0), diags.errorCount());
+    try std.testing.expect(d.layers[0].bold != null and d.layers[0].italic == null);
+    try std.testing.expect(d.layers[1].bold != null and d.layers[1].italic != null);
+    // `off`: font_bold with a literal false; `it`: font_bold and font_bold_italic without bold.
+    try std.testing.expectEqual(@as(usize, 3), countCode(&diags, 1101));
+
+    var diags2 = diag.List.init(a);
+    _ = try load(a, &diags2, "t.design.json",
+        \\{ "format": 1, "name": "t", "canvas": { "width": 10, "height": 10 },
+        \\  "layers": [ { "id": "t", "type": "text", "text": "x", "at": { "x": 0, "y": 0 }, "bold": 3 } ] }
+    );
+    try std.testing.expect(diags2.errorCount() > 0);
+}
+
+fn testLayers(a: Allocator, diags: *diag.List, comptime layers: []const u8) Allocator.Error!*Design {
+    return load(a, diags, "t.design.json", "{ \"format\": 1, \"name\": \"t\", \"canvas\": { \"width\": 100, \"height\": 100 }, \"layers\": [" ++ layers ++ "] }");
+}
+
+test "repeat grids: columns, rows, cell and origin; col, row and cell names [1101, 1102, 1111, 3002]" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var diags = diag.List.init(a);
+    const d = try testLayers(a, &diags,
+        \\{ "id": "g", "type": "group", "repeat": { "count": 5, "index": "f", "columns": 3, "rows": 2, "cell": { "w": 10, "h": "10 + 2", "gap": 1 }, "origin": "bottom-right" },
+        \\  "translate": { "x": "cell.x + col", "y": "cell.y + row + f" }, "layers": [
+        \\  { "id": "r", "type": "rect", "box": { "x": "cell.w", "y": "cell.h", "w": "col", "h": "row" } }
+        \\] },
+        \\{ "id": "whole", "type": "rect", "repeat": { "columns": 2, "rows": 2 }, "box": { "x": "col", "y": "row", "w": 1, "h": 1 } }
+    );
+    try std.testing.expectEqual(@as(usize, 0), diags.errorCount());
+    const g = d.layers[0].repeat.?.grid.?;
+    try std.testing.expect(g.cell);
+    try std.testing.expectEqual(GridOrigin.@"bottom-right", g.origin);
+    try std.testing.expect(d.layers[2].repeat.?.count == null);
+    try std.testing.expect(!d.layers[2].repeat.?.grid.?.cell);
+
+    // cell without repeat.cell, rows without columns, cell without h,
+    // columns alone, count and each together.
+    diags = diag.List.init(a);
+    _ = try testLayers(a, &diags,
+        \\{ "id": "a", "type": "rect", "repeat": { "count": 4, "columns": 2 }, "box": { "x": "cell.x", "y": 0, "w": 1, "h": 1 } },
+        \\{ "id": "b", "type": "rect", "repeat": { "count": 4, "rows": 2 }, "box": { "x": 0, "y": 0, "w": 1, "h": 1 } },
+        \\{ "id": "c", "type": "rect", "repeat": { "count": 4, "columns": 2, "cell": { "w": 1 } }, "box": { "x": 0, "y": 0, "w": 1, "h": 1 } },
+        \\{ "id": "e", "type": "rect", "repeat": { "columns": 2 }, "box": { "x": 0, "y": 0, "w": 1, "h": 1 } },
+        \\{ "id": "f", "type": "rect", "repeat": { "count": 2, "each": "[1]", "columns": 2 }, "box": { "x": 0, "y": 0, "w": 1, "h": 1 } }
+    );
+    try std.testing.expectEqual(@as(usize, 1), countCode(&diags, 3002));
+    try std.testing.expectEqual(@as(usize, 1), countCode(&diags, 1101));
+    try std.testing.expectEqual(@as(usize, 1), countCode(&diags, 1102));
+    try std.testing.expectEqual(@as(usize, 2), countCode(&diags, 1111));
+    for (diags.items.items) |x| if (x.code == 3002) {
+        try std.testing.expect(std.mem.indexOf(u8, x.hint.?, "repeat.cell") != null);
+    };
+}
+
+test "grid layout: tracks as numbers, expressions, auto and fr [1101, 1102, 1103]" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var diags = diag.List.init(a);
+    const d = try testLayers(a, &diags,
+        \\{ "id": "g", "type": "group", "layout": { "direction": "grid", "columns": [20, "canvas.w / 10", "auto", "2fr", "0.5fr"], "w": 90, "gap": 2, "row_gap": 3 }, "layers": [] },
+        \\{ "id": "h", "type": "group", "layout": { "direction": "grid", "columns": "1 + 2" }, "layers": [] }
+    );
+    try std.testing.expectEqual(@as(usize, 0), diags.errorCount());
+    const t = d.layers[0].flow.?.tracks;
+    try std.testing.expectEqual(@as(usize, 5), t.len);
+    try std.testing.expect(t[0] == .fixed and t[1] == .fixed and t[2] == .auto);
+    try std.testing.expectEqual(@as(f64, 2), t[3].fr);
+    try std.testing.expectEqual(@as(f64, 0.5), t[4].fr);
+    try std.testing.expect(d.layers[1].flow.?.columns_n != null);
+
+    diags = diag.List.init(a);
+    _ = try testLayers(a, &diags,
+        \\{ "id": "a", "type": "group", "layout": { "direction": "grid" }, "layers": [] },
+        \\{ "id": "b", "type": "group", "layout": { "direction": "row", "columns": 2, "w": 10 }, "layers": [] },
+        \\{ "id": "c", "type": "group", "layout": { "direction": "grid", "columns": ["2 fr", "0fr", true, []] }, "layers": [] },
+        \\{ "id": "e", "type": "group", "layout": { "direction": "grid", "columns": [] }, "layers": [] }
+    );
+    try std.testing.expectEqual(@as(usize, 1), countCode(&diags, 1102));
+    try std.testing.expectEqual(@as(usize, 2), countCode(&diags, 1101));
+    try std.testing.expectEqual(@as(usize, 5), countCode(&diags, 1103));
+}
+
+test "fr shares" {
+    try std.testing.expectEqual(@as(?f64, 1), frShare("1fr"));
+    try std.testing.expectEqual(@as(?f64, 2.5), frShare("2.5fr"));
+    try std.testing.expectEqual(@as(?f64, null), frShare("fr"));
+    try std.testing.expectEqual(@as(?f64, null), frShare("0fr"));
+    try std.testing.expectEqual(@as(?f64, null), frShare(".5fr"));
+    try std.testing.expect(looksLikeFr("2 fr") and looksLikeFr(".5fr") and !looksLikeFr("my_fr") and !looksLikeFr("1 + fr"));
+}
+
+test "tracking, text gradients, stroke gradients and conic gradients" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var diags = diag.List.init(a);
+    const src =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 100, "height": 50 },
+        \\  "layers": [
+        \\    { "id": "t", "type": "text", "text": "Hi", "at": { "x": 0, "y": 0 }, "tracking": -0.05, "gradient": { "type": "conic", "angle": 45, "stops": ["#FF0000", "#0000FF"] }, "stroke": { "width": 2, "gradient": { "stops": ["#000000", "#FFFFFF"] } } },
+        \\    { "id": "r", "type": "rect", "box": { "x": 0, "y": 0, "w": 10, "h": 10 }, "fill": "#FFFFFF", "stroke": { "width": 2, "gradient": { "type": "radial", "stops": ["#000000", "#FFFFFF"] } } }
+        \\  ]
+        \\}
+    ;
+    const d = try load(a, &diags, "t.design.json", src);
+    try std.testing.expectEqual(@as(usize, 0), diags.items.items.len);
+    const t = d.layers[0];
+    try std.testing.expect(t.tracking != null);
+    try std.testing.expectEqual(GradientKind.conic, t.gradient.?.kind);
+    try std.testing.expect(t.gradient.?.angle != null);
+    try std.testing.expectEqual(GradientKind.linear, t.stroke.?.gradient.?.kind);
+    try std.testing.expectEqual(GradientKind.radial, d.layers[1].stroke.?.gradient.?.kind);
+
+    var bad = diag.List.init(a);
+    _ = try load(a, &bad, "t.design.json",
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 100, "height": 50 },
+        \\  "layers": [
+        \\    { "id": "r", "type": "rect", "box": { "x": 0, "y": 0, "w": 10, "h": 10 }, "fill": "#FFFFFF", "stroke": { "gradient": { "type": "radial", "angle": 10, "stops": ["#000000", "#FFFFFF"] } } },
+        \\    { "id": "e", "type": "ellipse", "box": { "x": 0, "y": 0, "w": 10, "h": 10 }, "fill": "#FFFFFF", "stroke": { "gradient": { "type": "spiral", "stops": ["#000000"] } } },
+        \\    { "id": "t", "type": "text", "text": "Hi", "at": { "x": 0, "y": 0 }, "tracking": "'wide'" }
+        \\  ]
+        \\}
+    );
+    try std.testing.expectEqual(@as(usize, 1), countCode(&bad, 1101));
+    // The unknown type and the single stop.
+    try std.testing.expectEqual(@as(usize, 2), countCode(&bad, 1103));
+    try std.testing.expect(bad.errorCount() >= 3);
 }

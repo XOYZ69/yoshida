@@ -263,9 +263,18 @@ const Face = struct {
     }
 
     /// Width of a line in pixels; `style` overrides the style of every
-    /// byte (for an ellipsis).
-    fn measure(f: Face, s: []const u8, size: f32, style: ?u8) f32 {
-        if (f.rich == null) return f.font.measure(s, size);
+    /// byte (for an ellipsis). `track` pixels are added before every code
+    /// point but the first.
+    fn measure(f: Face, s: []const u8, size: f32, style: ?u8, track: f32) f32 {
+        if (f.rich == null) {
+            const w = f.font.measure(s, size);
+            if (track == 0) return w;
+            var n: usize = 0;
+            var it = codepoints(s);
+            while (it.next()) |_| n += 1;
+            if (n < 2) return w;
+            return w + track * @as(f32, @floatFromInt(n - 1));
+        }
         var total: f32 = 0;
         var prev: ?u21 = null;
         var prev_font: ?*const Font = null;
@@ -273,6 +282,7 @@ const Face = struct {
         while (true) {
             const at = it.i;
             const cp = it.next() orelse break;
+            if (track != 0 and at > 0) total += track;
             const x = f.item(s.ptr + at, cp, style);
             if (x.icon) |idx| {
                 total += f.rich.?.iconWidth(idx, size);
@@ -324,6 +334,8 @@ pub const Layout = struct {
     /// sideways). `block_w` and the line widths stay at full size; a drawn
     /// block is `block_w * xscale` wide.
     xscale: f32 = 1,
+    /// Pixels added between code points (letter spacing).
+    tracking: f32 = 0,
 };
 
 pub const Options = struct {
@@ -334,17 +346,20 @@ pub const Options = struct {
     justify: bool = false,
     /// Rich text: `text` must then be `rich.base`.
     rich: ?*const Rich = null,
+    /// Letter spacing in ems (font sizes), added between code points.
+    tracking: f32 = 0,
 };
 
 pub fn layout(arena: Allocator, f: *const Font, text: []const u8, o: Options) Allocator.Error!Layout {
     const sc = f.scale(o.size);
     const face: Face = .{ .font = f, .rich = o.rich };
+    const track: f32 = if (std.math.isFinite(o.tracking * o.size)) o.tracking * o.size else 0;
     var lines: std.ArrayList(Line) = .empty;
     var paras = std.mem.splitScalar(u8, text, '\n');
     while (paras.next()) |para_raw| {
         const para = std.mem.trimEnd(u8, para_raw, "\r");
         const wrap = o.wrap orelse {
-            try lines.append(arena, .{ .text = para, .width = face.measure(para, o.size, null), .stretch = false });
+            try lines.append(arena, .{ .text = para, .width = face.measure(para, o.size, null, track), .stretch = false });
             continue;
         };
         // Greedy wrap on spaces.
@@ -357,9 +372,9 @@ pub fn layout(arena: Allocator, f: *const Font, text: []const u8, o: Options) Al
             const we = ws + word.len;
             if (start) |st| {
                 const candidate = para[st..we];
-                if (face.measure(candidate, o.size, null) > wrap) {
+                if (face.measure(candidate, o.size, null, track) > wrap) {
                     const t = para[st..end];
-                    try lines.append(arena, .{ .text = t, .width = face.measure(t, o.size, null), .stretch = o.justify });
+                    try lines.append(arena, .{ .text = t, .width = face.measure(t, o.size, null, track), .stretch = o.justify });
                     start = ws;
                 }
             } else start = ws;
@@ -367,7 +382,7 @@ pub fn layout(arena: Allocator, f: *const Font, text: []const u8, o: Options) Al
         }
         if (start) |st| {
             const t = para[st..end];
-            try lines.append(arena, .{ .text = t, .width = face.measure(t, o.size, null), .stretch = false });
+            try lines.append(arena, .{ .text = t, .width = face.measure(t, o.size, null, track), .stretch = false });
         } else {
             try lines.append(arena, .{ .text = "", .width = 0, .stretch = false });
         }
@@ -384,7 +399,8 @@ pub fn layout(arena: Allocator, f: *const Font, text: []const u8, o: Options) Al
         while (true) {
             const t = std.mem.trimEnd(u8, base, " ");
             const st: u8 = if (t.len > 0) (if (o.rich) |r| r.styleAt(t.ptr + t.len - 1) & 3 else 0) else 0;
-            const wdt = face.measure(t, o.size, null) + face.measure(ell, o.size, st);
+            var wdt = face.measure(t, o.size, null, track) + face.measure(ell, o.size, st, track);
+            if (track != 0 and t.len > 0) wdt += track;
             if (o.wrap == null or wdt <= o.wrap.? or base.len == 0) {
                 last.* = .{ .text = t, .width = wdt, .stretch = false, .ellipsis = ell };
                 break;
@@ -396,6 +412,9 @@ pub fn layout(arena: Allocator, f: *const Font, text: []const u8, o: Options) Al
         }
     };
 
+    if (track < 0) for (lines.items) |*ln| {
+        ln.width = @max(0, ln.width);
+    };
     var missing = false;
     var maxw: f32 = 0;
     for (lines.items) |ln| {
@@ -420,6 +439,7 @@ pub fn layout(arena: Allocator, f: *const Font, text: []const u8, o: Options) Al
         .block_h = n * line_h + @max(0, n - 1) * o.line_spacing,
         .truncated = truncated,
         .missing_glyphs = missing,
+        .tracking = track,
     };
 }
 
@@ -433,6 +453,16 @@ pub const Outline = struct { paint: raster.Paint, width: f32 };
 /// `outline`, every glyph first gets an outline of that width around it.
 pub fn draw(gpa: Allocator, b: *raster.Bitmap, f: *const Font, rich: ?*const Rich, l: *const Layout, left: f32, top: f32, alignment: Align, p: raster.Paint, outline: ?Outline, k: f32) Allocator.Error!void {
     if (outline) |o| if (o.width > 0) try drawPass(gpa, b, f, rich, l, left / k, top / k, alignment, o.paint, o.width, k);
+    try drawPass(gpa, b, f, rich, l, left / k, top / k, alignment, p, null, k);
+}
+
+/// Only the outline pass of `draw` (nothing when its width is 0).
+pub fn drawStroke(gpa: Allocator, b: *raster.Bitmap, f: *const Font, rich: ?*const Rich, l: *const Layout, left: f32, top: f32, alignment: Align, o: Outline, k: f32) Allocator.Error!void {
+    if (o.width > 0) try drawPass(gpa, b, f, rich, l, left / k, top / k, alignment, o.paint, o.width, k);
+}
+
+/// Only the glyphs of `draw`, without an outline.
+pub fn drawFill(gpa: Allocator, b: *raster.Bitmap, f: *const Font, rich: ?*const Rich, l: *const Layout, left: f32, top: f32, alignment: Align, p: raster.Paint, k: f32) Allocator.Error!void {
     try drawPass(gpa, b, f, rich, l, left / k, top / k, alignment, p, null, k);
 }
 
@@ -454,6 +484,9 @@ const Pass = struct {
 
     fn glyph(s: *Pass, g: Placed) Allocator.Error!void {
         if (g.icon != null) return;
+        // A glyph this far out never touches the bitmap (and would not fit
+        // the integer pixel positions below).
+        if (!(@abs(g.x * s.k) < 1e8 and @abs(g.baseline * s.k) < 1e8)) return;
         const sc = g.scale * s.k;
         const sx = sc * g.xscale;
         const thick: f32 = if (g.faux_bold) fauxBoldWidth(s.size) else 0;
@@ -518,12 +551,15 @@ pub fn walkRich(f: *const Font, rich: ?*const Rich, l: *const Layout, left: f32,
         var prev: ?u21 = null;
         var prev_font: ?*const Font = null;
         const ell_style: u8 = if (ln.text.len > 0) (if (rich) |r| r.styleAt(ln.text.ptr + ln.text.len - 1) & 3 else 0) else 0;
+        var first = true;
         for ([_][]const u8{ ln.text, ln.ellipsis }, 0..) |seg, si| {
             const override: ?u8 = if (si == 1) ell_style else null;
             var it = codepoints(seg);
             while (true) {
                 const at = it.i;
                 const cp = it.next() orelse break;
+                if (l.tracking != 0 and !first) x += l.tracking;
+                first = false;
                 const item = face.item(seg.ptr + at, cp, override);
                 if (item.icon) |idx| {
                     const w = rich.?.iconWidth(idx, l.size);
@@ -675,4 +711,90 @@ test "rich layout measures icons and bold text" {
     try std.testing.expect(cut.truncated);
     try std.testing.expect(cut.lines[0].ellipsis.len > 0);
     try std.testing.expect(cut.lines[0].width <= 120);
+}
+
+/// Glyph x positions of a walk (test helper).
+const XsPass = struct {
+    xs: std.ArrayList(f32) = .empty,
+    a: Allocator,
+
+    fn add(s: *XsPass, g: Placed) Allocator.Error!void {
+        try s.xs.append(s.a, g.x);
+    }
+};
+
+test "tracking widens lines and spreads glyphs" {
+    const root = @import("root.zig");
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var f = (try Font.init(a, root.default_font)).?;
+    const plain = try layout(a, &f, "Hello", .{ .size = 20 });
+    const zero = try layout(a, &f, "Hello", .{ .size = 20, .tracking = 0 });
+    try std.testing.expectEqual(plain.block_w, zero.block_w);
+    // 0.1 em at 20 px is 2 px between each of the 5 code points.
+    const wide = try layout(a, &f, "Hello", .{ .size = 20, .tracking = 0.1 });
+    try std.testing.expectApproxEqAbs(plain.block_w + 8, wide.block_w, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 2), wide.tracking, 0.0001);
+    const tight = try layout(a, &f, "Hello", .{ .size = 20, .tracking = -0.05 });
+    try std.testing.expectApproxEqAbs(plain.block_w - 4, tight.block_w, 0.001);
+    // A huge negative tracking never makes a line narrower than nothing.
+    const crushed = try layout(a, &f, "Hello", .{ .size = 20, .tracking = -5 });
+    try std.testing.expectEqual(@as(f32, 0), crushed.block_w);
+
+    // Glyphs move by the tracking times their index; centring stays symmetric.
+    var p0: XsPass = .{ .a = a };
+    try walk(&f, &plain, 0, 0, .left, &p0, XsPass.add);
+    var p1: XsPass = .{ .a = a };
+    try walk(&f, &wide, 0, 0, .left, &p1, XsPass.add);
+    for (p0.xs.items, p1.xs.items, 0..) |x0, x1, i| try std.testing.expectApproxEqAbs(x0 + 2 * @as(f32, @floatFromInt(i)), x1, 0.001);
+    const boxed = try layout(a, &f, "Hello", .{ .size = 20, .tracking = 0.1, .wrap = 200 });
+    var pc: XsPass = .{ .a = a };
+    try walk(&f, &boxed, 0, 0, .center, &pc, XsPass.add);
+    try std.testing.expectApproxEqAbs((200 - wide.block_w) / 2, pc.xs.items[0], 0.001);
+}
+
+test "tracking with wrap and max_lines" {
+    const root = @import("root.zig");
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var f = (try Font.init(a, root.default_font)).?;
+    const s = "the quick brown fox jumps over the lazy dog";
+    const plain = try layout(a, &f, s, .{ .size = 20, .wrap = 160 });
+    const wide = try layout(a, &f, s, .{ .size = 20, .wrap = 160, .tracking = 0.15 });
+    try std.testing.expect(wide.lines.len > plain.lines.len);
+    for (wide.lines) |ln| {
+        try std.testing.expect(ln.width <= 160);
+        const n: f32 = @floatFromInt(std.unicode.utf8CountCodepoints(ln.text) catch unreachable);
+        try std.testing.expectApproxEqAbs(f.measure(ln.text, 20) + 3 * (n - 1), ln.width, 0.001);
+    }
+    // The ellipsis is joined with the tracking too, and still fits.
+    const cut = try layout(a, &f, s, .{ .size = 20, .wrap = 160, .max_lines = 1, .tracking = 0.15 });
+    const ln = cut.lines[0];
+    const n: f32 = @floatFromInt(std.unicode.utf8CountCodepoints(ln.text) catch unreachable);
+    try std.testing.expectApproxEqAbs(f.measure(ln.text, 20) + f.measure(ln.ellipsis, 20) + 3 * n, ln.width, 0.001);
+    try std.testing.expect(ln.width <= 160);
+}
+
+test "tracking with bold, markup and icons" {
+    const root = @import("root.zig");
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var f = (try Font.init(a, root.default_font)).?;
+    const m = try parseMarkup(a, "<b>Go</b> {icon:x}!");
+    const rich: Rich = .{ .base = m.text, .style = m.style, .icon = m.icon, .fonts = .{ &f, &f, &f, &f }, .faux = .{ false, true, false, true }, .icon_ratio = &.{1} };
+    const plain = try layout(a, &f, m.text, .{ .size = 20, .rich = &rich });
+    const wide = try layout(a, &f, m.text, .{ .size = 20, .rich = &rich, .tracking = 0.25 });
+    // Five code points (G, o, space, icon, !): four gaps of 5 px.
+    try std.testing.expectApproxEqAbs(plain.block_w + 20, wide.block_w, 0.001);
+    var p0: XsPass = .{ .a = a };
+    try walkRich(&f, &rich, &plain, 0, 0, .left, &p0, XsPass.add);
+    var p1: XsPass = .{ .a = a };
+    try walkRich(&f, &rich, &wide, 0, 0, .left, &p1, XsPass.add);
+    // G, o, the icon (after the space) and !.
+    try std.testing.expectEqual(@as(usize, 4), p1.xs.items.len);
+    const shift = [_]f32{ 0, 5, 15, 20 };
+    for (p0.xs.items, p1.xs.items, shift) |x0, x1, d| try std.testing.expectApproxEqAbs(x0 + d, x1, 0.001);
 }

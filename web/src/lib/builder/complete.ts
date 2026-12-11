@@ -12,9 +12,9 @@ import {
 	FUNCTIONS,
 	fnSignature,
 	LAYER_FIELDS,
-} from "../expr/catalog";
+} from "../expr/catalog.ts";
 
-export type { Expect } from "../expr/catalog";
+export type { Expect } from "../expr/catalog.ts";
 
 export type Completion = { label: string; insert: string; detail: string };
 
@@ -56,8 +56,25 @@ export type CompletionContext = {
 		/** Where the name comes from: the repeat, or the function. */
 		source?: GotoTarget;
 	}[];
-	/** Design constants and functions (`consts`, `functions`); `expr` is shown on hover. */
-	consts?: { name: string; expr?: string }[];
+	/**
+	 * Design constants and functions (`consts`, `functions`); `expr` is shown
+	 * on hover (for a typed constant its note or a summary such as "list of 3
+	 * colors"). Typed constants have a `type`; typed lists the `item` fields
+	 * like a list param, and `bare` when the items are plain values: then
+	 * `item` is `{ value: <type> }` and `x[i]`, `last(x)` and a loop name over
+	 * the list are that type, with no fields.
+	 */
+	consts?: {
+		name: string;
+		expr?: string;
+		type?: string;
+		item?: Record<string, string>;
+		bare?: boolean;
+		keys?: string[];
+		note?: string;
+		/** Typed constants: the type and value in short, e.g. "list of 3 colors". */
+		summary?: string;
+	}[];
 	functions?: { name: string; args: string; expr?: string; note?: string }[];
 };
 
@@ -170,4 +187,64 @@ export function complete(
 	}
 	const exact = items.length === 1 && items[0].insert === word;
 	return items.length && !exact ? { from, items: items.slice(0, 40) } : null;
+}
+
+/** A list that expressions can read items of: a list param or a typed list constant. */
+export type ListSymbol = {
+	name: string;
+	/** Field name → type of every item; `{ value: <type> }` for a bare list. */
+	item: Record<string, string>;
+	/** The items are plain values of type `item.value`. */
+	bare: boolean;
+	keys?: string[];
+	source: "param" | "const";
+};
+
+/** The list param or typed list constant `name`, or null. */
+export function listNamed(
+	ctx: CompletionContext,
+	name: string,
+): ListSymbol | null {
+	if (ctx.locals.some((l) => l.name === name)) return null;
+	const p = ctx.params.find((x) => x.name === name);
+	if (p)
+		return p.type === "list"
+			? { name, item: p.item ?? {}, bare: false, keys: p.keys, source: "param" }
+			: null;
+	const k = ctx.consts?.find((x) => x.name === name);
+	if (k?.type === "list")
+		return {
+			name,
+			item: k.item ?? {},
+			bare: !!k.bare,
+			keys: k.keys,
+			source: "const",
+		};
+	return null;
+}
+
+/** The type of one item of a bare list ("item" for a list of objects). */
+export function itemTypeOf(list: ListSymbol): string {
+	return list.bare ? (list.item.value ?? "any") : "item";
+}
+
+/**
+ * An item read from a list right before the caret: `x[i].fi` or
+ * `last(x).fi`. `fields` is what may follow the dot: none for a bare list,
+ * whose item is a plain value. Null when the text does not end that way or
+ * `x` is not a list.
+ */
+export function itemAccess(
+	ctx: CompletionContext,
+	before: string,
+): { list: ListSymbol; fields: Record<string, string>; word: string } | null {
+	const m =
+		/(?:^|[^A-Za-z0-9_.@])([A-Za-z_][A-Za-z0-9_]*)\s*\[[^[\]]*\]\s*\.([A-Za-z0-9_]*)$/.exec(before) ??
+		/(?:^|[^A-Za-z0-9_.@])last\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*\.([A-Za-z0-9_]*)$/.exec(
+			before,
+		);
+	if (!m) return null;
+	const list = listNamed(ctx, m[1]);
+	if (!list) return null;
+	return { list, fields: list.bare ? {} : list.item, word: m[2] };
 }

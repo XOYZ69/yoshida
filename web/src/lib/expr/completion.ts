@@ -13,7 +13,13 @@ import {
 	startCompletion,
 } from "@codemirror/autocomplete";
 import type { EditorView } from "@codemirror/view";
-import type { CompletionContext } from "../builder/complete";
+import {
+	type CompletionContext,
+	itemAccess,
+	itemTypeOf,
+	type ListSymbol,
+	listNamed,
+} from "../builder/complete.ts";
 import {
 	BUILTINS,
 	CONSTANTS,
@@ -28,8 +34,8 @@ import {
 	lookupType,
 	typeLabel,
 	valueType,
-} from "./catalog";
-import { exprAt, inString } from "./scan";
+} from "./catalog.ts";
+import { exprAt, inString } from "./scan.ts";
 
 type Opt = Completion & { kind: string; fitness: number };
 
@@ -128,7 +134,7 @@ function topLevel(ctx: CompletionContext, expect: Expect | undefined): Opt[] {
 					label: l.name,
 					kind: "local",
 					detail: l.type ?? (l.fields ? "item" : "number"),
-					section: l.type ? S.args : S.repeat,
+					section: l.source?.kind === "function" ? S.args : S.repeat,
 					fitness: l.fields ? 1 : fit(l.type ?? "number", expect),
 					info: info(
 						l.name,
@@ -180,15 +186,34 @@ function topLevel(ctx: CompletionContext, expect: Expect | undefined): Opt[] {
 		);
 	}
 	for (const k of ctx.consts ?? []) {
+		const t = constLabel(k);
+		const list = k.type === "list" ? listNamed(ctx, k.name) : null;
 		out.push(
 			opt(
 				{
 					label: k.name,
 					kind: "param",
-					detail: "constant",
+					detail: t ?? "constant",
 					section: S.params,
-					fitness: 1,
-					info: info(k.name, "A design constant (consts)."),
+					fitness: k.type ? fit(k.type, expect) : 1,
+					info: info(
+						t ? `${k.name}: ${t}` : k.name,
+						k.note || "A design constant (consts).",
+						list
+							? list.bare
+								? `${k.summary ?? "a list"}; ${k.name}[i] is a ${itemTypeOf(list)}`
+								: `${k.summary ?? "a list"}; item fields: ${Object.entries(
+										list.item,
+									)
+										.map(([f, ty]) => `${f}: ${ty}`)
+										.join(", ")}`
+							: k.type
+								? k.summary
+								: k.expr !== undefined
+									? `= ${k.expr}`
+									: undefined,
+						k.type ? mismatch(k.type, expect) : undefined,
+					),
 				},
 				expect,
 				1,
@@ -341,7 +366,14 @@ function fieldOpts(
 
 const identRe = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-type ListParam = CompletionContext["params"][number];
+/** How a typed constant's type is shown: `color`, `list of color`, `list of {name, kind}`. */
+export function constLabel(
+	k: NonNullable<CompletionContext["consts"]>[number],
+): string | undefined {
+	if (!k.type) return undefined;
+	if (k.type !== "list") return k.type;
+	return k.bare ? `list of ${k.item?.value ?? "any"}` : typeLabel("list", k.item);
+}
 
 /**
  * Keys of a list param as options
@@ -350,13 +382,18 @@ type ListParam = CompletionContext["params"][number];
  * `quote` is set inside `list["...`: the option then closes the bracket.
  */
 function keyOpts(
-	p: ListParam,
+	p: ListSymbol,
 	expect: Expect | undefined,
 	quote?: { q: string; closed: boolean },
 ): Opt[] {
-	const item = p.item ?? {};
-	const look = lookupType(item);
-	const what = look.field ? `its ${look.field}` : "the whole item";
+	const item = p.item;
+	// A bare text list is looked up by its texts, and gives the text back.
+	const look = p.bare ? { type: itemTypeOf(p), field: undefined } : lookupType(item);
+	const what = p.bare
+		? "the text itself"
+		: look.field
+			? `its ${look.field}`
+			: "the whole item";
 	const esc = (k: string, q: string) =>
 		k.replace(/\\/g, "\\\\").replace(new RegExp(q, "g"), `\\${q}`);
 	return (p.keys ?? []).map((k) => {
@@ -369,7 +406,9 @@ function keyOpts(
 				fitness: look.type === "item" ? 1 : fit(look.type, expect),
 				info: info(
 					`${p.name}.${k}`,
-					`The ${p.name} item whose ${keyField(item)} is '${k}'; gives ${what}. Keys are case-sensitive.`,
+					p.bare
+						? `The ${p.name} item '${k}'; gives ${what}. Keys are case-sensitive.`
+						: `The ${p.name} item whose ${keyField(item)} is '${k}'; gives ${what}. Keys are case-sensitive.`,
 					look.type === "item"
 						? `fields: ${Object.keys(item).join(", ")}`
 						: undefined,
@@ -414,8 +453,7 @@ export function exprCompletion(
 				/([A-Za-z_][A-Za-z0-9_]*)\s*\[\s*(["'])((?:[^"'\\]|\\.)*)$/.exec(
 					before,
 				);
-			const p =
-				k && ctx.params.find((x) => x.name === k[1] && x.type === "list");
+			const p = k && listNamed(ctx, k[1]);
 			if (!k || !p?.keys?.length) return null;
 			const closed = text.slice(c.pos).startsWith(k[2]);
 			return {
@@ -423,6 +461,22 @@ export function exprCompletion(
 				options: keyOpts(p, expect, { q: k[2], closed }),
 				validFor: /^[^"'\]]*$/,
 			};
+		}
+		// `x[i].` or `last(x).`: the item's fields; none for a list of plain values.
+		const acc = itemAccess(ctx, before);
+		if (acc) {
+			const owner = `${acc.list.name}[i]`;
+			const options = fieldOpts(
+				Object.entries(acc.fields).map(([name, type]) => ({
+					name,
+					type,
+					doc: `Field of an item of ${acc.list.name}.`,
+				})),
+				owner,
+				expect,
+			);
+			if (!options.length) return null;
+			return { from: c.pos - acc.word.length, options, validFor: /^\w*$/ };
 		}
 		const m =
 			/(@?[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\.?|@)$/.exec(
@@ -460,8 +514,7 @@ export function exprCompletion(
 			options = fieldOpts(BUILTINS[head].fields, head, expect);
 		else {
 			const local = ctx.locals.find((x) => x.name === head);
-			const list =
-				!local && ctx.params.find((x) => x.name === head && x.type === "list");
+			const list = !local && listNamed(ctx, head);
 			const rest = word.slice(dot + 1);
 			if (local?.fields)
 				options = fieldOpts(
@@ -478,8 +531,8 @@ export function exprCompletion(
 				if (!options.length) return null;
 				return { from, options, validFor: /^\w*$/ };
 			} else if (
-				typeof list === "object" &&
-				list.item &&
+				list &&
+				!list.bare &&
 				rest.split(".").length === 2 &&
 				lookupType(list.item).type === "item"
 			) {

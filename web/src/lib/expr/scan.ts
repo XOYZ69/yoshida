@@ -4,8 +4,8 @@
 // expression and call around the caret. It never fails: with no core loaded
 // it returns no tokens.
 
-import { FN_BY_NAME } from "./catalog";
-import { type ExprToken, exprCoreReady, type Problem, parseExpr } from "./core";
+import { FN_BY_NAME } from "./catalog.ts";
+import { type ExprToken, exprCoreReady, type Problem, parseExpr } from "./core.ts";
 
 export type TokKind =
 	| "num"

@@ -148,7 +148,7 @@ ok("a detached group has the group icon", (await row("effects").locator(".icon.g
 ok("detached renders", !/error/i.test(await status()), await status());
 
 await row("effects").locator(".row").click({ button: "right" });
-await menuItem("Create component").click();
+await menuItem("Extract to component").click();
 await p.locator(".dialog input, dialog input").first().fill("Effect panel");
 await p.keyboard.press("Enter");
 await settle();
@@ -159,6 +159,8 @@ g = des.layers.find((l) => l.id === "effects");
 ok("create component: the group includes the new file", g.include === made && g.layers === undefined, JSON.stringify(g));
 const madeDoc = JSON.parse(await fileText(made));
 ok("create component: the file has the layers and the name", madeDoc.name === "Effect panel" && madeDoc.format === 1 && madeDoc.layers.length === 2);
+ok("create component: the params it uses become its params", !!madeDoc.params?.effect && !!madeDoc.params?.panel, JSON.stringify(madeDoc.params));
+ok("create component: the group passes them on", g.args?.effect === "effect" && g.args?.panel === "panel", JSON.stringify(g.args));
 ok("create component: the card still renders", !/error/i.test(await status()), await status());
 ok("create component: the group shows as a component", (await row("effects").locator(".icon.cmp").count()) === 1);
 await p.keyboard.press("ControlOrMeta+z");
@@ -173,14 +175,14 @@ ok("a second undo includes the old component again", des.layers.find((l) => l.id
 
 // --- Including a component from the Add bar.
 await p.locator(".toolbar .add-component").click();
-const entry = menuItem("effect-row");
-ok("a component already in the design cannot be added twice", await entry.isDisabled(), (await entry.textContent()) ?? "");
+const entry = menuItem("Effect row");
+ok("a component already in the design is offered again, with an id_prefix", !(await entry.isDisabled()) && /id_prefix/.test((await entry.textContent()) ?? ""), (await entry.textContent()) ?? "");
 await p.keyboard.press("Escape");
 await row("effects").locator(".row").click();
 await p.keyboard.press("Delete");
 await settle();
 await p.locator(".toolbar .add-component").click();
-await menuItem("effect-row").click();
+await menuItem("Effect row").click();
 await settle();
 await rendered();
 des = JSON.parse(await fileText(design));

@@ -517,7 +517,8 @@ export function withSet(text: string | undefined, set: ManifestSet): string {
 		throw new Error("yoshida.json is not an object");
 	const sets = Array.isArray(doc.sets) ? [...(doc.sets as object[])] : [];
 	const at = sets.findIndex((s) => (s as ManifestSet)?.name === set.name);
-	if (at >= 0) sets[at] = set;
+	// An existing entry keeps its other keys (sheet, back, note, ...).
+	if (at >= 0) sets[at] = { ...(sets[at] as Record<string, unknown>), ...set };
 	else sets.push(set);
 	doc.sets = sets;
 	return formatJson(doc);

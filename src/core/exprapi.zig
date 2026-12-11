@@ -20,9 +20,34 @@ const Type = value.Type;
 const Value = value.Value;
 
 /// The expression field at a JSON Pointer of the design, e.g. "/layers/3/fill".
+/// The pointer goes on into the component a group includes:
+/// "/layers/2/layers/0/text" is the first layer of the component that the
+/// third layer includes. For a component shown on its own (`preview_part`)
+/// the pointer is into the component file.
 pub fn fieldAt(d: *const Design, pointer: []const u8) ?*const FieldInfo {
-    const n = json.resolve(&d.root, pointer) orelse return null;
-    return d.fieldAt(n.pos);
+    var node: *const json.Node = if (d.preview_part) |pi| &d.parts[pi].root else &d.root;
+    if (pointer.len == 0) return d.fieldAt(node.pos);
+    if (pointer[0] != '/') return null;
+    var it = std.mem.splitScalar(u8, pointer[1..], '/');
+    while (it.next()) |seg| {
+        // A group that includes a component: its layers are the component's.
+        if (std.mem.eql(u8, seg, "layers") and node.data == .object and node.get("layers") == null) {
+            if (includedRoot(d, node)) |root| node = root;
+        }
+        node = json.child(node, seg) orelse return null;
+    }
+    return d.fieldAt(node.pos);
+}
+
+/// The root of the component file a group node includes, if it was read.
+fn includedRoot(d: *const Design, group: *const json.Node) ?*const json.Node {
+    const inc = group.get("include") orelse return null;
+    if (inc.data != .string) return null;
+    var buf: [4096]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&buf);
+    const path = (project.normalize(fba.allocator(), inc.data.string) catch return null) orelse return null;
+    for (d.parts) |*p| if (std.mem.eql(u8, p.file, path)) return &p.root;
+    return null;
 }
 
 /// Writes what the field can use:
@@ -113,6 +138,8 @@ fn writeSymbol(w: *Writer, name: []const u8, ty: Type, param: ?*const design_mod
             try w.writeByte('}');
         }
         try w.writeByte(']');
+        // A bare list's items read as their one field's value.
+        if (item.bare) try w.writeAll(",\"bare\":true");
     }
     try w.writeByte('}');
 }
@@ -358,4 +385,35 @@ test "eval reports problems in UTF-16" {
     try std.testing.expect(std.mem.indexOf(u8, typed, "expected a color, the expression gives a number") != null);
     const runtime = try evalAt(&t, "/layers/0/box/w", "1 / (n - 3)");
     try std.testing.expect(std.mem.indexOf(u8, runtime, "\"hits\":1,\"value\":null") != null);
+}
+
+test "fields inside included components, and of a component on its own" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var fs = project.MemFs.init(std.testing.allocator);
+    defer fs.deinit();
+    try fs.put("p.component.json",
+        \\{"format": 1, "params": {"size": {"type": "number", "default": 3}},
+        \\ "layers": [{"id": "r", "type": "rect", "box": {"x": 0, "y": 0, "w": "size", "h": 1}}]}
+    );
+    try fs.put("d.design.json",
+        \\{"format": 1, "name": "t", "canvas": {"width": 10, "height": 10},
+        \\ "params": {"n": {"type": "number", "default": 2}},
+        \\ "layers": [{"id": "g", "type": "group", "include": "./p.component.json", "args": {"size": "n"}}]}
+    );
+    var diags = diag.List.init(a);
+    const proj = try project.load(a, fs.vfs(), &diags);
+    try std.testing.expectEqual(@as(usize, 0), diags.errorCount());
+    const d = proj.sets[0].design;
+    // The arg sees the design; the component's fields see its params.
+    const arg = fieldAt(d, "/layers/0/args/size").?;
+    try std.testing.expectEqual(@as(usize, 0), arg.scope.locals.len);
+    const inner = fieldAt(d, "/layers/0/layers/0/box/w").?;
+    try std.testing.expectEqualStrings("size", inner.scope.locals[0].name);
+    try std.testing.expect(fieldAt(d, "/layers/0/layers/1/box/w") == null);
+
+    const set = (try project.componentSet(a, fs.vfs(), &diags, "p.component.json", .{})).?;
+    const own = fieldAt(set.design, "/layers/0/box/w").?;
+    try std.testing.expectEqualStrings("size", own.scope.params[0].name);
 }

@@ -19,7 +19,7 @@ The **Files** tab shows the project's files as a folder tree.
 
 ## Actions
 
-Right-click for: open, rename, duplicate, upload here, new folder, delete (which tells you what uses the file).
+Right-click for: open, rename, duplicate, upload here, new folder, delete (which tells you what uses the file). A `*.component.json` file also has **Edit component** (opens it on its own) and **Rename component…** (changes its name and moves the file to match), and its details below the tree say how many params it has and which files include it. See [Builder: Components](@/docs/builder-components.md).
 
 - **Drag files onto a folder** to move them, or **drop files from your computer** onto a folder.
 - Dropping files on the window outside the tree sorts them by type: images go to `assets/images/`, fonts to `assets/fonts/`, `*.design.json` to `designs/`, `*.cards.*` to `cards/`, and a single dropped `.yoshida` project file (or a `.zip` from an older export) opens as a project.

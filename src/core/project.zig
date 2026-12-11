@@ -9,6 +9,7 @@ const diag = @import("diag.zig");
 const limits = @import("limits.zig");
 const value = @import("value.zig");
 const design_mod = @import("design.zig");
+const sheetplan = @import("sheetplan.zig");
 const Allocator = std.mem.Allocator;
 const Value = value.Value;
 const Design = design_mod.Design;
@@ -152,6 +153,38 @@ pub const Set = struct {
     utc_offset: f64 = 0,
     /// The set's `group` in the manifest; null means "group by design".
     group: ?[]const u8 = null,
+    /// The set's `sheet` in the manifest: the grid of its deck sheets and
+    /// what fills their last slot.
+    sheet: ?sheetplan.Spec = null,
+    /// The set's `back` in the manifest: the card behind its cards.
+    back: ?Back = null,
+
+    /// The index of the card with this id.
+    pub fn cardIndex(s: *const Set, id: []const u8) ?usize {
+        for (s.cards, 0..) |c, i| if (std.mem.eql(u8, c.id, id)) return i;
+        return null;
+    }
+};
+
+/// A back card as written in the manifest or on the command line: `SET`
+/// (its first card) or `SET:ID`.
+pub const Back = struct {
+    set: []const u8,
+    card: ?[]const u8 = null,
+
+    /// `SET` or `SET:ID` with non-empty parts; null otherwise.
+    pub fn parse(s: []const u8) ?Back {
+        const colon = std.mem.indexOfScalar(u8, s, ':');
+        const b: Back = .{ .set = if (colon) |c| s[0..c] else s, .card = if (colon) |c| s[c + 1 ..] else null };
+        if (b.set.len == 0 or (b.card != null and b.card.?.len == 0)) return null;
+        return b;
+    }
+};
+
+/// A back card found in a project.
+pub const BackCard = struct {
+    set: *const Set,
+    index: usize,
 };
 
 pub const Project = struct {
@@ -163,6 +196,16 @@ pub const Project = struct {
     pub fn findSet(p: *const Project, name: []const u8) ?*const Set {
         for (p.sets) |*s| if (std.mem.eql(u8, s.name, name)) return s;
         return null;
+    }
+
+    pub const BackError = error{ NoSet, NoCard, Empty };
+
+    /// The card `b` names: its card, or the first card of its set.
+    pub fn findBack(p: *const Project, b: Back) BackError!BackCard {
+        const s = p.findSet(b.set) orelse return error.NoSet;
+        if (b.card) |id| return .{ .set = s, .index = s.cardIndex(id) orelse return error.NoCard };
+        if (s.cards.len == 0) return error.Empty;
+        return .{ .set = s, .index = 0 };
     }
 };
 
@@ -177,6 +220,13 @@ const SetRef = struct {
     over: ?*const Node = null,
     /// The manifest root, for JSON pointers of `over`.
     over_root: ?*const Node = null,
+    sheet: ?sheetplan.Spec = null,
+    back: ?Back = null,
+    /// Positions of the set's `back` and `sheet.last` values, for 1121.
+    back_pos: u32 = 0,
+    last_pos: u32 = 0,
+    /// The set's `sheet` or `back` is wrong [1101, 1103].
+    bad: bool = false,
 };
 
 /// Loads the whole project: manifest, every card file and every design.
@@ -240,10 +290,17 @@ pub fn load(arena: Allocator, vfs: Vfs, diags: *diag.List) Allocator.Error!Proje
                                 group = g.data.string;
                             } else try diags.at(.err, 1103, src, g.pos, try pointer(arena, &root, g.pos), "\"group\" must be text", null);
                         }
+                        var out: SheetBack = .{};
+                        try parseSheetBack(arena, diags, src, &root, s, &out);
                         const has_over = s.get("canvas") != null or s.get("params") != null;
                         const root_copy = try arena.create(Node);
                         root_copy.* = root;
                         try refs.append(arena, .{
+                            .sheet = out.sheet,
+                            .back = out.back,
+                            .back_pos = out.back_pos,
+                            .last_pos = out.last_pos,
+                            .bad = out.bad,
                             .over_root = root_copy,
                             .over = if (has_over) s else null,
                             .group = group,
@@ -305,6 +362,8 @@ pub fn load(arena: Allocator, vfs: Vfs, diags: *diag.List) Allocator.Error!Proje
     // Load each design once.
     var designs: std.StringArrayHashMapUnmanaged(*Design) = .empty;
     var sets: std.ArrayList(Set) = .empty;
+    // The ref of each loaded set.
+    var set_refs: std.ArrayList(SetRef) = .empty;
     for (refs.items) |r| {
         const d = (if (r.over == null) designs.get(r.design) else null) orelse blk: {
             const text = vfs.read(r.design) orelse {
@@ -321,7 +380,7 @@ pub fn load(arena: Allocator, vfs: Vfs, diags: *diag.List) Allocator.Error!Proje
             } else try designs.put(arena, r.design, loaded);
             break :blk loaded;
         };
-        var set: Set = .{ .name = r.name, .design_path = r.design, .cards_path = r.cards, .design = d, .utc_offset = project.utc_offset, .group = r.group };
+        var set: Set = .{ .name = r.name, .design_path = r.design, .cards_path = r.cards, .design = d, .utc_offset = project.utc_offset, .group = r.group, .sheet = r.sheet, .back = r.back };
         const before = diags.errorCount();
         if (r.cards) |cp| {
             if (vfs.read(cp)) |text| {
@@ -341,11 +400,248 @@ pub fn load(arena: Allocator, vfs: Vfs, diags: *diag.List) Allocator.Error!Proje
                 try diags.add(.{ .severity = .warning, .code = 2003, .file = d.file, .path = try diags.fmt("/params/{s}", .{p.name}), .message = try diags.fmt("required param '{s}' has no value in the preview", .{p.name}), .hint = "add card data for this design" });
             };
         }
-        set.ok = d.ok and diags.errorCount() == before;
+        set.ok = d.ok and diags.errorCount() == before and !r.bad;
         try sets.append(arena, set);
+        try set_refs.append(arena, r);
     }
     project.sets = sets.items;
+    for (sets.items, set_refs.items) |*set, r| try checkSheetBack(arena, diags, &project, refs.items, set, r);
     return project;
+}
+
+/// A set's `sheet` and `back` as read from the manifest.
+const SheetBack = struct {
+    sheet: ?sheetplan.Spec = null,
+    back: ?Back = null,
+    back_pos: u32 = 0,
+    last_pos: u32 = 0,
+    bad: bool = false,
+};
+
+/// Reads a set's `sheet` (`{cols, rows, last}`) and `back` (`SET` or
+/// `SET:ID`) [1101, 1103]. Names are checked later, by `checkSheetBack`.
+fn parseSheetBack(arena: Allocator, diags: *diag.List, src: diag.Source, root: *const Node, s: *const Node, out: *SheetBack) Allocator.Error!void {
+    if (s.get("back")) |b| {
+        out.back_pos = b.pos;
+        out.back = if (b.data == .string) Back.parse(b.data.string) else null;
+        if (out.back == null) {
+            out.bad = true;
+            try diags.at(.err, 1103, src, b.pos, try pointer(arena, root, b.pos), "\"back\" must be a set name, or \"SET:ID\" for one of its cards", "e.g. \"backs\" or \"backs:red\"");
+        }
+    }
+    const sn = s.get("sheet") orelse return;
+    if (sn.data != .object) {
+        out.bad = true;
+        try diags.at(.err, 1103, src, sn.pos, try pointer(arena, root, sn.pos), "\"sheet\" must be an object like {\"cols\": 10, \"rows\": 7}", null);
+        return;
+    }
+    const known = [_][]const u8{ "cols", "rows", "last", "note" };
+    for (sn.data.object) |f| {
+        var ok = false;
+        for (known) |k| if (std.mem.eql(u8, k, f.key)) {
+            ok = true;
+        };
+        if (!ok) {
+            out.bad = true;
+            try diags.at(.err, 1101, src, f.key_pos, try pointer(arena, root, f.key_pos), try diags.fmt("unknown field '{s}' in a set's sheet", .{f.key}), diag.suggest(arena, f.key, &known));
+        }
+    }
+    var spec: sheetplan.Spec = .{ .cols = 0, .rows = 0 };
+    inline for (.{ "cols", "rows" }) |name| {
+        if (sn.get(name)) |n| {
+            const x = if (n.data == .number) n.data.number else -1;
+            if (x >= 1 and x <= sheetplan.max_grid and x == @floor(x)) {
+                @field(spec, name) = @intFromFloat(x);
+            } else {
+                out.bad = true;
+                try diags.at(.err, 1103, src, n.pos, try pointer(arena, root, n.pos), "sheet " ++ name ++ " must be a whole number from 1 to 100", null);
+            }
+        } else {
+            out.bad = true;
+            try diags.at(.err, 1103, src, sn.pos, try pointer(arena, root, sn.pos), "a set's sheet needs \"" ++ name ++ "\"", "e.g. \"sheet\": {\"cols\": 10, \"rows\": 7}");
+        }
+    }
+    if (sn.get("last")) |l| {
+        out.last_pos = l.pos;
+        if (if (l.data == .string) sheetplan.parseLast(l.data.string) else null) |last| {
+            spec.last = last;
+        } else {
+            out.bad = true;
+            try diags.at(.err, 1103, src, l.pos, try pointer(arena, root, l.pos), "sheet last must be \"none\", \"blank\", \"back\" or \"card:ID\"", null);
+        }
+    }
+    if (spec.cols > 0 and spec.rows > 0) out.sheet = spec;
+}
+
+/// The names in a set's `back` and `sheet.last` exist, `last: "back"` has
+/// a back, and a reserved last slot leaves room for cards [1121]. A set
+/// that fails marks the set not ok.
+fn checkSheetBack(arena: Allocator, diags: *diag.List, p: *const Project, refs: []const SetRef, set: *Set, r: SetRef) Allocator.Error!void {
+    const src = r.src orelse return;
+    const root = r.over_root orelse return;
+    const before = diags.errorCount();
+    if (set.back) |b| {
+        const ptr = try pointer(arena, root, r.back_pos);
+        if (p.findBack(b)) |_| {} else |e| switch (e) {
+            error.NoSet => {
+                // A set whose design could not be loaded already has an error.
+                var listed = false;
+                for (refs) |o| if (std.mem.eql(u8, o.name, b.set)) {
+                    listed = true;
+                };
+                if (!listed) {
+                    var names: std.ArrayList([]const u8) = .empty;
+                    for (p.sets) |s| try names.append(arena, s.name);
+                    try diags.at(.err, 1121, src, r.back_pos, ptr, try diags.fmt("back: there is no set named '{s}'", .{b.set}), diag.suggest(arena, b.set, names.items));
+                }
+            },
+            error.NoCard => {
+                const bs = p.findSet(b.set).?;
+                var ids: std.ArrayList([]const u8) = .empty;
+                for (bs.cards) |c| try ids.append(arena, c.id);
+                try diags.at(.err, 1121, src, r.back_pos, ptr, try diags.fmt("back: set '{s}' has no card '{s}'", .{ b.set, b.card.? }), diag.suggest(arena, b.card.?, ids.items));
+            },
+            error.Empty => try diags.at(.err, 1121, src, r.back_pos, ptr, try diags.fmt("back: set '{s}' has no cards", .{b.set}), null),
+        }
+    }
+    if (set.sheet) |spec| {
+        const ptr = try pointer(arena, root, r.last_pos);
+        switch (spec.last) {
+            .none => {},
+            // A `back` that is given but wrong already has an error.
+            .back => if (set.back == null and r.back_pos == 0) try diags.at(.err, 1121, src, r.last_pos, ptr, "sheet last is \"back\", but the set has no \"back\"", "add \"back\": \"SET\" or \"SET:ID\" to the set"),
+            .card => |id| if (set.cardIndex(id) == null) {
+                var ids: std.ArrayList([]const u8) = .empty;
+                for (set.cards) |c| try ids.append(arena, c.id);
+                try diags.at(.err, 1121, src, r.last_pos, ptr, try diags.fmt("sheet last: set '{s}' has no card '{s}'", .{ set.name, id }), diag.suggest(arena, id, ids.items));
+            },
+            .blank => {},
+        }
+        if (spec.last != .none and sheetplan.perSheet(spec) == 0) try diags.at(.err, 1121, src, r.last_pos, ptr, "a 1x1 sheet with a reserved last slot has no room for cards", "use a larger grid or \"last\": \"none\"");
+    }
+    if (diags.errorCount() > before) set.ok = false;
+}
+
+/// How a component is shown on its own (`componentSet`).
+pub const PreviewOpts = struct {
+    /// Canvas size in pixels (1 to the canvas limit).
+    width: f64 = 600,
+    height: f64 = 600,
+    /// Values of the component's params by name, as in a card of JSON card
+    /// data; params left out get their defaults. Unknown names are ignored.
+    values: ?*const Node = null,
+};
+
+/// Set names that start with this show a component on its own:
+/// "component:components/pill.component.json".
+pub const component_prefix = "component:";
+
+/// The id of the group that includes the component in `componentSet`.
+pub const preview_group = "__component_preview__";
+
+/// A component shown on its own, as a set of one card ("preview"): a design
+/// of `opts.width` x `opts.height` with one group that includes the
+/// component, whose params become the design's. Null when the file cannot
+/// be read [1201]; other problems are diagnostics of the set.
+pub fn componentSet(arena: Allocator, vfs: Vfs, diags: *diag.List, path: []const u8, opts: PreviewOpts) Allocator.Error!?Set {
+    const text = vfs.read(path) orelse {
+        try diags.add(.{ .severity = .err, .code = 1201, .file = path, .path = "", .message = "component file not found" });
+        return null;
+    };
+    const side: f64 = @floatFromInt(limits.current.canvas_side);
+    const ok_size = struct {
+        fn of(x: f64, max: f64, dflt: f64) f64 {
+            return if (std.math.isFinite(x) and x >= 1 and x <= max) @round(x) else dflt;
+        }
+    }.of;
+    var aw: std.Io.Writer.Allocating = .init(arena);
+    const w = &aw.writer;
+    writeComponentDesign(w, try componentName(arena, path, text), path, ok_size(opts.width, side, 600), ok_size(opts.height, side, 600)) catch return error.OutOfMemory;
+    const name = try std.mem.concat(arena, u8, &.{ component_prefix, path });
+    const d = try design_mod.loadOpts(arena, diags, name, aw.written(), vfs, .{ .preview_component = path });
+    const before = diags.errorCount();
+    const values = try arena.alloc(?Value, d.params.len);
+    @memset(values, null);
+    if (opts.values) |vn| if (vn.data == .object) for (vn.data.object) |*f| {
+        const pi = d.findParam(f.key) orelse continue;
+        const p = &d.params[pi];
+        const ptr = try std.fmt.allocPrint(arena, "/params/{s}", .{p.name});
+        switch (try design_mod.convertJson(arena, p, &f.value)) {
+            .ok => |v| {
+                if (try design_mod.checkRange(arena, p, v)) |msg| {
+                    try diags.add(.{ .severity = .err, .code = 2002, .file = path, .path = ptr, .message = try diags.fmt("preview value of '{s}': {s}", .{ p.name, msg }) });
+                }
+                values[pi] = v;
+            },
+            .bad => |msg| try diags.add(.{ .severity = .err, .code = 2006, .file = path, .path = ptr, .message = try diags.fmt("preview value of '{s}': {s}", .{ p.name, msg }) }),
+        }
+    };
+    const cards = try arena.dupe(Card, &.{.{ .id = "preview", .values = values, .pos = 0 }});
+    return .{ .name = name, .design_path = path, .cards_path = null, .design = d, .cards = cards, .ok = d.ok and diags.errorCount() == before };
+}
+
+/// A component's `name`, or its file name without the extension.
+fn componentName(arena: Allocator, path: []const u8, text: []const u8) Allocator.Error![]const u8 {
+    switch (try json.parse(arena, text)) {
+        .ok => |root| if (root.get("name")) |n| if (n.data == .string) return n.data.string,
+        .err => {},
+    }
+    return setName(path);
+}
+
+fn writeComponentDesign(w: *std.Io.Writer, name: []const u8, path: []const u8, width: f64, height: f64) std.Io.Writer.Error!void {
+    try w.writeAll("{\"format\":1,\"name\":");
+    try json.writeString(w, name);
+    try w.print(",\"canvas\":{{\"width\":{d},\"height\":{d}}},\"layers\":[{{\"id\":\"{s}\",\"type\":\"group\",\"include\":", .{ width, height, preview_group });
+    try json.writeString(w, path);
+    try w.writeAll("}]}");
+}
+
+/// What the editor lists about a component file.
+pub const ComponentSummary = struct {
+    path: []const u8,
+    name: []const u8,
+    params: []const design_mod.Param = &.{},
+    /// Names of the functions and fonts the file defines.
+    functions: []const []const u8 = &.{},
+    fonts: []const []const u8 = &.{},
+    /// The component has no errors on its own: it uses no names of the
+    /// design that includes it, only its params.
+    ok: bool = false,
+};
+
+/// Every `*.component.json` of the project, by path.
+pub fn components(arena: Allocator, vfs: Vfs) Allocator.Error![]const ComponentSummary {
+    var paths: std.ArrayList([]const u8) = .empty;
+    for (try vfs.list(arena)) |f| if (std.mem.endsWith(u8, f, ".component.json")) try paths.append(arena, f);
+    std.mem.sort([]const u8, paths.items, {}, struct {
+        fn lt(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.order(u8, a, b) == .lt;
+        }
+    }.lt);
+    const out = try arena.alloc(ComponentSummary, paths.items.len);
+    for (paths.items, out) |path, *o| {
+        var diags = diag.List.init(arena);
+        o.* = .{ .path = path, .name = setName(path) };
+        const set = (try componentSet(arena, vfs, &diags, path, .{})) orelse continue;
+        const d = set.design;
+        o.name = d.name;
+        o.params = d.params;
+        o.ok = set.ok;
+        const pi = d.preview_part orelse continue;
+        const root = &d.parts[pi].root;
+        o.functions = try keysOf(arena, root.get("functions"));
+        o.fonts = try keysOf(arena, root.get("fonts"));
+    }
+    return out;
+}
+
+fn keysOf(arena: Allocator, n: ?*const Node) Allocator.Error![]const []const u8 {
+    const obj = n orelse return &.{};
+    if (obj.data != .object) return &.{};
+    const out = try arena.alloc([]const u8, obj.data.object.len);
+    for (obj.data.object, out) |f, *o| o.* = f.key;
+    return out;
 }
 
 /// A set's `canvas` and `params` in the manifest: they replace the canvas
@@ -968,4 +1264,201 @@ test "card canvas keys: JSON and CSV overrides, bad values are diagnostics" {
     try std.testing.expect(p2.sets[0].cards[0].canvas.height == null);
     try std.testing.expect(p2.sets[0].cards[1].canvas.height == null);
     try std.testing.expectEqual(@as(usize, 1), diags2.errorCount());
+}
+
+test "functions and fonts of definitions files and components; the design's own win" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var mem = MemFs.init(std.testing.allocator);
+    defer mem.deinit();
+    try mem.put("shared/a.defs.json",
+        \\{ "format": 1, "functions": { "double": { "args": ["x"], "expr": "x * 2" }, "same": { "expr": "1" } },
+        \\  "fonts": { "title": "fonts/a.ttf" } }
+    );
+    try mem.put("shared/b.defs.json",
+        \\{ "format": 1, "functions": { "double": { "args": ["x"], "expr": "x + x" }, "same": { "expr": "1" } },
+        \\  "fonts": { "title": "fonts/b.ttf" } }
+    );
+    try mem.put("parts/c.component.json",
+        \\{ "format": 1, "params": { "w": { "type": "number", "default": 4 } },
+        \\  "functions": { "half": { "args": ["x"], "expr": "x / 2" } }, "fonts": { "body": "fonts/c.ttf" },
+        \\  "layers": [ { "id": "t", "type": "text", "text": "x", "font": "body", "size": "half(double(w))", "at": { "x": 0, "y": 0 } } ] }
+    );
+    const design =
+        \\{ "format": 1, "name": "a", "import": ["shared/a.defs.json", "shared/b.defs.json"],
+        \\  "canvas": { "width": 100, "height": 100 },
+        \\  "functions": { "double": { "args": ["x"], "expr": "x * 3" } },
+        \\  "fonts": { "title": "fonts/own.ttf" },
+        \\  "layers": [ { "id": "g", "type": "group", "include": "parts/c.component.json" },
+        \\    { "id": "u", "type": "text", "text": "y", "font": "title", "size": "same() + half(2)", "at": { "x": 0, "y": 0 } } ] }
+    ;
+    try mem.put("designs/a.design.json", design);
+    var diags = diag.List.init(a);
+    const p = try testProject(a, &mem, &diags);
+    try std.testing.expectEqual(@as(usize, 0), diags.errorCount());
+    const d = p.sets[0].design;
+    // Shared functions first, the design's own last; the design's `double` wins.
+    try std.testing.expectEqual(@as(usize, 3), d.functions.len);
+    try std.testing.expectEqualStrings("same", d.functions[0].name);
+    try std.testing.expectEqualStrings("half", d.functions[1].name);
+    try std.testing.expectEqualStrings("double", d.functions[2].name);
+    // The design's own fonts first; shared font paths are project paths.
+    try std.testing.expectEqual(@as(usize, 2), d.fonts.len);
+    try std.testing.expectEqualStrings("fonts/own.ttf", d.findFont("title").?.path);
+    try std.testing.expectEqualStrings("fonts/c.ttf", d.findFont("body").?.path);
+    try std.testing.expectEqualStrings("parts/c.component.json", d.locate(d.findFont("body").?.pos).file);
+
+    // Without the design's own: two different definitions are 1119 at the second.
+    const bare = try std.mem.replaceOwned(u8, a, design, "\"functions\": { \"double\": { \"args\": [\"x\"], \"expr\": \"x * 3\" } },\n  \"fonts\": { \"title\": \"fonts/own.ttf\" },", "");
+    try mem.put("designs/a.design.json", bare);
+    var d2 = diag.List.init(a);
+    _ = try testProject(a, &mem, &d2);
+    try std.testing.expectEqual(@as(usize, 2), d2.errorCount());
+    for (d2.items.items) |dg| {
+        try std.testing.expectEqual(@as(u16, 1119), dg.code);
+        try std.testing.expectEqualStrings("shared/b.defs.json", dg.file);
+        try std.testing.expect(std.mem.indexOf(u8, dg.message, "shared/a.defs.json") != null);
+    }
+
+    // A component's function cannot read the component's params.
+    try mem.put("designs/a.design.json", design);
+    try mem.put("parts/c.component.json",
+        \\{ "format": 1, "params": { "w": { "type": "number", "default": 4 } },
+        \\  "functions": { "half": { "expr": "w / 2" } },
+        \\  "layers": [ { "id": "t", "type": "rect", "box": { "x": 0, "y": 0, "w": "half()", "h": 1 } } ] }
+    );
+    var d3 = diag.List.init(a);
+    _ = try testProject(a, &mem, &d3);
+    try std.testing.expect(countCodeIn(&d3, 3002) > 0);
+}
+
+test "a component on its own: its params are the set's, values like a card" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var mem = MemFs.init(std.testing.allocator);
+    defer mem.deinit();
+    try mem.put("c/pill.component.json",
+        \\{ "format": 1, "name": "Pill",
+        \\  "params": { "w": { "type": "number", "default": 4, "max": 50 }, "label": { "type": "text" } },
+        \\  "functions": { "f": { "expr": "1" } },
+        \\  "layers": [ { "id": "bg", "type": "rect", "box": { "x": 0, "y": 0, "w": "w * f()", "h": 1 }, "fill": "#000000" },
+        \\    { "id": "inner", "type": "group", "include": "c/dot.component.json" } ] }
+    );
+    try mem.put("c/dot.component.json",
+        \\{ "format": 1, "layers": [ { "id": "dot", "type": "rect", "box": { "x": 0, "y": 0, "w": "w", "h": 1 } } ] }
+    );
+    try mem.put("c/host.component.json",
+        \\{ "format": 1, "layers": [ { "id": "x", "type": "rect", "box": { "x": 0, "y": 0, "w": "outside", "h": 1 } } ] }
+    );
+    var diags = diag.List.init(a);
+    const values = switch (try json.parse(a, "{ \"w\": 9, \"label\": \"Hi\", \"gone\": 1 }")) {
+        .ok => |n| n,
+        .err => unreachable,
+    };
+    const set = (try componentSet(a, mem.vfs(), &diags, "c/pill.component.json", .{ .width = 300, .height = 120, .values = &values })).?;
+    try std.testing.expectEqual(@as(usize, 0), diags.errorCount());
+    try std.testing.expect(set.ok);
+    try std.testing.expectEqualStrings("component:c/pill.component.json", set.name);
+    const d = set.design;
+    try std.testing.expectEqualStrings("Pill", d.name);
+    try std.testing.expectEqual(@as(usize, 2), d.params.len);
+    try std.testing.expect(d.params[1].required);
+    try std.testing.expectEqual(@as(f64, 9), set.cards[0].values[0].?.number);
+    try std.testing.expectEqualStrings("Hi", set.cards[0].values[1].?.text);
+    try std.testing.expectEqual(@as(f64, 300), d.canvas_w.?.node.data.number);
+
+    var bad = diag.List.init(a);
+    const big = switch (try json.parse(a, "{ \"w\": 99, \"label\": 3 }")) {
+        .ok => |n| n,
+        .err => unreachable,
+    };
+    const s2 = (try componentSet(a, mem.vfs(), &bad, "c/pill.component.json", .{ .values = &big })).?;
+    try std.testing.expect(!s2.ok);
+    try std.testing.expectEqual(@as(usize, 1), countCodeIn(&bad, 2002));
+    try std.testing.expectEqual(@as(usize, 1), countCodeIn(&bad, 2006));
+
+    const list = try components(a, mem.vfs());
+    try std.testing.expectEqual(@as(usize, 3), list.len);
+    try std.testing.expectEqualStrings("c/dot.component.json", list[0].path);
+    // dot reads `w`: not a name of its own, so it needs the design around it.
+    try std.testing.expect(!list[0].ok);
+    try std.testing.expect(!list[1].ok);
+    try std.testing.expectEqualStrings("Pill", list[2].name);
+    try std.testing.expect(list[2].ok);
+    try std.testing.expectEqual(@as(usize, 2), list[2].params.len);
+    try std.testing.expectEqualStrings("f", list[2].functions[0]);
+}
+
+test "a set's sheet and back: parsed, and names checked [1121]" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var mem = MemFs.init(std.testing.allocator);
+    defer mem.deinit();
+    try mem.put("designs/a.design.json", test_design);
+    try mem.put("cards/a.cards.json", "{\"format\":1,\"design\":\"designs/a.design.json\",\"cards\":[{\"id\":\"x\"},{\"id\":\"hidden\"}]}");
+    try mem.put("cards/b.cards.json", "{\"format\":1,\"design\":\"designs/a.design.json\",\"cards\":[{\"id\":\"blue\"},{\"id\":\"red\"}]}");
+    const good =
+        \\{ "format": 1, "sets": [
+        \\  { "name": "fronts", "design": "designs/a.design.json", "cards": "cards/a.cards.json",
+        \\    "sheet": { "cols": 10, "rows": 7, "last": "back" }, "back": "backs:red" },
+        \\  { "name": "hide", "design": "designs/a.design.json", "cards": "cards/a.cards.json",
+        \\    "sheet": { "cols": 2, "rows": 2, "last": "card:hidden" } },
+        \\  { "name": "backs", "design": "designs/a.design.json", "cards": "cards/b.cards.json", "back": "backs" }
+        \\] }
+    ;
+    try mem.put("yoshida.json", good);
+    {
+        var diags = diag.List.init(a);
+        const p = try testProject(a, &mem, &diags);
+        try std.testing.expectEqual(@as(usize, 0), diags.errorCount());
+        const f = p.findSet("fronts").?;
+        try std.testing.expect(f.ok);
+        try std.testing.expectEqual(@as(u32, 10), f.sheet.?.cols);
+        try std.testing.expectEqual(@as(u32, 7), f.sheet.?.rows);
+        try std.testing.expect(f.sheet.?.last == .back);
+        try std.testing.expectEqualStrings("backs", f.back.?.set);
+        try std.testing.expectEqualStrings("red", f.back.?.card.?);
+        const bc = try p.findBack(f.back.?);
+        try std.testing.expectEqualStrings("backs", bc.set.name);
+        try std.testing.expectEqual(@as(usize, 1), bc.index);
+        try std.testing.expectEqualStrings("hidden", p.findSet("hide").?.sheet.?.last.card);
+        try std.testing.expect(p.findSet("hide").?.back == null);
+        try std.testing.expectEqual(@as(usize, 0), (try p.findBack(p.findSet("backs").?.back.?)).index);
+    }
+    const Case = struct { from: []const u8, to: []const u8, code: u16 };
+    for ([_]Case{
+        // Names that do not exist, last back without a back, no room.
+        .{ .from = "\"back\": \"backs:red\"", .to = "\"back\": \"bakcs\"", .code = 1121 },
+        .{ .from = "\"back\": \"backs:red\"", .to = "\"back\": \"backs:green\"", .code = 1121 },
+        .{ .from = "\"last\": \"card:hidden\"", .to = "\"last\": \"card:gone\"", .code = 1121 },
+        .{ .from = "\"last\": \"card:hidden\"", .to = "\"last\": \"back\"", .code = 1121 },
+        .{ .from = "\"cols\": 2, \"rows\": 2", .to = "\"cols\": 1, \"rows\": 1", .code = 1121 },
+        // Shapes.
+        .{ .from = "\"back\": \"backs:red\"", .to = "\"back\": \"backs:\"", .code = 1103 },
+        .{ .from = "\"back\": \"backs:red\"", .to = "\"back\": 3", .code = 1103 },
+        .{ .from = "\"cols\": 2, \"rows\": 2", .to = "\"cols\": 2, \"rows\": 101", .code = 1103 },
+        .{ .from = "\"cols\": 2, \"rows\": 2", .to = "\"cols\": 2.5, \"rows\": 2", .code = 1103 },
+        .{ .from = "\"cols\": 2, \"rows\": 2", .to = "\"cols\": 2", .code = 1103 },
+        .{ .from = "\"last\": \"card:hidden\"", .to = "\"last\": \"Back\"", .code = 1103 },
+        .{ .from = "\"last\": \"card:hidden\"", .to = "\"lats\": \"back\"", .code = 1101 },
+        .{ .from = "\"sheet\": { \"cols\": 2, \"rows\": 2, \"last\": \"card:hidden\" }", .to = "\"sheet\": \"2x2\"", .code = 1103 },
+    }) |c| {
+        try mem.put("yoshida.json", try std.mem.replaceOwned(u8, a, good, c.from, c.to));
+        var diags = diag.List.init(a);
+        const p = try testProject(a, &mem, &diags);
+        std.testing.expectEqual(@as(usize, 1), diags.errorCount()) catch |e| {
+            std.debug.print("case {s}: {d} errors\n", .{ c.to, diags.errorCount() });
+            return e;
+        };
+        try std.testing.expectEqual(c.code, diags.items.items[0].code);
+        try std.testing.expectEqualStrings("yoshida.json", diags.items.items[0].file);
+        var bad: usize = 0;
+        for (p.sets) |s| {
+            if (!s.ok) bad += 1;
+        }
+        try std.testing.expectEqual(@as(usize, 1), bad);
+    }
 }

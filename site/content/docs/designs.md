@@ -62,6 +62,7 @@ The canvas cannot use `%`, `vw` or `vh` (it is being defined, error 3006) and ca
 - A value can also be an object with a `path` and an optional `note`, for example `"body": { "path": "assets/fonts/Body.ttf", "note": "Body text for rules cards" }`. The note is a comment for editors and does not change the rendering. A missing `path` is error 1102, and any other key is error 1101.
 - A font named `default` is built in (Lato, SIL Open Font License). You may override it by declaring `default` yourself.
 - A text layer picks a font with `"font": "body"`. A name that is not declared is error 4004.
+- Fonts can also come from [definitions files](@/docs/params.md#sharing-params-and-constants-between-designs) and [components](@/docs/layer-group.md#functions-and-fonts-in-components), with paths from the project folder. The design's own font of the same name wins; two shared files that declare one name with different paths are error 1119.
 - A font file that is missing or not a TrueType/OpenType font is warning 4005 and the default font is used for that name.
 - Characters the font does not contain are drawn with the bundled default font, and if that has none either, with the bundled symbol font (arrows, shapes, stars, check marks, dice faces, dingbats). Only characters none of them has are drawn as boxes, and warning 4003 says so.
 

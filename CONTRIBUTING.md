@@ -44,6 +44,7 @@ Changes to a design or example file: format them with `yoshida fmt`. Changes to 
 - **Title:** a conventional title, `type(scope): description`, for example `feat(web): add a ruler` or `fix: keep the selection after undo`. Types: feat, fix, perf, docs, refactor, chore, ci, build, test, style, revert. A `!` before the colon marks a breaking change. A check enforces this, and the title becomes the line in the release notes.
 - **Branches:** `feat/short-name`, `fix/short-name`, `docs/...`, `chore/...`.
 - **Release note:** optional. Write one user-facing sentence in the `release-note` block of the PR template to get a line under Highlights.
+- **Several changes in one PR:** optional. Add a `## Release notes` section with one bullet per change, and the PR is listed with those bullets instead of its title. A bullet with a conventional prefix (`- fix(cli): keep the exit code`) is sorted by it; any other bullet goes to the section of the PR's title. Useful for the merge of dev into master.
 - Pull requests are merged with squash, so keep the description useful: it becomes part of the history.
 - Keep a PR to one topic. Labels (type and area) are set automatically.
 

@@ -18,6 +18,18 @@
 
 int ystb_fontinfo_size(void) { return (int)sizeof(stbtt_fontinfo); }
 
+/* stb_image_write: JPEG encoding (yoshida writes PNG itself). The output
+   goes through a callback, never to a file. */
+#define STBI_WRITE_NO_STDIO
+#define STBIW_ASSERT(x) ((void)0)
+#define STB_IMAGE_WRITE_STATIC
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb_image_write.h"
+
+int ystb_write_jpg(stbi_write_func *func, void *context, int w, int h, int comp, const void *data, int quality) {
+	return stbi_write_jpg_to_func(func, context, w, h, comp, data, quality);
+}
+
 /* simplewebp (BSD-3-Clause, see the end of simplewebp.h): WebP decoding. */
 #define SIMPLEWEBP_DISABLE_STDIO
 #define SIMPLEWEBP_IMPLEMENTATION

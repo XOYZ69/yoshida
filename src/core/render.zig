@@ -20,6 +20,7 @@ const raster = @import("raster.zig");
 const svgread = @import("svgread.zig");
 const text = @import("text.zig");
 const vector = @import("vector.zig");
+const pathdata = @import("pathdata.zig");
 const limits_mod = @import("limits.zig");
 const Allocator = std.mem.Allocator;
 const Value = value.Value;
@@ -128,9 +129,14 @@ pub const Outline = struct {
     items: std.ArrayList(Placed) = .empty,
 
     fn add(o: *Outline, d: *const Design, l: *const Layer, instance: ?u32, r: *const Resolved) Allocator.Error!void {
+        // A component shown on its own: the group that includes it is not
+        // part of the component, and its layers are not "from a component".
+        const preview = d.preview_part != null;
+        if (preview and l.parent == null) return;
         var component: ?[]const u8 = null;
         var p = l.parent;
         while (p) |gi| : (p = d.layers[gi].parent) {
+            if (preview and d.layers[gi].parent == null) break;
             if (d.layers[gi].include != null) component = d.layers[gi].id;
         }
         try o.items.append(o.arena, .{
@@ -406,16 +412,29 @@ pub const Assets = struct {
     /// many pixels as that; the caller scales it the rest of the way).
     /// null when it is not an SVG or cannot be drawn.
     pub fn sized(a: *Assets, path: []const u8, w: f64, h: f64) Allocator.Error!?*raster.Image {
+        return a.sizedTinted(path, w, h, null);
+    }
+
+    /// `sized` with every `currentColor` in the file replaced by `tint`
+    /// (`#RRGGBB`) first; each tint is drawn and kept on its own.
+    pub fn sizedTinted(a: *Assets, path: []const u8, w: f64, h: f64, tint: ?[7]u8) Allocator.Error!?*raster.Image {
         if (!a.svgs.contains(path)) return null;
         const pw: u32 = @intFromFloat(std.math.clamp(@ceil(w), 1, 8192));
         const ph: u32 = @intFromFloat(std.math.clamp(@ceil(h), 1, 8192));
-        const key = try std.fmt.allocPrint(a.gpa, "{s}\x00{d}x{d}", .{ path, pw, ph });
+        const key = if (tint) |t|
+            try std.fmt.allocPrint(a.gpa, "{s}\x00{d}x{d}\x00{s}", .{ path, pw, ph, t[1..] })
+        else
+            try std.fmt.allocPrint(a.gpa, "{s}\x00{d}x{d}", .{ path, pw, ph });
         if (a.images.get(key)) |e| {
             a.gpa.free(key);
             return if (e == .ok) e.ok else null;
         }
         errdefer a.gpa.free(key);
-        const entry = try a.rasterSvg(a.vfs.read(path) orelse "", @floatFromInt(pw), @floatFromInt(ph));
+        const bytes = a.vfs.read(path) orelse "";
+        var arena_state = std.heap.ArenaAllocator.init(a.gpa);
+        defer arena_state.deinit();
+        const src = if (tint) |t| try svgread.withCurrentColor(arena_state.allocator(), bytes, t) else bytes;
+        const entry = try a.rasterSvg(src, @floatFromInt(pw), @floatFromInt(ph));
         try a.images.put(a.gpa, key, entry);
         return if (entry == .ok) entry.ok else null;
     }
@@ -740,6 +759,14 @@ fn looksLikeSvg(path: []const u8, bytes: []const u8) bool {
     return std.mem.startsWith(u8, t, "<?xml") and std.mem.indexOf(u8, t[0..@min(t.len, 1024)], "<svg") != null;
 }
 
+/// A gradient for one card: colors at positions 0..1, sorted.
+const ResolvedGradient = struct {
+    kind: design_mod.GradientKind,
+    /// Degrees: linear direction, conic start.
+    angle: f64,
+    stops: []const raster.GradientStop,
+};
+
 /// Everything a layer evaluates to for one card (and one repeat iteration).
 const Resolved = struct {
     visible: bool = true,
@@ -762,8 +789,17 @@ const Resolved = struct {
     fill: Color = Color.white,
     stroke: ?struct { color: Color, width: f64, dash: []const f32 = &.{} } = null,
     radius: f64 = 0,
-    /// `gradient` for this card: colors at positions 0..1.
-    gradient: ?struct { radial: bool, angle: f64, stops: []const raster.GradientStop } = null,
+    /// `gradient` for this card (a shape's or a text's fill).
+    gradient: ?ResolvedGradient = null,
+    /// `stroke.gradient` for this card.
+    stroke_gradient: ?ResolvedGradient = null,
+    /// Path layers: the outline in canvas pixels (before rotation).
+    path: vector.Path = .{},
+    /// Images: `tint` and `tint_strength` for this card; `tint_svg` when
+    /// the image is an SVG with `currentColor`, which the tint sets.
+    tint: ?Color = null,
+    tint_strength: f64 = 1,
+    tint_svg: bool = false,
     /// Image `clip` polygon on the canvas.
     clip: []const [2]f32 = &.{},
     /// Ellipse arc in degrees clockwise from the top.
@@ -775,6 +811,8 @@ const Resolved = struct {
     color: Color = Color.black,
     wrap: ?f64 = null,
     line_spacing: f64 = 4,
+    /// Letter spacing in ems.
+    tracking: f64 = 0,
     max_lines: ?f64 = null,
     layout: ?text.Layout = null,
     /// Text with markup: styles and icons, and each icon's image and file.
@@ -902,18 +940,50 @@ fn qrEyeRadii(eye: design_mod.QrEye) [2]f32 {
 
 const State = enum { todo, busy, done, failed };
 
+/// A repeat grid as evaluated for one card.
+const RepeatGrid = struct {
+    columns: usize,
+    rows: usize,
+    /// The origin is on the right or at the bottom: columns or rows count
+    /// from the other side.
+    right: bool = false,
+    bottom: bool = false,
+    cell: bool = false,
+    w: f64 = 0,
+    h: f64 = 0,
+    gap: f64 = 0,
+    row_gap: f64 = 0,
+};
+
 const Local = struct { name: []const u8, value: Value };
 
 /// A group's coordinate frame: its `translate`, and for a repeated group the
 /// loop names of the iteration being evaluated.
 const Frame = struct {
     locals: []const Local = &.{},
+    /// Include groups: the component's params, as the group's `args` give
+    /// them (seen by the layers inside, not by the group's own fields).
+    args: []const Local = &.{},
     translate: [2]f64 = .{ 0, 0 },
     /// Repeated groups: which iteration this is.
     index: usize = 0,
 };
 
 const Failed = error{ Failed, OutOfMemory };
+
+/// A child (one iteration of it) that a layout places: its slot, where its
+/// group's coordinates are, and its bounds as measured.
+const FlowItem = struct { slot: *FlowMove, base: [2]f64, left: f64, top: f64, w: f64, h: f64 };
+
+const GridTrack = union(enum) { fixed: f64, auto, fr: f64 };
+
+/// A grid layout as evaluated for one card.
+const GridSpec = struct {
+    tracks: []const GridTrack = &.{},
+    width: ?f64 = null,
+    gap: f64 = 0,
+    row_gap: f64 = 0,
+};
 
 /// Where a group's `layout` puts one child (one iteration of it): the
 /// top-left corner on the canvas, and the move that takes it there as
@@ -1201,24 +1271,30 @@ const Ctx = struct {
 
     // ---------------------------------------------------------- frames
 
-    /// Loop names of the repeated groups around `li`, outermost first.
+    /// Loop names of the repeated groups around `li` and the params of the
+    /// components it is in, outermost first (per group: loop names, then
+    /// params), the order the design was checked in.
     fn outerLocals(ctx: *Ctx, li: usize) Failed![]const Local {
         var n: usize = 0;
         var p = ctx.d.layers[li].parent;
         while (p) |gi| : (p = ctx.d.layers[gi].parent) {
-            if (ctx.d.layers[gi].repeat == null) continue;
-            const fr = ctx.frames[gi] orelse return error.Failed;
-            n += fr.locals.len;
+            const g = &ctx.d.layers[gi];
+            if (g.repeat == null and g.args.len == 0) continue;
+            const fr = if (g.repeat != null) ctx.frames[gi] orelse return error.Failed else try ctx.frameOf(gi);
+            n += fr.locals.len + fr.args.len;
         }
         if (n == 0) return &.{};
         const out = try ctx.arena.alloc(Local, n);
         var end = n;
         p = ctx.d.layers[li].parent;
         while (p) |gi| : (p = ctx.d.layers[gi].parent) {
-            if (ctx.d.layers[gi].repeat == null) continue;
-            const ls = ctx.frames[gi].?.locals;
-            end -= ls.len;
-            @memcpy(out[end..][0..ls.len], ls);
+            const g = &ctx.d.layers[gi];
+            if (g.repeat == null and g.args.len == 0) continue;
+            const fr = ctx.frames[gi].?;
+            end -= fr.args.len;
+            @memcpy(out[end..][0..fr.args.len], fr.args);
+            end -= fr.locals.len;
+            @memcpy(out[end..][0..fr.locals.len], fr.locals);
         }
         return out;
     }
@@ -1229,19 +1305,64 @@ const Ctx = struct {
         if (ctx.frames[gi]) |f| return f;
         const g = &ctx.d.layers[gi];
         if (g.repeat != null) return error.Failed;
-        const t = g.translate orelse {
+        if (g.translate == null and g.args.len == 0) {
             ctx.frames[gi] = .{};
             return .{};
-        };
+        }
         if (ctx.frame_busy[gi]) {
-            try ctx.report(.err, 3004, g.pos, null, try ctx.layerMsg(g, "translate depends on a layer inside the group", .{}), "translate can use params, constants and layers outside the group");
+            if (g.args.len > 0) {
+                try ctx.report(.err, 3004, g.pos, null, try ctx.layerMsg(g, "translate or args depend on a layer inside the group", .{}), "translate and args can use params, constants and layers outside the group");
+            } else try ctx.report(.err, 3004, g.pos, null, try ctx.layerMsg(g, "translate depends on a layer inside the group", .{}), "translate can use params, constants and layers outside the group");
             return error.Failed;
         }
         ctx.frame_busy[gi] = true;
         defer ctx.frame_busy[gi] = false;
-        const xy = try ctx.evalTranslate(gi, t, try ctx.outerLocals(gi));
-        ctx.frames[gi] = .{ .translate = xy };
-        return ctx.frames[gi].?;
+        const outer = try ctx.outerLocals(gi);
+        var fr: Frame = .{};
+        if (g.translate) |t| fr.translate = try ctx.evalTranslate(gi, t, outer);
+        if (g.args.len > 0) fr.args = try ctx.evalArgs(gi, outer);
+        ctx.frames[gi] = fr;
+        return fr;
+    }
+
+    /// The values of an include group's `args`, evaluated where the group
+    /// is (`locals`: the loop names it sees) [3113].
+    fn evalArgs(ctx: *Ctx, gi: usize, locals: []const Local) Failed![]const Local {
+        const g = &ctx.d.layers[gi];
+        const saved_locals = ctx.locals;
+        const saved_current = ctx.current;
+        ctx.locals = locals;
+        ctx.current = gi;
+        defer {
+            ctx.locals = saved_locals;
+            ctx.current = saved_current;
+        }
+        var e = ctx.newEnv();
+        const out = try ctx.arena.alloc(Local, g.args.len);
+        var failed = false;
+        for (g.args, out) |a, *o| {
+            var v = if (a.literal) |lit| lit else try ctx.eval(&e, g, a.prop.?);
+            const p = a.param;
+            if (p.kind == .image and v == .text) {
+                const path = v.text;
+                v = .{ .image = path };
+            }
+            var bad: ?[]const u8 = null;
+            if (p.kind == .integer and v.number != @trunc(v.number)) bad = "expected a whole number";
+            if (p.kind == .@"enum") {
+                for (p.options) |opt| {
+                    if (std.mem.eql(u8, opt, v.text)) break;
+                } else bad = try std.fmt.allocPrint(ctx.arena, "'{s}' is not one of {s}", .{ v.text, try std.mem.join(ctx.arena, ", ", p.options) });
+            }
+            if (bad == null) bad = try design_mod.checkRange(ctx.arena, p, v);
+            if (bad) |msg| {
+                try ctx.report(.err, 3113, a.pos, null, try ctx.layerMsg(g, "arg '{s}': {s}", .{ a.name, msg }), "change the arg, or the param's limits in the component");
+                failed = true;
+            }
+            o.* = .{ .name = a.name, .value = v };
+        }
+        if (failed) return error.Failed;
+        return out;
     }
 
     fn evalTranslate(ctx: *Ctx, gi: usize, t: design_mod.Point, locals: []const Local) Failed![2]f64 {
@@ -1338,6 +1459,7 @@ const Ctx = struct {
         var at = [2]f64{ 0, 0 };
         var alignment = flow.alignment;
         var cross = flow.cross;
+        var grid: GridSpec = .{};
         {
             const outer = try ctx.outerLocals(gi);
             const own: []const Local = if (g.repeat != null) ctx.frames[gi].?.locals else &.{};
@@ -1355,9 +1477,9 @@ const Ctx = struct {
             if (flow.y) |p| at[1] = try ctx.num(&e, g, p);
             alignment = try ctx.enumValue(design_mod.LayoutAlign, &e, g, flow.alignment_expr, flow.alignment, "layout align");
             cross = try ctx.enumValue(design_mod.LayoutAlign, &e, g, flow.cross_expr, flow.cross, "layout cross");
+            if (flow.direction == .grid) grid = try ctx.gridSpec(&e, g, flow, gap);
         }
-        const Item = struct { slot: *FlowMove, base: [2]f64, left: f64, top: f64, w: f64, h: f64 };
-        var items: std.ArrayList(Item) = .empty;
+        var items: std.ArrayList(FlowItem) = .empty;
         const out = try ctx.arena.alloc([]const FlowMove, g.end - gi - 1);
         @memset(out, &.{});
         var ci = gi + 1;
@@ -1380,6 +1502,12 @@ const Ctx = struct {
                 try items.append(ctx.arena, .{ .slot = slot, .base = base, .left = r.left - outer_move[0], .top = r.top - outer_move[1], .w = r.w, .h = r.h });
             }
         }
+        if (flow.direction == .grid) {
+            try ctx.placeGrid(items.items, grid, at, alignment, cross);
+            ctx.resetGroup(gi);
+            ctx.flows[gi] = out;
+            return out;
+        }
         const row = flow.direction == .row;
         var total: f64 = 0;
         for (items.items, 0..) |it, i| total += (if (row) it.w else it.h) + (if (i > 0) gap else 0);
@@ -1397,6 +1525,92 @@ const Ctx = struct {
         ctx.resetGroup(gi);
         ctx.flows[gi] = out;
         return out;
+    }
+
+    /// A grid layout's columns, widths and gaps for this card [3114].
+    fn gridSpec(ctx: *Ctx, e: *expr.Env, g: *const Layer, flow: design_mod.Flow, gap: f64) Failed!GridSpec {
+        var spec: GridSpec = .{ .gap = gap, .row_gap = gap };
+        if (flow.row_gap) |p| spec.row_gap = try ctx.num(e, g, p);
+        if (flow.width) |p| spec.width = try ctx.num(e, g, p);
+        if (flow.columns_n) |p| {
+            const n = try ctx.gridCount(e, g, p, "layout columns");
+            const tracks = try ctx.arena.alloc(GridTrack, n);
+            @memset(tracks, if (spec.width != null) .{ .fr = 1 } else .auto);
+            spec.tracks = tracks;
+            return spec;
+        }
+        const tracks = try ctx.arena.alloc(GridTrack, flow.tracks.len);
+        for (flow.tracks, tracks) |t, *o| o.* = switch (t) {
+            .auto => .auto,
+            .fr => |f| .{ .fr = f },
+            .fixed => |p| blk: {
+                const v = try ctx.num(e, g, p);
+                if (!std.math.isFinite(v) or v < 0) {
+                    try ctx.report(.err, 3114, p.pos, null, try ctx.layerMsg(g, "a grid column is {d} wide; it needs 0 or more", .{v}), null);
+                    return error.Failed;
+                }
+                break :blk .{ .fixed = v };
+            },
+        };
+        if (tracks.len == 0) {
+            try ctx.report(.err, 3114, g.pos, null, try ctx.layerMsg(g, "a grid layout needs at least 1 column", .{}), null);
+            return error.Failed;
+        }
+        spec.tracks = tracks;
+        return spec;
+    }
+
+    /// Puts `items` in the cells of a grid, row by row: fixed columns take
+    /// their width, auto ones the widest item in them, fr ones share what
+    /// is left of the width (as auto without one); a row is as high as its
+    /// highest item. `alignment` and `cross` place an item in its cell.
+    fn placeGrid(ctx: *Ctx, items: []const FlowItem, spec: GridSpec, at: [2]f64, alignment: design_mod.LayoutAlign, cross: design_mod.LayoutAlign) Allocator.Error!void {
+        const nc = spec.tracks.len;
+        const nr = (items.len + nc - 1) / nc;
+        const widths = try ctx.arena.alloc(f64, nc);
+        const heights = try ctx.arena.alloc(f64, nr);
+        @memset(heights, 0);
+        const widest = try ctx.arena.alloc(f64, nc);
+        @memset(widest, 0);
+        for (items, 0..) |it, i| {
+            widest[i % nc] = @max(widest[i % nc], it.w);
+            heights[i / nc] = @max(heights[i / nc], it.h);
+        }
+        var used: f64 = spec.gap * @as(f64, @floatFromInt(nc - 1));
+        var shares: f64 = 0;
+        for (spec.tracks, widths, widest) |t, *w, wide| switch (t) {
+            .fixed => |v| {
+                w.* = v;
+                used += v;
+            },
+            .auto => {
+                w.* = wide;
+                used += wide;
+            },
+            .fr => |f| shares += f,
+        };
+        const left = if (spec.width) |total| total - used else -1;
+        for (spec.tracks, widths, widest) |t, *w, wide| switch (t) {
+            .fr => |f| w.* = if (left >= 0) left * f / shares else wide,
+            else => {},
+        };
+        const fa = design_mod.Flow.fraction(alignment);
+        const fc = design_mod.Flow.fraction(cross);
+        var y: f64 = at[1];
+        var x: f64 = at[0];
+        for (items, 0..) |it, i| {
+            const col = i % nc;
+            if (col == 0) {
+                x = at[0];
+                if (i > 0) y += heights[i / nc - 1] + spec.row_gap;
+            }
+            const target: [2]f64 = .{
+                it.base[0] + x + fa * (widths[col] - it.w),
+                it.base[1] + y + fc * (heights[i / nc] - it.h),
+            };
+            it.slot.* = .{ .target = target, .delta = .{ target[0] - it.left, target[1] - it.top }, .placed = true };
+            x += widths[col] + spec.gap;
+        }
     }
 
     /// Everything cached for the layers inside group `gi` (and its frame).
@@ -1530,6 +1744,14 @@ const Ctx = struct {
         return ctx.assets.sized(path, w, h);
     }
 
+    /// `svgAt` for an SVG whose `currentColor` is `tint` (its alpha left out).
+    fn svgTinted(ctx: *Ctx, raw_path: []const u8, w: f32, h: f32, tint: Color) Allocator.Error!?*raster.Image {
+        const path = (try project.normalize(ctx.arena, raw_path)) orelse return null;
+        var hex: [7]u8 = undefined;
+        _ = std.fmt.bufPrint(&hex, "#{X:0>2}{X:0>2}{X:0>2}", .{ tint.r >> 8, tint.g >> 8, tint.b >> 8 }) catch unreachable;
+        return ctx.assets.sizedTinted(path, w, h, hex);
+    }
+
     /// Loads an image for a layer. Returns null for a placeholder (preview).
     fn loadImage(ctx: *Ctx, layer: ?*const Layer, raw_path: []const u8, pos: ?u32) Failed!?*raster.Image {
         const where = if (pos) |p| p else if (layer) |l| l.pos else null;
@@ -1591,6 +1813,23 @@ const Ctx = struct {
         return &ctx.resolved[li];
     }
 
+    /// The colors and positions of a gradient for this card.
+    fn evalGradient(ctx: *Ctx, e: *expr.Env, l: *const Layer, g: design_mod.Gradient) Failed!ResolvedGradient {
+        const stops = try ctx.arena.alloc(raster.GradientStop, g.stops.len);
+        const n: f32 = @floatFromInt(g.stops.len - 1);
+        for (g.stops, stops, 0..) |st, *o, i| {
+            const col = (try ctx.eval(e, l, st.color)).color;
+            const at: f32 = if (st.at) |p| @floatCast(std.math.clamp(try ctx.num(e, l, p), 0, 1)) else @as(f32, @floatFromInt(i)) / n;
+            o.* = .{ .at = at, .color = raster.paint(col, 1) };
+        }
+        std.mem.sort(raster.GradientStop, stops, {}, struct {
+            fn lt(_: void, a: raster.GradientStop, b: raster.GradientStop) bool {
+                return a.at < b.at;
+            }
+        }.lt);
+        return .{ .kind = g.kind, .angle = if (g.angle) |p| try ctx.num(e, l, p) else 0, .stops = stops };
+    }
+
     fn evalLayer(ctx: *Ctx, l: *const Layer, r: *Resolved) Failed!void {
         var e = ctx.newEnv();
         r.* = .{};
@@ -1637,6 +1876,7 @@ const Ctx = struct {
             },
             .rect, .ellipse, .image => try ctx.evalBox(&e, l, r),
             .qr, .barcode => try ctx.evalBarcode(&e, l, r),
+            .path => try ctx.evalPath(&e, l, r),
             .polygon => if (l.shape) |shape| {
                 try ctx.evalBox(&e, l, r);
                 r.points = try ctx.shapePoints(&e, l, shape, r);
@@ -1661,6 +1901,8 @@ const Ctx = struct {
                 if (l.color) |p| r.color = (try ctx.eval(&e, l, p)).color;
                 if (l.wrap) |p| r.wrap = try ctx.num(&e, l, p);
                 if (l.line_spacing) |p| r.line_spacing = try ctx.num(&e, l, p);
+                // Letter spacing stays within -1 to 10 ems.
+                if (l.tracking) |p| r.tracking = std.math.clamp(try ctx.num(&e, l, p), -1, 10);
                 if (l.max_lines) |p| r.max_lines = try ctx.num(&e, l, p);
                 r.at[0] = try ctx.num(&e, l, l.at.?.x);
                 r.at[1] = try ctx.num(&e, l, l.at.?.y);
@@ -1669,7 +1911,14 @@ const Ctx = struct {
                     return error.Failed;
                 }
                 r.font = try ctx.fontFor(l);
-                if (l.markup) try ctx.evalMarkup(&e, l, r);
+                var base: u8 = 0;
+                if (l.bold) |p| if ((try ctx.eval(&e, l, p)).bool) {
+                    base |= text.bold;
+                };
+                if (l.italic) |p| if ((try ctx.eval(&e, l, p)).bool) {
+                    base |= text.italic;
+                };
+                if (l.markup or base != 0) try ctx.evalStyled(&e, l, r, base);
                 if (!l.markup and std.mem.indexOf(u8, r.text, "{icon:") != null) try ctx.report(.warning, 3209, l.text.?.pos, null, try ctx.layerMsg(l, "the text has {{icon:...}} but the layer has no \"markup\": true; it is shown as text", .{}), "add \"markup\": true to the layer");
                 const ltext = if (r.rich) |rich| rich.base else r.text;
                 const max_lines: ?usize = if (r.max_lines) |m| @intFromFloat(@max(1, @floor(m))) else null;
@@ -1680,6 +1929,7 @@ const Ctx = struct {
                     .max_lines = max_lines,
                     .justify = r.alignment == .justify,
                     .rich = r.rich,
+                    .tracking = @floatCast(r.tracking),
                 };
                 var lay = try text.layout(ctx.arena, r.font.?, ltext, opts);
                 // Auto-shrink: largest size (in 0.5 px steps) whose block fits.
@@ -1751,23 +2001,10 @@ const Ctx = struct {
                 .width = @max(0, try ctx.num(&e, l, s.width)),
                 .dash = dash,
             };
+            if (s.gradient) |g| r.stroke_gradient = try ctx.evalGradient(&e, l, g);
         }
         if (l.arc) |a| r.arc = .{ try ctx.num(&e, l, a.start), try ctx.num(&e, l, a.end) };
-        if (l.gradient) |g| {
-            const stops = try ctx.arena.alloc(raster.GradientStop, g.stops.len);
-            const n: f32 = @floatFromInt(g.stops.len - 1);
-            for (g.stops, stops, 0..) |st, *o, i| {
-                const col = (try ctx.eval(&e, l, st.color)).color;
-                const at: f32 = if (st.at) |p| @floatCast(std.math.clamp(try ctx.num(&e, l, p), 0, 1)) else @as(f32, @floatFromInt(i)) / n;
-                o.* = .{ .at = at, .color = raster.paint(col, 1) };
-            }
-            std.mem.sort(raster.GradientStop, stops, {}, struct {
-                fn lt(_: void, a: raster.GradientStop, b: raster.GradientStop) bool {
-                    return a.at < b.at;
-                }
-            }.lt);
-            r.gradient = .{ .radial = g.kind == .radial, .angle = if (g.angle) |p| try ctx.num(&e, l, p) else 0, .stops = stops };
-        }
+        if (l.gradient) |g| r.gradient = try ctx.evalGradient(&e, l, g);
         if (l.clip.len > 0) {
             const pts = try ctx.arena.alloc([2]f32, l.clip.len);
             for (l.clip, pts) |p, *q| q.* = .{ @floatCast(try ctx.num(&e, l, p.x)), @floatCast(try ctx.num(&e, l, p.y)) };
@@ -1775,6 +2012,13 @@ const Ctx = struct {
         }
         if (l.kind == .image) if (l.radius) |p| {
             r.radius = @max(0, try ctx.num(&e, l, p));
+        };
+        if (l.kind == .image) if (l.tint) |p| {
+            r.tint = (try ctx.eval(&e, l, p)).color;
+            if (l.tint_strength) |sp| r.tint_strength = std.math.clamp(try ctx.num(&e, l, sp), 0, 1);
+            if (r.image != null) if (try project.normalize(ctx.arena, r.src)) |path| {
+                r.tint_svg = ctx.assets.isSvg(path) and svgread.hasCurrentColor(ctx.assets.vfs.read(path) orelse "");
+            };
         };
         if (l.kind != .group) {
             // Inside translated groups: from the group's frame to the canvas;
@@ -1802,6 +2046,7 @@ const Ctx = struct {
                     for (r.clip, pts) |p, *q| q.* = .{ p[0] + @as(f32, @floatCast(off[0])), p[1] + @as(f32, @floatCast(off[1])) };
                     r.clip = pts;
                 }
+                if (r.path.cmds.len > 0) r.path = try mapPath(ctx.arena, r.path, .{ 1, 1 }, .{ @floatCast(off[0]), @floatCast(off[1]) });
             }
         }
     }
@@ -1879,6 +2124,72 @@ const Ctx = struct {
         var r: Resolved = .{};
         try ctx.evalLayer(l, &r);
         if (r.visible) m.* = @min(m.*, r.size);
+    }
+
+    /// A path layer: its data for this card [3115], placed in its box by
+    /// `fit` (or in canvas coordinates without a box), and its fill.
+    fn evalPath(ctx: *Ctx, e: *expr.Env, l: *const Layer, r: *Resolved) Failed!void {
+        const src = l.d_path orelse blk: {
+            const tm = l.d orelse return error.Failed;
+            const s = try ctx.tmpl(e, l, tm);
+            switch (try pathdata.parse(ctx.arena, s)) {
+                .ok => |p| break :blk p,
+                .err => |x| {
+                    try ctx.report(.err, 3115, tm.pos, null, try ctx.layerMsg(l, "d is not valid path data at byte {d}: {s}", .{ x.at, x.msg }), "check the values put into the {…} holes of d");
+                    return error.Failed;
+                },
+            }
+        };
+        if (l.fill) |p| r.fill = (try ctx.eval(e, l, p)).color;
+        const evenodd = try ctx.enumValue(design_mod.FillRule, e, l, l.fill_rule_expr, l.fill_rule, "fill_rule") == .evenodd;
+        const own = pathdata.bounds(src);
+        if (l.box == null) {
+            r.path = src;
+            r.path.evenodd = evenodd;
+            if (own) |b| {
+                r.left = b[0];
+                r.top = b[1];
+                r.w = b[2];
+                r.h = b[3];
+            }
+            r.pivot = .{ r.left + r.w / 2, r.top + r.h / 2 };
+            return;
+        }
+        try ctx.evalBox(e, l, r);
+        var frame: [4]f64 = if (own) |b| .{ b[0], b[1], b[2], b[3] } else .{ 0, 0, 0, 0 };
+        if (l.view_box) |vb| {
+            for (vb, 0..) |p, i| frame[i] = try ctx.num(e, l, p);
+            if (!(frame[2] > 0 and frame[3] > 0)) {
+                try ctx.report(.err, 3101, vb[2].pos, null, try ctx.layerMsg(l, "view_box size must be above 0, got {d} x {d}", .{ frame[2], frame[3] }), null);
+                return error.Failed;
+            }
+        }
+        const fit = try ctx.enumValue(design_mod.PathFit, e, l, l.path_fit_expr, l.path_fit, "fit");
+        // A flat frame (a straight line) is scaled along its other side only.
+        const kx: ?f64 = if (frame[2] > 1e-9) r.w / frame[2] else null;
+        const ky: ?f64 = if (frame[3] > 1e-9) r.h / frame[3] else null;
+        var sx: f64 = 1;
+        var sy: f64 = 1;
+        switch (fit) {
+            .none => {},
+            .fill => {
+                sx = kx orelse ky orelse 1;
+                sy = ky orelse kx orelse 1;
+            },
+            .contain, .cover => {
+                const k = if (kx != null and ky != null)
+                    (if (fit == .contain) @min(kx.?, ky.?) else @max(kx.?, ky.?))
+                else
+                    kx orelse ky orelse 1;
+                sx = k;
+                sy = k;
+            },
+        }
+        // `none` puts the frame's top-left corner at the box's; the others centre it.
+        const tx = if (fit == .none) r.left - frame[0] else r.left + (r.w - frame[2] * sx) / 2 - frame[0] * sx;
+        const ty = if (fit == .none) r.top - frame[1] else r.top + (r.h - frame[3] * sy) / 2 - frame[1] * sy;
+        r.path = try mapPath(ctx.arena, src, .{ @floatCast(sx), @floatCast(sy) }, .{ @floatCast(tx), @floatCast(ty) });
+        r.path.evenodd = evenodd;
     }
 
     /// `box` with its anchor: rect, ellipse, image and shape polygons.
@@ -2251,7 +2562,7 @@ const Ctx = struct {
                 for (0..count) |i| {
                     const own = try ctx.arena.alloc(Local, if (run.item_name != null) 2 else 1);
                     own[0] = .{ .name = run.index_name, .value = .{ .number = @floatFromInt(i) } };
-                    if (run.item_name) |name| own[1] = .{ .name = name, .value = .{ .item = list[i] } };
+                    if (run.item_name) |name| own[1] = .{ .name = name, .value = expr.itemOf(run.each.?.node, list[i]) };
                     ctx.locals = try std.mem.concat(ctx.arena, Local, &.{ saved, own });
                     const x = try ctx.num(env, l, run.x);
                     const y = try ctx.num(env, l, run.y);
@@ -2328,12 +2639,35 @@ const Ctx = struct {
             }
             count = list.len;
         }
+        const grid: ?RepeatGrid = if (rep.grid) |g| try ctx.repeatGrid(&e, l, g, rep.count != null or rep.each != null, &count) else null;
         // Every iteration's loop names: the groups' around it, then its own.
         const all = try ctx.arena.alloc([]Local, count);
         for (0..count) |i| {
-            const own = try ctx.arena.alloc(Local, if (rep.item_name != null) 2 else 1);
+            var n_own: usize = if (rep.item_name != null) 2 else 1;
+            if (grid) |g| n_own += if (g.cell) 3 else 2;
+            const own = try ctx.arena.alloc(Local, n_own);
             own[0] = .{ .name = rep.index_name, .value = .{ .number = @floatFromInt(i) } };
-            if (rep.item_name) |name| own[1] = .{ .name = name, .value = .{ .item = list[i] } };
+            var k: usize = 1;
+            if (rep.item_name) |name| {
+                own[1] = .{ .name = name, .value = expr.itemOf(rep.each.?.node, list[i]) };
+                k = 2;
+            }
+            if (grid) |g| {
+                const c0 = i % g.columns;
+                const r0 = i / g.columns;
+                const col: f64 = @floatFromInt(if (g.right) g.columns - 1 - c0 else c0);
+                const row: f64 = @floatFromInt(if (g.bottom) g.rows - 1 - r0 else r0);
+                own[k] = .{ .name = "col", .value = .{ .number = col } };
+                own[k + 1] = .{ .name = "row", .value = .{ .number = row } };
+                if (g.cell) {
+                    const cell = try ctx.arena.alloc(Value, 4);
+                    cell[0] = .{ .number = col * (g.w + g.gap) };
+                    cell[1] = .{ .number = row * (g.h + g.row_gap) };
+                    cell[2] = .{ .number = g.w };
+                    cell[3] = .{ .number = g.h };
+                    own[k + 2] = .{ .name = "cell", .value = .{ .item = cell } };
+                }
+            }
             all[i] = try std.mem.concat(ctx.arena, Local, &.{ outer, own });
         }
         const out = try ctx.arena.alloc(Resolved, count);
@@ -2344,6 +2678,7 @@ const Ctx = struct {
             for (iters, 0..) |*fr, i| {
                 fr.* = .{ .locals = all[i][outer.len..], .index = i };
                 if (l.translate) |t| fr.translate = try ctx.evalTranslate(li, t, all[i]);
+                if (l.args.len > 0) fr.args = try ctx.evalArgs(li, all[i]);
             }
             ctx.group_iters[li] = iters;
             defer ctx.leaveIteration(li);
@@ -2363,14 +2698,84 @@ const Ctx = struct {
         return out;
     }
 
+    /// A repeat grid's values for this card (`repeat.columns`). `count`:
+    /// the iterations from count or each (`counted`), capped to the cells
+    /// when rows are given [3215]; without them, columns x rows [3114].
+    fn repeatGrid(ctx: *Ctx, e: *expr.Env, l: *const Layer, g: design_mod.RepeatGrid, counted: bool, count: *usize) Failed!RepeatGrid {
+        const columns = try ctx.gridCount(e, l, g.columns, "columns");
+        const rows: ?usize = if (g.rows) |p| try ctx.gridCount(e, l, p, "rows") else null;
+        if (!counted) {
+            const n = @as(f64, @floatFromInt(columns)) * @as(f64, @floatFromInt(rows.?));
+            if (n > limitF(limits.iterations)) {
+                try ctx.report(.err, 5001, g.columns.pos, null, try ctx.layerMsg(l, "repeat grid of {d} cells is above the limit of {d}", .{ n, limits.iterations }), null);
+                return error.Failed;
+            }
+            count.* = columns * rows.?;
+        } else if (rows) |r| {
+            // Saturating: columns x rows can be above the usize of wasm32.
+            const cells = columns *| r;
+            if (count.* > cells) {
+                try ctx.report(.warning, 3215, g.rows.?.pos, null, try ctx.layerMsg(l, "{d} iterations do not fit in {d} x {d} cells; the last {d} are left out", .{ count.*, columns, r, count.* - cells }), "add rows, or use fewer items");
+                count.* = cells;
+            }
+        }
+        const origin = try ctx.enumValue(design_mod.GridOrigin, e, l, g.origin_expr, g.origin, "repeat origin");
+        var out: RepeatGrid = .{
+            .columns = columns,
+            .rows = rows orelse (count.* + columns - 1) / columns,
+            .right = origin == .@"top-right" or origin == .@"bottom-right",
+            .bottom = origin == .@"bottom-left" or origin == .@"bottom-right",
+            .cell = g.cell,
+        };
+        if (g.cell) {
+            out.w = try ctx.num(e, l, g.cell_w.?);
+            out.h = try ctx.num(e, l, g.cell_h.?);
+            if (g.gap) |p| out.gap = try ctx.num(e, l, p);
+            out.row_gap = if (g.row_gap) |p| try ctx.num(e, l, p) else out.gap;
+        }
+        return out;
+    }
+
+    /// A repeat grid's columns or rows, or a grid layout's columns: a whole
+    /// number from 1 [3114].
+    fn gridCount(ctx: *Ctx, e: *expr.Env, l: *const Layer, p: Prop, what: []const u8) Failed!usize {
+        const v = try ctx.num(e, l, p);
+        const n = @floor(v);
+        if (!std.math.isFinite(v) or n < 1) {
+            try ctx.report(.err, 3114, p.pos, null, try ctx.layerMsg(l, "{s} is {d}; a grid needs at least 1", .{ what, v }), null);
+            return error.Failed;
+        }
+        if (n > limitF(limits.iterations)) {
+            try ctx.report(.err, 5001, p.pos, null, try ctx.layerMsg(l, "{s} {d} is above the limit of {d}", .{ what, n, limits.iterations }), null);
+            return error.Failed;
+        }
+        return @intFromFloat(n);
+    }
+
     fn fontFor(ctx: *Ctx, l: *const Layer) Failed!*text.Font {
         return ctx.fontNamed(l.font);
     }
 
-    /// Bold, italic and icons of a text layer with markup.
-    fn evalMarkup(ctx: *Ctx, e: *expr.Env, l: *const Layer, r: *Resolved) Failed!void {
+    /// Bold, italic and icons of a text layer with markup, `bold` or
+    /// `italic`. `base` (style bits) is added to every byte, so the tags of
+    /// markup can only add to it.
+    fn evalStyled(ctx: *Ctx, e: *expr.Env, l: *const Layer, r: *Resolved, base: u8) Failed!void {
         const a = ctx.arena;
-        const m = try text.parseMarkup(a, r.text);
+        var m: text.Markup = undefined;
+        if (l.markup) {
+            m = try text.parseMarkup(a, r.text);
+            if (base != 0) {
+                const style = try a.alloc(u8, m.style.len);
+                for (m.style, style) |st, *o| o.* = st | base;
+                m.style = style;
+            }
+        } else {
+            const style = try a.alloc(u8, r.text.len);
+            @memset(style, base);
+            const icon = try a.alloc(u16, r.text.len);
+            @memset(icon, 0);
+            m = .{ .text = r.text, .style = style, .icon = icon, .icons = &.{} };
+        }
         const reg = r.font.?;
         const b: ?*text.Font = if (l.font_bold) |n| try ctx.fontNamed(n) else null;
         const it: ?*text.Font = if (l.font_italic) |n| try ctx.fontNamed(n) else null;
@@ -2379,7 +2784,12 @@ const Ctx = struct {
         for (m.style) |st| if (st & text.italic != 0) {
             used_italic = true;
         };
-        if (used_italic and it == null and bi == null) try ctx.report(.warning, 3209, l.pos, null, try ctx.layerMsg(l, "the text has <i> but the layer has no \"font_italic\"; it is drawn upright", .{}), "declare an italic font in \"fonts\" and name it in \"font_italic\"");
+        if (used_italic and it == null and bi == null) {
+            if (base & text.italic != 0)
+                try ctx.report(.warning, 3209, l.italic.?.pos, null, try ctx.layerMsg(l, "\"italic\" is on but the layer has no \"font_italic\"; it is drawn upright", .{}), "declare an italic font in \"fonts\" and name it in \"font_italic\"")
+            else
+                try ctx.report(.warning, 3209, l.pos, null, try ctx.layerMsg(l, "the text has <i> but the layer has no \"font_italic\"; it is drawn upright", .{}), "declare an italic font in \"fonts\" and name it in \"font_italic\"");
+        }
         const rich = try a.create(text.Rich);
         rich.* = .{
             .base = m.text,
@@ -2602,9 +3012,11 @@ const Ctx = struct {
             },
             // Open or closed: the area the points enclose.
             .polygon => if (r.points.len >= 3) try b.polyline(r.points, true),
+            .path => try b.cmds.appendSlice(arena, r.path.cmds),
             else => unreachable,
         }
-        const path = b.finish();
+        var path = b.finish();
+        if (t.kind == .path) path.evenodd = r.path.evenodd;
         if (r.rotate == 0 or path.cmds.len == 0) return path;
         return try vector.rotatePath(arena, path, @floatCast(r.rotate), .{ @floatCast(r.pivot[0]), @floatCast(r.pivot[1]) });
     }
@@ -2617,6 +3029,11 @@ const Ctx = struct {
         tmp: ?raster.Bitmap = null,
         /// The shape in bitmap pixels.
         pts: []const [2]f32 = &.{},
+        /// A shape of several outlines (a path layer) in bitmap pixels,
+        /// filled together; `pts` is then all their points.
+        contours: []const []const [2]f32 = &.{},
+        /// `contours` are filled with the even-odd rule.
+        evenodd: bool = false,
 
         fn deinit(cl: *Clip, gpa: Allocator) void {
             if (cl.tmp) |*t| t.deinit(gpa);
@@ -2633,7 +3050,22 @@ const Ctx = struct {
             try sc.add(.{ .begin = .{ .clip = path } });
             return .{ .mark = mark };
         }
-        const pts = try vector.flatten(ctx.arena, path, @floatCast(ctx.k));
+        var moves: usize = 0;
+        for (path.cmds) |cmd| moves += @intFromBool(cmd == .move);
+        var contours: []const []const [2]f32 = &.{};
+        // Several outlines, or one under the even-odd rule (which differs
+        // where it crosses itself), are filled as contours.
+        const pts = if (moves > 1 or path.evenodd) blk: {
+            const lines = try pathdata.flatten(ctx.arena, path, @floatCast(ctx.k), 0.25);
+            const cs = try ctx.arena.alloc([]const [2]f32, lines.len);
+            var all: std.ArrayList([2]f32) = .empty;
+            for (lines, cs) |pl, *o| {
+                o.* = pl.pts;
+                try all.appendSlice(ctx.arena, pl.pts);
+            }
+            contours = cs;
+            break :blk all.items;
+        } else try vector.flatten(ctx.arena, path, @floatCast(ctx.k));
         if (pts.len < 3) return null;
         var bx = [4]f32{ pts[0][0], pts[0][1], pts[0][0], pts[0][1] };
         for (pts) |p| bx = .{ @min(bx[0], p[0]), @min(bx[1], p[1]), @max(bx[2], p[0]), @max(bx[3], p[1]) };
@@ -2641,7 +3073,7 @@ const Ctx = struct {
         const lim: f32 = 1e8;
         const r = canvas.clip(@intFromFloat(@floor(std.math.clamp(bx[0], -lim, lim))), @intFromFloat(@floor(std.math.clamp(bx[1], -lim, lim))), @intFromFloat(@ceil(std.math.clamp(bx[2], -lim, lim))), @intFromFloat(@ceil(std.math.clamp(bx[3], -lim, lim)))) orelse return null;
         if (r[2] <= r[0] or r[3] <= r[1]) return null;
-        return .{ .tmp = try raster.Bitmap.init(ctx.gpa, r[0], r[1], @intCast(r[2] - r[0]), @intCast(r[3] - r[1])), .pts = pts };
+        return .{ .tmp = try raster.Bitmap.init(ctx.gpa, r[0], r[1], @intCast(r[2] - r[0]), @intCast(r[3] - r[1])), .pts = pts, .contours = contours, .evenodd = path.evenodd };
     }
 
     /// Ends a clip: closes the vector group, or keeps the part of the
@@ -2651,7 +3083,9 @@ const Ctx = struct {
         const t = &cl.tmp.?;
         var mask = try raster.Bitmap.init(ctx.gpa, t.x, t.y, t.w, t.h);
         defer mask.deinit(ctx.gpa);
-        try raster.fillPolygon(ctx.gpa, &mask, cl.pts, raster.paint(Color.white, 1));
+        if (cl.contours.len > 0) {
+            try raster.fillContours(ctx.gpa, &mask, cl.contours, raster.paint(Color.white, 1), cl.evenodd);
+        } else try raster.fillPolygon(ctx.gpa, &mask, cl.pts, raster.paint(Color.white, 1));
         raster.maskBy(t, &mask);
         raster.composite(canvas, t);
     }
@@ -2680,7 +3114,16 @@ const Ctx = struct {
         var m: f64 = 2;
         if (r.stroke) |s| m += s.width / 2;
         if (l.kind == .text) m += r.size * 0.6 + (if (r.stroke) |s| s.width else 0);
-        return .{ r.left - m, r.top - m, r.left + r.w + m, r.top + r.h + m };
+        var b: [4]f64 = .{ r.left, r.top, r.left + r.w, r.top + r.h };
+        // A path in a box may reach past it (fit cover or none).
+        if (l.kind == .path) if (pathdata.bounds(r.path)) |pb| {
+            b = .{ @min(b[0], pb[0]), @min(b[1], pb[1]), @max(b[2], pb[0] + pb[2]), @max(b[3], pb[1] + pb[3]) };
+            // Arrowheads reach out sideways past the stroke.
+            if (r.stroke) |s| if (l.stroke.?.arrow != .none) {
+                m += headSize(@floatCast(s.width))[1];
+            };
+        };
+        return .{ b[0] - m, b[1] - m, b[2] + m, b[3] + m };
     }
 
     /// Draws a layer into pixels: straight onto `canvas`, or into a scratch
@@ -2727,20 +3170,20 @@ const Ctx = struct {
         const radius: f32 = @as(f32, @floatCast(r.radius)) * k;
         switch (l.kind) {
             .group => unreachable,
-            .rect, .ellipse, .polygon => if (r.gradient) |g| {
+            .rect, .ellipse, .polygon, .path => if (r.gradient) |g| {
                 // The fill drawn opaque on its own, tinted, then the stroke.
                 var gb = try raster.Bitmap.init(ctx.gpa, target.x, target.y, target.w, target.h);
                 defer gb.deinit(ctx.gpa);
                 var plain = r.*;
                 plain.fill = Color.white;
                 try ctx.paintShape(&gb, l, &plain, null);
-                const grad = gradientIn(g.radial, g.angle, g.stops, lf, tf, wf, hf);
+                const grad = gradientIn(g, lf, tf, wf, hf);
                 raster.tintGradient(&gb, &grad);
                 raster.composite(target, &gb);
-                if (stroke) |st| {
-                    plain.fill = Color.transparent;
-                    try ctx.paintShape(target, l, &plain, st);
-                }
+                if (stroke) |st| try ctx.paintStroke(target, l, r, st);
+            } else if (r.stroke_gradient != null) {
+                try ctx.paintShape(target, l, r, null);
+                if (stroke) |st| try ctx.paintStroke(target, l, r, st);
             } else try ctx.paintShape(target, l, r, stroke),
             .qr, .barcode => if (r.sym.?.format.isLinear()) try ctx.paintLinear(target, r, lf, tf, wf, hf, k) else {
                 const v = QrView.init(r);
@@ -2790,7 +3233,9 @@ const Ctx = struct {
                     .right => .right,
                     .justify => .justify,
                 };
-                try text.draw(ctx.gpa, target, r.font.?, r.rich, &r.layout.?, lf, tf, alignment, raster.paint(r.color, 1), if (r.stroke) |s| .{ .paint = raster.paint(s.color, 1), .width = @floatCast(s.width) } else null, k);
+                if (r.gradient != null or r.stroke_gradient != null) {
+                    try ctx.paintTextGradient(target, r, lf, tf, alignment, k);
+                } else try text.draw(ctx.gpa, target, r.font.?, r.rich, &r.layout.?, lf, tf, alignment, raster.paint(r.color, 1), if (r.stroke) |s| .{ .paint = raster.paint(s.color, 1), .width = @floatCast(s.width) } else null, k);
                 if (r.icons.len > 0) {
                     var pass: IconPass = .{ .ctx = ctx, .target = target, .r = r, .k = k };
                     try text.walkRich(r.font.?, r.rich, &r.layout.?, @floatCast(r.left), @floatCast(r.top), alignment, &pass, IconPass.add);
@@ -2817,8 +3262,10 @@ const Ctx = struct {
                         dy = tf + (hf - dh) / 2;
                     },
                 }
-                const drawn = (try ctx.svgAt(r.src, dw, dh)) orelse img;
+                const drawn = (if (r.tint_svg) try ctx.svgTinted(r.src, dw, dh, r.tint.?) else try ctx.svgAt(r.src, dw, dh)) orelse img;
                 try raster.drawImage(ctx.gpa, target, drawn, dx, dy, dw, dh, .{ lf, tf, lf + wf, tf + hf }, r.smoothing == .bilinear, 1);
+                // The image is alone on `target` (see `paintsAlone`).
+                if (r.tint) |t| if (!r.tint_svg) raster.tintReplace(target, t, @floatCast(r.tint_strength));
                 if (r.clip.len >= 3 or r.radius > 0) {
                     // Clip to the polygon or the rounded box: keep only the
                     // pixels the shape covers.
@@ -2833,6 +3280,52 @@ const Ctx = struct {
             },
         }
         try ctx.finishLayer(canvas, l, r, &tmp);
+    }
+
+    /// Only the stroke of a shape (any kind `paintShape` draws), in bitmap
+    /// pixels: in its color, or drawn white on its own and tinted by
+    /// `stroke.gradient` (arrowheads included).
+    fn paintStroke(ctx: *Ctx, target: *raster.Bitmap, l: *const Layer, r: *const Resolved, st: raster.StrokeStyle) Failed!void {
+        var plain = r.*;
+        plain.fill = Color.transparent;
+        const g = r.stroke_gradient orelse return ctx.paintShape(target, l, &plain, st);
+        var sb = try raster.Bitmap.init(ctx.gpa, target.x, target.y, target.w, target.h);
+        defer sb.deinit(ctx.gpa);
+        var white = st;
+        white.paint = raster.paint(Color.white, 1);
+        try ctx.paintShape(&sb, l, &plain, white);
+        ctx.tintComposite(target, &sb, g, r);
+    }
+
+    /// Tints `b` (drawn white) by a gradient across the layer's bounds and
+    /// adds it to `target`.
+    fn tintComposite(ctx: *Ctx, target: *raster.Bitmap, b: *raster.Bitmap, g: ResolvedGradient, r: *const Resolved) void {
+        const k: f32 = @floatCast(ctx.k);
+        const grad = gradientIn(g, @as(f32, @floatCast(r.left)) * k, @as(f32, @floatCast(r.top)) * k, @as(f32, @floatCast(r.w)) * k, @as(f32, @floatCast(r.h)) * k);
+        raster.tintGradient(b, &grad);
+        raster.composite(target, b);
+    }
+
+    /// Text with a gradient fill or outline: the outline first (in its
+    /// color or tinted), then the glyphs (in `color` or tinted). Icons are
+    /// drawn afterwards, untinted.
+    fn paintTextGradient(ctx: *Ctx, target: *raster.Bitmap, r: *const Resolved, lf: f32, tf: f32, alignment: text.Align, k: f32) Failed!void {
+        const white = raster.paint(Color.white, 1);
+        if (r.stroke) |s| if (s.width > 0) {
+            const o: text.Outline = .{ .paint = raster.paint(s.color, 1), .width = @floatCast(s.width) };
+            if (r.stroke_gradient) |g| {
+                var sb = try raster.Bitmap.init(ctx.gpa, target.x, target.y, target.w, target.h);
+                defer sb.deinit(ctx.gpa);
+                try text.drawStroke(ctx.gpa, &sb, r.font.?, r.rich, &r.layout.?, lf, tf, alignment, .{ .paint = white, .width = o.width }, k);
+                ctx.tintComposite(target, &sb, g, r);
+            } else try text.drawStroke(ctx.gpa, target, r.font.?, r.rich, &r.layout.?, lf, tf, alignment, o, k);
+        };
+        if (r.gradient) |g| {
+            var gb = try raster.Bitmap.init(ctx.gpa, target.x, target.y, target.w, target.h);
+            defer gb.deinit(ctx.gpa);
+            try text.drawFill(ctx.gpa, &gb, r.font.?, r.rich, &r.layout.?, lf, tf, alignment, white, k);
+            ctx.tintComposite(target, &gb, g, r);
+        } else try text.drawFill(ctx.gpa, target, r.font.?, r.rich, &r.layout.?, lf, tf, alignment, raster.paint(r.color, 1), k);
     }
 
     /// The fill and stroke of a rect, ellipse or polygon, in bitmap pixels.
@@ -2877,6 +3370,23 @@ const Ctx = struct {
                 if (l.closed) try raster.fillPolygon(ctx.gpa, target, pts, raster.paint(r.fill, 1));
                 if (stroke) |s| try ctx.strokeWithArrows(target, l, pts, s);
             },
+            .path => {
+                const lines = try pathdata.flatten(ctx.arena, r.path, k, 0.25);
+                const contours = try ctx.arena.alloc([]const [2]f32, lines.len);
+                for (lines, contours) |pl, *o| o.* = pl.pts;
+                try raster.fillContours(ctx.gpa, target, contours, raster.paint(r.fill, 1), r.path.evenodd);
+                if (stroke) |s| {
+                    const a = try ctx.pathArrows(l, r.path, s.width / k);
+                    const line = if (a.ends.len == 0) lines else try pathdata.flatten(ctx.arena, a.path, k, 0.25);
+                    for (line) |pl| raster.strokePolyline(target, pl.pts, pl.closed, s);
+                    for (a.ends) |end| {
+                        const tri = pathHead(end, s.width / k);
+                        var px: [3][2]f32 = undefined;
+                        for (tri, &px) |q, *o| o.* = .{ q[0] * k, q[1] * k };
+                        try raster.fillPolygon(ctx.gpa, target, &px, s.paint);
+                    }
+                }
+            },
             else => unreachable,
         }
     }
@@ -2917,6 +3427,14 @@ const Ctx = struct {
             pts[0] = pullBack(pts[0], pts[1], len * 0.8);
         }
         return out;
+    }
+
+    /// A path's stroke with arrowheads, in canvas pixels (`width` too): the
+    /// outlines with every arrowed end pulled back, and those ends.
+    fn pathArrows(ctx: *Ctx, l: *const Layer, path: vector.Path, width: f32) Allocator.Error!pathdata.Arrowed {
+        const arrow = l.stroke.?.arrow;
+        if (arrow == .none) return .{ .path = path, .ends = &.{} };
+        return pathdata.arrowEnds(ctx.arena, path, arrow == .start or arrow == .both, arrow == .end or arrow == .both, headSize(width)[0] * 0.8);
     }
 
     fn finishLayer(ctx: *Ctx, canvas: *raster.Bitmap, l: *const Layer, r: *const Resolved, tmp: *?raster.Bitmap) Failed!void {
@@ -2993,6 +3511,7 @@ const Ctx = struct {
             .group => unreachable,
             .rect, .ellipse => try ctx.emitBox(sc, l, r),
             .polygon => try ctx.emitPolygon(sc, l, r),
+            .path => try ctx.emitPath(sc, l, r),
             .text => try ctx.emitText(sc, l, r),
             .image => try ctx.emitImage(sc, l, r),
             .qr, .barcode => try ctx.emitBarcode(sc, r),
@@ -3099,6 +3618,24 @@ const Ctx = struct {
             try hb.polyline(&tri, true);
             try addFill(sc, hb.finish(), s.color);
         };
+    }
+
+    /// A path layer: its fill (nonzero or even-odd), stroke and
+    /// arrowheads, as vector paths.
+    fn emitPath(ctx: *Ctx, sc: *vector.Scene, l: *const Layer, r: *const Resolved) Failed!void {
+        if (r.path.cmds.len == 0) return;
+        // The scene outlives the card's arena.
+        const path: vector.Path = .{ .cmds = try sc.allocator().dupe(vector.Cmd, r.path.cmds), .evenodd = r.path.evenodd };
+        try addFill(sc, path, r.fill);
+        const s = r.stroke orelse return;
+        const a = if (s.width > 0) try ctx.pathArrows(l, r.path, @floatCast(s.width)) else pathdata.Arrowed{ .path = path, .ends = &.{} };
+        if (a.ends.len == 0) return addStroke(sc, path, r);
+        try addStroke(sc, .{ .cmds = try sc.allocator().dupe(vector.Cmd, a.path.cmds) }, r);
+        for (a.ends) |end| {
+            var hb = vector.PathBuilder.init(sc.allocator());
+            try hb.polyline(&pathHead(end, @floatCast(s.width)), true);
+            try addFill(sc, hb.finish(), s.color);
+        }
     }
 
     /// The background square, then every dark run of modules as one path.
@@ -3336,23 +3873,49 @@ const Ctx = struct {
 };
 
 /// Layers drawn on a bitmap of their own and then combined: a gradient
-/// fill, an image clipped to a shape. A vector render keeps them as pixels.
+/// (fill, text or stroke), an image clipped to a shape or tinted. A vector render
+/// keeps them as pixels.
 fn paintsAlone(l: *const Layer, r: *const Resolved) bool {
-    return r.gradient != null or (l.kind == .image and (r.clip.len >= 3 or r.radius > 0));
+    return r.gradient != null or r.stroke_gradient != null or (l.kind == .image and (r.clip.len >= 3 or r.radius > 0 or r.tint != null));
 }
 
 /// The gradient across the box (x, y, w, h) in bitmap pixels: linear along
 /// `angle` (degrees clockwise, 0 from left to right), corner to corner as in
-/// CSS; radial from the centre to the corners.
-fn gradientIn(radial: bool, angle: f64, stops: []const raster.GradientStop, x: f32, y: f32, w: f32, h: f32) raster.Gradient {
+/// CSS; radial from the centre to the corners; conic around the centre,
+/// starting at `angle` (degrees clockwise from the top).
+fn gradientIn(g: ResolvedGradient, x: f32, y: f32, w: f32, h: f32) raster.Gradient {
+    const angle = g.angle;
+    const stops = g.stops;
     const cx = x + w / 2;
     const cy = y + h / 2;
-    if (radial) return .{ .radial = true, .origin = .{ cx, cy }, .radius = @max(0.5, @sqrt(w * w + h * h) / 2), .stops = stops };
+    if (g.kind == .radial) return .{ .kind = .radial, .origin = .{ cx, cy }, .radius = @max(0.5, @sqrt(w * w + h * h) / 2), .stops = stops };
+    if (g.kind == .conic) return .{ .kind = .conic, .origin = .{ cx, cy }, .start = @floatCast(angle * std.math.pi / 180), .stops = stops };
     const a: f32 = @floatCast(angle * std.math.pi / 180);
     const dx = @cos(a);
     const dy = @sin(a);
     const len = @max(0.5, @abs(w * dx) + @abs(h * dy));
     return .{ .origin = .{ cx - dx * len / 2, cy - dy * len / 2 }, .dir = .{ dx / len, dy / len }, .stops = stops };
+}
+
+/// `path` scaled by `k` and then moved by `d`.
+fn mapPath(arena: Allocator, path: vector.Path, k: [2]f32, d: [2]f32) Allocator.Error!vector.Path {
+    const M = struct {
+        k: [2]f32,
+        d: [2]f32,
+        fn at(m: @This(), p: vector.Point) vector.Point {
+            return .{ p[0] * m.k[0] + m.d[0], p[1] * m.k[1] + m.d[1] };
+        }
+    };
+    const m: M = .{ .k = k, .d = d };
+    const out = try arena.alloc(vector.Cmd, path.cmds.len);
+    for (path.cmds, out) |cmd, *o| o.* = switch (cmd) {
+        .move => |p| .{ .move = m.at(p) },
+        .line => |p| .{ .line = m.at(p) },
+        .quad => |q| .{ .quad = .{ m.at(q[0]), m.at(q[1]) } },
+        .cubic => |q| .{ .cubic = .{ m.at(q[0]), m.at(q[1]), m.at(q[2]) } },
+        .close => .close,
+    };
+    return .{ .cmds = out, .evenodd = path.evenodd };
 }
 
 fn hasConvolve(l: *const Layer) bool {
@@ -3365,10 +3928,18 @@ fn hasConvolve(l: *const Layer) bool {
 
 /// The pixel rectangle `Ctx.scratch` makes for a canvas rectangle at scale 1.
 fn scratchRect(bb: [4]f64) vector.IRect {
-    const x0 = @floor(bb[0]);
-    const y0 = @floor(bb[1]);
-    const x1 = @max(x0 + 1, @ceil(bb[2]));
-    const y1 = @max(y0 + 1, @ceil(bb[3]));
+    // Kept within 1e8 pixels of the origin (as clips are), so it fits in
+    // integers however far out the shape reaches.
+    const lim = 1e8;
+    const keep = struct {
+        fn f(v: f64) f64 {
+            return if (std.math.isNan(v)) 0 else std.math.clamp(v, -lim, lim);
+        }
+    }.f;
+    const x0 = @floor(keep(bb[0]));
+    const y0 = @floor(keep(bb[1]));
+    const x1 = @max(x0 + 1, @ceil(keep(bb[2])));
+    const y1 = @max(y0 + 1, @ceil(keep(bb[3])));
     return .{ .x = @intFromFloat(x0), .y = @intFromFloat(y0), .w = @intFromFloat(x1 - x0), .h = @intFromFloat(y1 - y0) };
 }
 
@@ -3484,6 +4055,18 @@ const IconScenePass = struct {
 };
 
 /// `p` moved `d` pixels toward `toward` (not past it).
+/// Length and half width of an arrowhead on a line `width` canvas pixels
+/// wide (at least 6 by 4 pixels).
+fn headSize(width: f32) [2]f32 {
+    return .{ @max(6, width * 4), @max(4, width * 2.2) };
+}
+
+/// The arrowhead of a path end, in canvas pixels.
+fn pathHead(end: pathdata.ArrowEnd, width: f32) [3][2]f32 {
+    const hs = headSize(width);
+    return raster.arrowHead(end.tip, end.from, hs[0], hs[1]);
+}
+
 fn pullBack(p: [2]f32, toward: [2]f32, d: f32) [2]f32 {
     const dx = toward[0] - p[0];
     const dy = toward[1] - p[1];
@@ -3547,6 +4130,7 @@ fn readField(r: *const Resolved, path: []const []const u8, off: [2]f64) ?Value {
     if (eq(u8, f, "text")) return .{ .text = r.text };
     if (eq(u8, f, "size")) return .{ .number = r.size };
     if (eq(u8, f, "line_spacing")) return .{ .number = r.line_spacing };
+    if (eq(u8, f, "tracking")) return .{ .number = r.tracking };
     if (eq(u8, f, "wrap")) return .{ .number = r.wrap orelse 0 };
     if (eq(u8, f, "max_lines")) return .{ .number = r.max_lines orelse 0 };
     if (eq(u8, f, "src")) return .{ .text = r.src };
@@ -4039,6 +4623,23 @@ const VectorRig = struct {
         rig.arena_state.deinit();
     }
 };
+
+test "vector scene of a path with huge coordinates" {
+    const gpa = std.testing.allocator;
+    var rig: VectorRig = undefined;
+    try rig.init(gpa,
+        \\{ "format": 1, "name": "t", "canvas": { "width": 200, "height": 100 },
+        \\  "layers": [
+        \\    { "id": "far", "type": "path", "d": "M0 0 L 900000000000000 900000000000000 L -900000000000000 5 Z", "fill": "#FF0000", "rotate": 30 },
+        \\    { "id": "cover", "type": "path", "d": "M0 0 L0.0000001 0 L0 0.0000001 Z M 900000000000000 900000000000000 L -900000000000000 5 Z", "box": { "x": 0, "y": 0, "w": 100, "h": 100 }, "fit": "cover", "fill": "#00FF00", "effects": [ { "type": "fade", "side": "left", "length": 10 } ] },
+        \\    { "id": "arc", "type": "path", "d": "M0 0 A 900000000000000 900000000000000 0 1 1 1 0 Z", "fill": "#0000FF", "opacity": 0.5 }
+        \\  ] }
+    );
+    defer rig.deinit();
+    var fills: usize = 0;
+    for (rig.scene.items.items) |it| fills += @intFromBool(it == .fill);
+    try std.testing.expect(fills >= 3);
+}
 
 test "vector scene of a plain design" {
     const gpa = std.testing.allocator;
@@ -5148,6 +5749,160 @@ test "groups include shared components" {
     try std.testing.expectEqual([4]u16{ 0, 0, 65535, 65535 }, pixel(&b, 42, 5));
 }
 
+test "component params: args of each type, defaults, and params that hide the design's names" {
+    const gpa = std.testing.allocator;
+    const component =
+        \\{ "format": 1,
+        \\  "params": {
+        \\    "w": { "type": "number", "default": 10 },
+        \\    "c": { "type": "color", "default": "#FF0000" },
+        \\    "on": { "type": "bool", "default": true },
+        \\    "k": { "type": "enum", "options": ["a", "b"], "default": "a" },
+        \\    "n": { "type": "integer" },
+        \\    "rows": { "type": "list", "item": { "x": "number" }, "default": [ { "x": 0 } ] }
+        \\  },
+        \\  "layers": [
+        \\    { "id": "bar", "type": "rect", "box": { "x": 0, "y": 0, "w": "w", "h": "k == 'a' ? 10 : 20" }, "fill": "on ? c : #0000FF" },
+        \\    { "id": "dot", "type": "rect", "repeat": { "each": "rows", "item": "r" }, "box": { "x": "r.x", "y": "30 + n", "w": 4, "h": 4 }, "fill": "#00FF00" }
+        \\  ] }
+    ;
+    const design =
+        \\{ "format": 1, "name": "t", "canvas": { "width": 100, "height": 100, "background": "#FFFFFF" },
+        \\  "params": { "w": { "type": "number", "default": 50 }, "pick": { "type": "text", "default": "b" } },
+        \\  "layers": [
+        \\    { "id": "one", "type": "group", "include": "c.component.json", "id_prefix": "a_", "args": { "n": 0 } },
+        \\    { "id": "two", "type": "group", "include": "c.component.json", "id_prefix": "b_", "translate": { "x": 0, "y": 50 },
+        \\      "args": { "w": "w / 2", "c": "#00FF00", "on": false, "k": "pick", "n": 10, "rows": [ { "x": 60 }, { "x": 70 } ] } }
+        \\  ] }
+    ;
+    var code: u16 = 0;
+    var b = (try testRenderFiles(gpa, design, &.{.{ "c.component.json", component }}, .{}, &code)).?;
+    defer b.deinit(gpa);
+    try std.testing.expectEqual(@as(u16, 0), code);
+    const white = [4]u16{ 65535, 65535, 65535, 65535 };
+    const red = [4]u16{ 65535, 0, 0, 65535 };
+    const green = [4]u16{ 0, 65535, 0, 65535 };
+    const blue = [4]u16{ 0, 0, 65535, 65535 };
+    // Defaults: the component's own w (10) hides the design's w (50).
+    try std.testing.expectEqual(red, pixel(&b, 5, 5));
+    try std.testing.expectEqual(white, pixel(&b, 15, 5));
+    try std.testing.expectEqual(white, pixel(&b, 5, 15));
+    try std.testing.expectEqual(green, pixel(&b, 1, 31));
+    // Args: w from the design's w, enum from a design param, a list literal.
+    try std.testing.expectEqual(blue, pixel(&b, 20, 65));
+    try std.testing.expectEqual(white, pixel(&b, 30, 55));
+    try std.testing.expectEqual(green, pixel(&b, 61, 91));
+    try std.testing.expectEqual(green, pixel(&b, 71, 91));
+    try std.testing.expectEqual(white, pixel(&b, 1, 91));
+}
+
+test "component params: nested components, loop names in args, limits and cycles" {
+    const gpa = std.testing.allocator;
+    const inner =
+        \\{ "format": 1, "params": { "s": { "type": "number", "min": 1, "max": 20 } },
+        \\  "layers": [ { "id": "sq", "type": "rect", "box": { "x": 0, "y": 0, "w": "s", "h": "s" }, "fill": "#FF0000" } ] }
+    ;
+    const outer =
+        \\{ "format": 1, "params": { "size": { "type": "number", "default": 5 } },
+        \\  "layers": [ { "id": "in", "type": "group", "include": "inner.component.json", "args": { "s": "size * 2" } } ] }
+    ;
+    const design =
+        \\{ "format": 1, "name": "t", "canvas": { "width": 100, "height": 40, "background": "#FFFFFF" },
+        \\  "layers": [
+        \\    { "id": "row", "type": "group", "repeat": { "count": 3 }, "translate": { "x": "i * 30", "y": 0 },
+        \\      "layers": [ { "id": "o", "type": "group", "include": "outer.component.json", "args": { "size": "i + 2" } } ] }
+        \\  ] }
+    ;
+    var code: u16 = 0;
+    var b = (try testRenderFiles(gpa, design, &.{ .{ "inner.component.json", inner }, .{ "outer.component.json", outer } }, .{}, &code)).?;
+    defer b.deinit(gpa);
+    try std.testing.expectEqual(@as(u16, 0), code);
+    const red = [4]u16{ 65535, 0, 0, 65535 };
+    const white = [4]u16{ 65535, 65535, 65535, 65535 };
+    // Iteration i: a square of (i + 2) * 2 pixels at x = i * 30.
+    try std.testing.expectEqual(red, pixel(&b, 3, 3));
+    try std.testing.expectEqual(white, pixel(&b, 4, 4));
+    try std.testing.expectEqual(red, pixel(&b, 35, 5));
+    try std.testing.expectEqual(white, pixel(&b, 36, 6));
+    try std.testing.expectEqual(red, pixel(&b, 67, 7));
+    try std.testing.expectEqual(white, pixel(&b, 68, 8));
+
+    // An arg outside the param's limits [3113].
+    const big = try std.mem.replaceOwned(u8, std.testing.allocator, design, "\"i + 2\"", "\"i + 20\"");
+    defer std.testing.allocator.free(big);
+    code = 0;
+    if (try testRenderFiles(gpa, big, &.{ .{ "inner.component.json", inner }, .{ "outer.component.json", outer } }, .{}, &code)) |bb| {
+        var x = bb;
+        x.deinit(gpa);
+    }
+    try std.testing.expectEqual(@as(u16, 3113), code);
+
+    // An arg that reads a layer inside its own group [3004].
+    const self_ref =
+        \\{ "format": 1, "name": "t", "canvas": { "width": 100, "height": 40 },
+        \\  "layers": [ { "id": "o", "type": "group", "include": "outer.component.json", "args": { "size": "@in.bounds.w" } } ] }
+    ;
+    code = 0;
+    if (try testRenderFiles(gpa, self_ref, &.{ .{ "inner.component.json", inner }, .{ "outer.component.json", outer } }, .{}, &code)) |bb| {
+        var x = bb;
+        x.deinit(gpa);
+    }
+    try std.testing.expectEqual(@as(u16, 3004), code);
+}
+
+test "component args are reported where they are written [1117, 1118, 1101, 3003]" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var fs = project.MemFs.init(a);
+    try fs.put("c.component.json",
+        \\{ "format": 1,
+        \\  "params": { "label": { "type": "text" }, "pic": { "type": "image", "default": "a.png" }, "rows": { "type": "list", "item": { "x": "number" }, "default": [] } },
+        \\  "layers": [ { "id": "t", "type": "text", "text": "{label}", "at": { "x": 0, "y": 0 } } ] }
+    );
+    try fs.put("t.design.json",
+        \\{ "format": 1, "name": "t", "canvas": { "width": 100, "height": 40 },
+        \\  "consts": { "words": ["a", "b"] },
+        \\  "params": { "path": { "type": "text", "default": "b.png" } },
+        \\  "layers": [
+        \\    { "id": "a", "type": "group", "include": "c.component.json", "id_prefix": "a_" },
+        \\    { "id": "b", "type": "group", "include": "c.component.json", "id_prefix": "b_", "args": { "label": "'x'", "lable": "'y'" } },
+        \\    { "id": "c", "type": "group", "args": { "label": "'x'" }, "layers": [] },
+        \\    { "id": "d", "type": "group", "include": "c.component.json", "id_prefix": "d_", "args": { "label": "Fire", "rows": "words" } },
+        \\    { "id": "e", "type": "group", "include": "c.component.json", "id_prefix": "e_", "args": { "label": "'ok'", "pic": "path", "rows": [ { "x": 1 } ] } }
+        \\  ] }
+    );
+    var diags = diag.List.init(a);
+    _ = try project.load(a, fs.vfs(), &diags);
+    var seen: [4]bool = .{ false, false, false, false };
+    for (diags.items.items) |d| {
+        if (d.severity != .err) continue;
+        switch (d.code) {
+            1118 => {
+                seen[0] = true;
+                try std.testing.expectEqualStrings("/layers/0/include", d.path);
+            },
+            1117 => {
+                seen[1] = true;
+                try std.testing.expectEqualStrings("/layers/1/args/lable", d.path);
+                try std.testing.expectEqualStrings("did you mean 'label'?", d.hint.?);
+            },
+            1101 => {
+                seen[2] = true;
+                try std.testing.expectEqualStrings("/layers/2/args", d.path);
+            },
+            3001, 3002 => try std.testing.expectEqualStrings("/layers/3/args/label", d.path),
+            3003 => {
+                seen[3] = true;
+                try std.testing.expectEqualStrings("/layers/3/args/rows", d.path);
+            },
+            else => return error.TestUnexpectedResult,
+        }
+    }
+    for (seen) |s| try std.testing.expect(s);
+    try std.testing.expectEqual(@as(usize, 5), diags.errorCount());
+}
+
 test "problems inside a component name the component file" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
@@ -5682,4 +6437,990 @@ test "a card's _width and _height replace the design's canvas size" {
     try std.testing.expect(pixel(&wide, 299, 60)[1] != 0);
     try std.testing.expect(pixel(&tall, 119, 100)[1] == 0);
     try std.testing.expect(pixel(&tall, 119, 130)[1] != 0);
+}
+
+/// What `testStyled` saw of card `index`: glyph items in the vector scene,
+/// the outline of every layer and whether warning 3209 came.
+const StyledCard = struct { glyphs: usize, items: []const Placed, warned_italic: bool };
+
+/// Renders card `index` of `design` with cards `cards` (a JSON array) and
+/// the symbol font at `sym.ttf`, as a vector scene with an outline.
+fn testStyled(gpa: Allocator, arena: Allocator, design: []const u8, cards: []const u8, index: usize) !StyledCard {
+    var fs = project.MemFs.init(arena);
+    try fs.put("t.design.json", design);
+    try fs.put("sym.ttf", symbol_font_data);
+    try fs.put("t.cards.json", try std.fmt.allocPrint(arena, "{{ \"format\": 1, \"design\": \"t.design.json\", \"cards\": {s} }}", .{cards}));
+    var diags = diag.List.init(arena);
+    const proj = try project.load(arena, fs.vfs(), &diags);
+    try std.testing.expectEqual(@as(usize, 0), diags.errorCount());
+    var assets = Assets.init(gpa, fs.vfs());
+    defer assets.deinit();
+    var scene = vector.Scene.init(gpa);
+    defer scene.deinit();
+    const o = try arena.create(Outline);
+    o.* = .{ .arena = arena };
+    try std.testing.expect(try renderVector(gpa, &assets, &proj.sets[0], index, .{ .outline = o }, &scene, &diags));
+    try std.testing.expectEqual(@as(usize, 0), diags.errorCount());
+    var glyphs: usize = 0;
+    for (scene.items.items) |it| if (it == .glyph) {
+        glyphs += 1;
+    };
+    var warned = false;
+    for (diags.items.items) |d| if (d.code == 3209) {
+        warned = true;
+    };
+    return .{ .glyphs = glyphs, .items = o.items.items, .warned_italic = warned };
+}
+
+test "text bold: a literal true draws faux bold without font_bold, at the regular width" {
+    const gpa = std.testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const design =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 300, "height": 60 },
+        \\  "layers": [
+        \\    { "id": "plain", "type": "text", "text": "AB <b>", "at": { "x": 0, "y": 0 }, "size": 20 },
+        \\    { "id": "bold", "type": "text", "text": "AB <b>", "at": { "x": 0, "y": 30 }, "size": 20, "bold": true }
+        \\  ]
+        \\}
+    ;
+    const got = try testStyled(gpa, a, design, "[{ \"id\": \"one\" }]", 0);
+    // 4 + 1 glyphs plain ("<b>" is text without markup), each twice when bold.
+    try std.testing.expectEqual(@as(usize, 5 + 10), got.glyphs);
+    try std.testing.expectEqual(findPlaced(got.items, "plain", null).w, findPlaced(got.items, "bold", null).w);
+}
+
+test "text bold and italic: expressions per card, font_bold, measuring and auto-shrink" {
+    const gpa = std.testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    // U+25CB is wider in the symbol font than in Lato, so the bold font
+    // shows in the width.
+    const design =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 400, "height": 100 },
+        \\  "fonts": { "sym": "sym.ttf" },
+        \\  "params": { "rare": { "type": "bool", "default": false } },
+        \\  "layers": [
+        \\    { "id": "t", "type": "text", "text": "○○○○", "at": { "x": 0, "y": 0 }, "size": 20, "bold": "rare", "font_bold": "sym" },
+        \\    { "id": "fit", "type": "text", "text": "○○○○", "at": { "x": 0, "y": 30 }, "size": 20, "bold": "rare", "font_bold": "sym", "max_width": 54, "min_size": 4 },
+        \\    { "id": "fit_size", "type": "rect", "box": { "x": 0, "y": 60, "w": "@fit.size", "h": 1 } },
+        \\    { "id": "it", "type": "text", "text": "x", "at": { "x": 0, "y": 70 }, "italic": "rare" }
+        \\  ]
+        \\}
+    ;
+    const cards = "[{ \"id\": \"common\", \"rare\": false }, { \"id\": \"rare\", \"rare\": true }]";
+    const common = try testStyled(gpa, a, design, cards, 0);
+    const rare = try testStyled(gpa, a, design, cards, 1);
+    const wc = findPlaced(common.items, "t", null).w;
+    const wr = findPlaced(rare.items, "t", null).w;
+    // Lato: 0.663 em, the symbol font: 0.894 em per circle.
+    try std.testing.expectApproxEqAbs(@as(f64, 4 * 0.663 * 20), wc, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f64, 4 * 0.894 * 20), wr, 0.1);
+    // A bold font of its own: no thickening outline.
+    try std.testing.expectEqual(common.glyphs, rare.glyphs);
+    // Auto-shrink measures the bold font: 54 px fits the regular text at
+    // 20 px (53 px wide), the bold one only at 15 px.
+    try std.testing.expectEqual(@as(f64, 20), findPlaced(common.items, "fit_size", null).w);
+    try std.testing.expectEqual(@as(f64, 15), findPlaced(rare.items, "fit_size", null).w);
+    try std.testing.expect(findPlaced(rare.items, "fit", null).w <= 54.01);
+    // Italic without font_italic: upright, with warning 3209 on the card
+    // that turns it on.
+    try std.testing.expect(!common.warned_italic);
+    try std.testing.expect(rare.warned_italic);
+}
+
+test "text bold with markup: the tags add to the base style" {
+    const gpa = std.testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const design =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 300, "height": 60 },
+        \\  "layers": [
+        \\    { "id": "t", "type": "text", "markup": true, "bold": true, "text": "A<b>B</b><i>C</i>", "at": { "x": 0, "y": 0 }, "size": 20 }
+        \\  ]
+        \\}
+    ;
+    const got = try testStyled(gpa, a, design, "[{ \"id\": \"one\" }]", 0);
+    // Every letter is bold (twice), C bold italic, drawn upright (3209).
+    try std.testing.expectEqual(@as(usize, 6), got.glyphs);
+    try std.testing.expect(got.warned_italic);
+}
+
+/// `testOutline` that also gives the problems found while drawing.
+fn testOutlineDiags(gpa: Allocator, arena: Allocator, design: []const u8, diags: *diag.List) ![]const Placed {
+    var fs = project.MemFs.init(arena);
+    try fs.put("t.design.json", design);
+    try fs.put("t.cards.json", "{ \"format\": 1, \"design\": \"t.design.json\", \"cards\": [{ \"id\": \"one\" }] }");
+    const proj = try project.load(arena, fs.vfs(), diags);
+    try std.testing.expectEqual(@as(usize, 0), diags.errorCount());
+    var assets = Assets.init(gpa, fs.vfs());
+    defer assets.deinit();
+    const o = try arena.create(Outline);
+    o.* = .{ .arena = arena };
+    if (try renderCard(gpa, &assets, &proj.sets[0], 0, .{ .outline = o }, diags)) |bmp| {
+        var b = bmp;
+        b.deinit(gpa);
+    }
+    return o.items.items;
+}
+
+test "repeat grid: cells from each origin corner, rows as a cap, columns and rows alone [3114, 3215]" {
+    const gpa = std.testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    // Iteration -> (col, row) for 5 iterations in 3 columns (2 rows).
+    const origins = [_][]const u8{ "top-left", "top-right", "bottom-left", "bottom-right" };
+    const want = [_][5][2]f64{
+        .{ .{ 0, 0 }, .{ 1, 0 }, .{ 2, 0 }, .{ 0, 1 }, .{ 1, 1 } },
+        .{ .{ 2, 0 }, .{ 1, 0 }, .{ 0, 0 }, .{ 2, 1 }, .{ 1, 1 } },
+        .{ .{ 0, 1 }, .{ 1, 1 }, .{ 2, 1 }, .{ 0, 0 }, .{ 1, 0 } },
+        .{ .{ 2, 1 }, .{ 1, 1 }, .{ 0, 1 }, .{ 2, 0 }, .{ 1, 0 } },
+    };
+    for (origins, want) |origin, cells| {
+        const design = try std.fmt.allocPrint(a,
+            \\{{ "format": 1, "name": "t", "canvas": {{ "width": 200, "height": 200 }}, "layers": [
+            \\  {{ "id": "c", "type": "rect", "repeat": {{ "count": 5, "columns": 3, "cell": {{ "w": 20, "h": 10, "gap": 5, "row_gap": 2 }}, "origin": "{s}" }},
+            \\    "box": {{ "x": "10 + cell.x", "y": "cell.y", "w": "cell.w", "h": "cell.h + col * 0 + row * 0" }} }}
+            \\] }}
+        , .{origin});
+        const items = try testOutline(gpa, a, design);
+        for (cells, 0..) |cr, i| {
+            const p = findPlaced(items, "c", @intCast(i));
+            try std.testing.expectApproxEqAbs(10 + cr[0] * 25, p.left, 0.001);
+            try std.testing.expectApproxEqAbs(cr[1] * 12, p.top, 0.001);
+            try std.testing.expectApproxEqAbs(@as(f64, 20), p.w, 0.001);
+        }
+    }
+
+    // rows caps the iterations; columns and rows alone give every cell.
+    var diags = diag.List.init(a);
+    const items = try testOutlineDiags(gpa, a,
+        \\{ "format": 1, "name": "t", "canvas": { "width": 200, "height": 200 }, "layers": [
+        \\  { "id": "capped", "type": "rect", "repeat": { "count": 7, "columns": 2, "rows": 3 }, "box": { "x": "col * 10", "y": "row * 10", "w": 5, "h": 5 } },
+        \\  { "id": "all", "type": "rect", "repeat": { "columns": "1 + 1", "rows": 2.5 }, "box": { "x": "col * 10", "y": "100 + row * 10", "w": 5, "h": 5 } }
+        \\] }
+    , &diags);
+    var capped: usize = 0;
+    var all: usize = 0;
+    for (items) |p| {
+        if (std.mem.eql(u8, p.id, "capped")) capped += 1;
+        if (std.mem.eql(u8, p.id, "all")) all += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 6), capped);
+    try std.testing.expectEqual(@as(usize, 4), all);
+    try std.testing.expectEqual(@as(usize, 1), diags.items.items.len);
+    try std.testing.expectEqual(@as(u16, 3215), diags.items.items[0].code);
+    try std.testing.expectApproxEqAbs(@as(f64, 110), findPlaced(items, "all", 3).top, 0.001);
+
+    // Fewer than 1 column is an error when the card is drawn.
+    var code: u16 = 0;
+    if (try testRenderDesign(gpa,
+        \\{ "format": 1, "name": "t", "canvas": { "width": 20, "height": 20 }, "params": { "n": { "type": "number", "default": 0 } }, "layers": [
+        \\  { "id": "c", "type": "rect", "repeat": { "count": 3, "columns": "n" }, "box": { "x": 0, "y": 0, "w": 5, "h": 5 } }
+        \\] }
+    , .{}, &code)) |*b| {
+        var bb = b.*;
+        bb.deinit(gpa);
+    }
+    try std.testing.expectEqual(@as(u16, 3114), code);
+}
+
+test "repeat grid: a group per cell, rotated in place, with a nested grid that hides the outer names" {
+    const gpa = std.testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const items = try testOutline(gpa, a,
+        \\{ "format": 1, "name": "t", "canvas": { "width": 300, "height": 300 }, "layers": [
+        \\  { "id": "face", "type": "group", "repeat": { "count": 6, "index": "f", "columns": 3, "cell": { "w": 100, "h": 100 } },
+        \\    "translate": { "x": "cell.x", "y": "100 + cell.y" }, "rotate": "f + 1 in [4, 6] ? 180 : 0", "layers": [
+        \\    { "id": "bg", "type": "rect", "box": { "x": 0, "y": 0, "w": "cell.w", "h": "cell.h" } },
+        \\    { "id": "pip", "type": "ellipse", "repeat": { "count": 2, "columns": 2, "cell": { "w": 10, "h": 10, "gap": 5 } },
+        \\      "box": { "x": "10 + cell.x + f", "y": "10 + cell.y", "w": "cell.w", "h": "cell.h" } }
+        \\  ] }
+        \\] }
+    );
+    // Face 4 (f 3) sits at col 0, row 1, turned 180 degrees around its own centre.
+    var seen: usize = 0;
+    for (items) |p| if (std.mem.eql(u8, p.id, "face")) {
+        const f: f64 = @floatFromInt(p.instance.?);
+        const col = @mod(f, 3);
+        const row = @floor(f / 3);
+        try std.testing.expectApproxEqAbs(col * 100, p.left, 0.001);
+        try std.testing.expectApproxEqAbs(100 + row * 100, p.top, 0.001);
+        try std.testing.expectApproxEqAbs(p.left + 50, p.px, 0.001);
+        try std.testing.expectApproxEqAbs(p.top + 50, p.py, 0.001);
+        try std.testing.expectApproxEqAbs(@as(f64, if (p.instance.? == 3 or p.instance.? == 5) 180 else 0), p.rotate, 0.001);
+        seen += 1;
+    };
+    try std.testing.expectEqual(@as(usize, 6), seen);
+    // The pips use the inner cell (10 wide, 15 apart) and the outer index.
+    var pips: usize = 0;
+    for (items) |p| if (std.mem.eql(u8, p.id, "pip")) {
+        try std.testing.expectApproxEqAbs(@as(f64, 10), p.w, 0.001);
+        if (p.left > 100 and p.left < 200 and p.top > 200) {
+            // Face 5 (f 4): col 1, row 1.
+            try std.testing.expect(p.left == 100 + 10 + 4 or p.left == 100 + 25 + 4);
+            try std.testing.expectApproxEqAbs(@as(f64, 210), p.top, 0.001);
+            pips += 1;
+        }
+    };
+    try std.testing.expectEqual(@as(usize, 2), pips);
+}
+
+test "grid layout: fixed, auto and fr columns, row heights, align and cross, a repeated child" {
+    const gpa = std.testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const items = try testOutline(gpa, a,
+        \\{ "format": 1, "name": "t", "canvas": { "width": 400, "height": 400 }, "layers": [
+        \\  { "id": "g", "type": "group", "layout": { "direction": "grid", "columns": [30, "auto", "1fr", "3fr"], "w": 230, "gap": 10, "row_gap": 4, "x": 5, "y": 7, "align": "end", "cross": "center" }, "layers": [
+        \\    { "id": "a", "type": "rect", "box": { "x": 999, "y": 999, "w": 10, "h": 20 } },
+        \\    { "id": "hidden", "type": "rect", "visible": false, "box": { "x": 0, "y": 0, "w": 500, "h": 500 } },
+        \\    { "id": "b", "type": "rect", "box": { "x": 0, "y": 0, "w": 25, "h": 10 } },
+        \\    { "id": "dots", "type": "ellipse", "repeat": { "count": 3 }, "box": { "x": 0, "y": 0, "w": 8, "h": 8 } },
+        \\    { "id": "z", "type": "rect", "box": { "x": 0, "y": 0, "w": 15, "h": 30 } }
+        \\  ] },
+        \\  { "id": "h", "type": "group", "layout": { "direction": "grid", "columns": 2, "x": 300, "y": 0 }, "layers": [
+        \\    { "id": "h1", "type": "rect", "box": { "x": 0, "y": 0, "w": 10, "h": 10 } },
+        \\    { "id": "h2", "type": "rect", "box": { "x": 0, "y": 0, "w": 20, "h": 5 } },
+        \\    { "id": "h3", "type": "rect", "box": { "x": 0, "y": 0, "w": 15, "h": 5 } }
+        \\  ] }
+        \\] }
+    );
+    // Columns: 30, auto (widest of b and z: 25), then 230 - 30 - 25 - 30
+    // = 145 shared 1:3 (36.25, 108.75). Row 0 is 20 high, row 1 is 30.
+    const xs = [_]f64{ 5, 45, 80, 126.25 };
+    const ws = [_]f64{ 30, 25, 36.25, 108.75 };
+    const ra = findPlaced(items, "a", null);
+    try std.testing.expectApproxEqAbs(xs[0] + ws[0] - 10, ra.left, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f64, 7), ra.top, 0.001);
+    const rb = findPlaced(items, "b", null);
+    try std.testing.expectApproxEqAbs(xs[1], rb.left, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f64, 12), rb.top, 0.001);
+    const d0 = findPlaced(items, "dots", 0);
+    try std.testing.expectApproxEqAbs(xs[2] + ws[2] - 8, d0.left, 0.001);
+    const d1 = findPlaced(items, "dots", 1);
+    try std.testing.expectApproxEqAbs(xs[3] + ws[3] - 8, d1.left, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f64, 13), d1.top, 0.001);
+    const d2 = findPlaced(items, "dots", 2);
+    try std.testing.expectApproxEqAbs(xs[0] + ws[0] - 8, d2.left, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f64, 7 + 20 + 4 + 11), d2.top, 0.001);
+    const z = findPlaced(items, "z", null);
+    try std.testing.expectApproxEqAbs(xs[1] + ws[1] - 15, z.left, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f64, 31), z.top, 0.001);
+    // columns: 2 without w: auto columns, start aligned.
+    try std.testing.expectApproxEqAbs(@as(f64, 300 + 15), findPlaced(items, "h2", null).left, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f64, 300), findPlaced(items, "h3", null).left, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f64, 10), findPlaced(items, "h3", null).top, 0.001);
+}
+
+test "tracking: auto-shrink, wrap, bold and the vector scene" {
+    const gpa = std.testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const items = try testOutline(gpa, arena_state.allocator(),
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 800, "height": 400 },
+        \\  "layers": [
+        \\    { "id": "plain", "type": "text", "text": "Spaced out", "at": { "x": 10, "y": 10 }, "size": 40 },
+        \\    { "id": "wide", "type": "text", "text": "Spaced out", "at": { "x": 10, "y": 60 }, "size": 40, "tracking": 0.1 },
+        \\    { "id": "fit", "type": "text", "text": "Spaced out", "at": { "x": 10, "y": 110 }, "size": 40, "tracking": "0.05 * 2", "max_width": 200 },
+        \\    { "id": "bold", "type": "text", "text": "Spaced out", "at": { "x": 10, "y": 160 }, "size": 40, "bold": true },
+        \\    { "id": "boldwide", "type": "text", "text": "Spaced out", "at": { "x": 10, "y": 210 }, "size": 40, "bold": true, "tracking": 0.1 },
+        \\    { "id": "wrapped", "type": "text", "text": "Spaced out", "at": { "x": 10, "y": 260 }, "size": 40, "wrap": 250 },
+        \\    { "id": "wrapwide", "type": "text", "text": "Spaced out", "at": { "x": 10, "y": 310 }, "size": 40, "wrap": 250, "tracking": 0.4 }
+        \\  ]
+        \\}
+    );
+    const plain = findPlaced(items, "plain", null);
+    // Ten code points: nine gaps of 4 px.
+    try std.testing.expectApproxEqAbs(plain.w + 36, findPlaced(items, "wide", null).w, 0.01);
+    // Auto-shrink measures with the tracking, which scales with the size.
+    const fit = findPlaced(items, "fit", null);
+    try std.testing.expect(fit.size.? < 40);
+    try std.testing.expect(fit.w <= 200.01);
+    try std.testing.expectApproxEqAbs((plain.w + 36) * fit.size.? / 40, fit.w, 2);
+    try std.testing.expectApproxEqAbs(findPlaced(items, "bold", null).w + 36, findPlaced(items, "boldwide", null).w, 0.01);
+    // Fits on one line without tracking, wraps with it.
+    const wr = findPlaced(items, "wrapped", null);
+    const ww = findPlaced(items, "wrapwide", null);
+    try std.testing.expect(ww.h > wr.h * 1.5);
+
+    // The vector scene places glyphs from the same walk.
+    var rigs: [2]VectorRig = undefined;
+    const designs = [2][]const u8{
+        \\{ "format": 1, "name": "t", "canvas": { "width": 400, "height": 80 },
+        \\  "layers": [ { "id": "t", "type": "text", "text": "AVA", "at": { "x": 200, "y": 10 }, "anchor": "top", "size": 40 } ] }
+        ,
+        \\{ "format": 1, "name": "t", "canvas": { "width": 400, "height": 80 },
+        \\  "layers": [ { "id": "t", "type": "text", "text": "AVA", "at": { "x": 200, "y": 10 }, "anchor": "top", "size": 40, "tracking": -0.1 } ] }
+        ,
+    };
+    var xs: [2][3]f32 = undefined;
+    for (&rigs, designs, &xs) |*rig, d, *x| {
+        try rig.init(gpa, d);
+        var n: usize = 0;
+        for (rig.scene.items.items) |it| if (it == .glyph) {
+            x[n] = it.glyph.x;
+            n += 1;
+        };
+        try std.testing.expectEqual(@as(usize, 3), n);
+    }
+    defer for (&rigs) |*rig| rig.deinit();
+    // -4 px between glyphs, centred: the outer glyphs move 4 px in each.
+    try std.testing.expectApproxEqAbs(xs[0][0] + 4, xs[1][0], 0.01);
+    try std.testing.expectApproxEqAbs(xs[0][1], xs[1][1], 0.01);
+    try std.testing.expectApproxEqAbs(xs[0][2] - 4, xs[1][2], 0.01);
+}
+
+test "tracking 0 draws the same pixels as no tracking" {
+    const gpa = std.testing.allocator;
+    const a =
+        \\{ "format": 1, "name": "t", "canvas": { "width": 300, "height": 120, "background": "#FFFFFF" },
+        \\  "layers": [ { "id": "t", "type": "text", "markup": true, "text": "<b>Hello</b> there, a long line", "at": { "x": 150, "y": 10 }, "anchor": "top", "align": "justify", "wrap": 200, "size": 24, "max_lines": 2
+    ;
+    var b0 = (try testRenderDesign(gpa, a ++ " } ] }", .{}, null)).?;
+    defer b0.deinit(gpa);
+    var b1 = (try testRenderDesign(gpa, a ++ ", \"tracking\": 0 } ] }", .{}, null)).?;
+    defer b1.deinit(gpa);
+    try std.testing.expectEqualSlices(u16, b0.px, b1.px);
+}
+
+test "huge tracking is clamped to 10 ems and still draws" {
+    const gpa = std.testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const items = try testOutline(gpa, arena_state.allocator(),
+        \\{ "format": 1, "name": "t", "canvas": { "width": 400, "height": 200 },
+        \\  "layers": [
+        \\    { "id": "ten", "type": "text", "text": "AB", "at": { "x": 10, "y": 10 }, "size": 20, "tracking": 10 },
+        \\    { "id": "big", "type": "text", "text": "AB", "at": { "x": 10, "y": 50 }, "size": 20, "tracking": 1e9 },
+        \\    { "id": "digits", "type": "text", "text": "AB", "at": { "x": 10, "y": 90 }, "size": 20, "tracking": "1234567890123456789012345678901234567890" },
+        \\    { "id": "neg", "type": "text", "text": "AB", "at": { "x": 10, "y": 130 }, "size": 20, "tracking": -1e9 },
+        \\    { "id": "minus1", "type": "text", "text": "AB", "at": { "x": 10, "y": 170 }, "size": 20, "tracking": -1 }
+        \\  ] }
+    );
+    const ten = findPlaced(items, "ten", null).w;
+    try std.testing.expectApproxEqAbs(ten, findPlaced(items, "big", null).w, 0.01);
+    try std.testing.expectApproxEqAbs(ten, findPlaced(items, "digits", null).w, 0.01);
+    try std.testing.expectApproxEqAbs(findPlaced(items, "minus1", null).w, findPlaced(items, "neg", null).w, 0.01);
+
+    const design =
+        \\{ "format": 1, "name": "t", "canvas": { "width": 100, "height": 40 },
+        \\  "layers": [ { "id": "t", "type": "text", "text": "Hello", "at": { "x": 0, "y": 0 }, "size": 20, "tracking": "1234567890123456789012345678901234567890" },
+        \\    { "id": "u", "type": "text", "text": "Hello", "at": { "x": 0, "y": 20 }, "size": 20, "tracking": 1e9 } ] }
+    ;
+    var b = (try testRenderDesign(gpa, design, .{}, null)).?;
+    defer b.deinit(gpa);
+    var rig: VectorRig = undefined;
+    try rig.init(gpa, design);
+    defer rig.deinit();
+}
+
+test "conic gradients with hard stops" {
+    const gpa = std.testing.allocator;
+    // Four quarters, clockwise from the top: red, green, blue, black.
+    const design =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 100, "height": 100, "background": "#FFFFFF" },
+        \\  "layers": [
+        \\    { "id": "pie", "type": "rect", "box": { "x": 0, "y": 0, "w": 100, "h": 100 }, "gradient": { "type": "conic", "stops": [
+        \\      { "color": "#FF0000", "at": 0 }, { "color": "#FF0000", "at": 0.25 }, { "color": "#00FF00", "at": 0.25 }, { "color": "#00FF00", "at": 0.5 },
+        \\      { "color": "#0000FF", "at": 0.5 }, { "color": "#0000FF", "at": 0.75 }, { "color": "#000000", "at": 0.75 }, { "color": "#000000", "at": 1 } ] } },
+        \\    { "id": "turned", "type": "rect", "box": { "x": 0, "y": 0, "w": 10, "h": 10 }, "gradient": { "type": "conic", "angle": 90, "stops": [
+        \\      { "color": "#FF0000", "at": 0 }, { "color": "#FF0000", "at": 0.5 }, { "color": "#0000FF", "at": 0.5 }, { "color": "#0000FF", "at": 1 } ] } }
+        \\  ]
+        \\}
+    ;
+    var code: u16 = 0;
+    var b = (try testRenderDesign(gpa, design, .{}, &code)).?;
+    defer b.deinit(gpa);
+    try std.testing.expectEqual(@as(u16, 0), code);
+    const red = [4]u16{ 65535, 0, 0, 65535 };
+    const green = [4]u16{ 0, 65535, 0, 65535 };
+    const blue = [4]u16{ 0, 0, 65535, 65535 };
+    const black = [4]u16{ 0, 0, 0, 65535 };
+    try std.testing.expectEqual(red, pixel(&b, 75, 25));
+    try std.testing.expectEqual(green, pixel(&b, 75, 75));
+    try std.testing.expectEqual(blue, pixel(&b, 25, 75));
+    try std.testing.expectEqual(black, pixel(&b, 25, 25));
+    // Hard stops: every pixel is one of the four colors, none a blend.
+    var y: usize = 10;
+    while (y < 100) : (y += 1) {
+        var x: usize = 10;
+        while (x < 100) : (x += 1) {
+            const p = pixel(&b, x, y);
+            const pure = std.meta.eql(p, red) or std.meta.eql(p, green) or std.meta.eql(p, blue) or std.meta.eql(p, black);
+            if (!pure) return error.TestUnexpectedResult;
+        }
+    }
+    // angle 90 starts on the right: red sweeps through the bottom half, blue the top.
+    try std.testing.expectEqual(red, pixel(&b, 5, 8));
+    try std.testing.expectEqual(blue, pixel(&b, 5, 1));
+}
+
+test "stroke and text gradients" {
+    const gpa = std.testing.allocator;
+    const design =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 300, "height": 100, "background": "#FFFFFF" },
+        \\  "layers": [
+        \\    { "id": "box", "type": "rect", "box": { "x": 10, "y": 10, "w": 80, "h": 80 }, "fill": "#00FF00", "stroke": { "width": 10, "gradient": { "stops": ["#FF0000", "#0000FF"] } } },
+        \\    { "id": "word", "type": "text", "text": "HI", "at": { "x": 120, "y": 10 }, "size": 80, "color": "#00FF00", "gradient": { "angle": 90, "stops": ["#FF0000", "#0000FF"] } },
+        \\    { "id": "rim", "type": "text", "text": "I", "at": { "x": 250, "y": 10 }, "size": 80, "color": "#00FF00", "stroke": { "width": 4, "gradient": { "stops": ["#FF0000", "#FF0000"] } } }
+        \\  ]
+        \\}
+    ;
+    var code: u16 = 0;
+    var b = (try testRenderDesign(gpa, design, .{}, &code)).?;
+    defer b.deinit(gpa);
+    try std.testing.expectEqual(@as(u16, 0), code);
+    // The fill keeps its color; the stroke runs red to blue.
+    try std.testing.expectEqual([4]u16{ 0, 65535, 0, 65535 }, pixel(&b, 50, 50));
+    const sl = pixel(&b, 10, 50);
+    const sr = pixel(&b, 90, 50);
+    try std.testing.expect(sl[0] > 55000 and sl[1] == 0 and sl[2] < 10000);
+    try std.testing.expect(sr[2] > 55000 and sr[1] == 0 and sr[0] < 10000);
+    // Text: no green anywhere, and every pixel off the white background
+    // lies inside the glyphs drawn plain.
+    var plain = (try testRenderDesign(gpa,
+        \\{ "format": 1, "name": "t", "canvas": { "width": 300, "height": 100, "background": "#FFFFFF" },
+        \\  "layers": [ { "id": "word", "type": "text", "text": "HI", "at": { "x": 120, "y": 10 }, "size": 80, "color": "#000000" } ] }
+    , .{}, null)).?;
+    defer plain.deinit(gpa);
+    var inked: usize = 0;
+    var top_red = false;
+    var bottom_blue = false;
+    var y: usize = 0;
+    while (y < 100) : (y += 1) {
+        var x: usize = 110;
+        while (x < 240) : (x += 1) {
+            const p = pixel(&b, x, y);
+            if (std.meta.eql(p, [4]u16{ 65535, 65535, 65535, 65535 })) continue;
+            inked += 1;
+            try std.testing.expect(pixel(&plain, x, y)[0] < 65535);
+            try std.testing.expect(p[1] <= @min(p[0], p[2]) + 1 or p[1] < 65535 / 2);
+            const solid = p[1] == 0;
+            if (solid and y < 35 and p[0] > 50000) top_red = true;
+            if (solid and y > 65 and p[2] > 40000) bottom_blue = true;
+        }
+    }
+    try std.testing.expect(inked > 500);
+    try std.testing.expect(top_red and bottom_blue);
+    // Outline gradient: red rim, the glyph itself still green.
+    var rim_red = false;
+    var body_green = false;
+    y = 0;
+    while (y < 100) : (y += 1) {
+        var x: usize = 245;
+        while (x < 300) : (x += 1) {
+            const p = pixel(&b, x, y);
+            if (std.meta.eql(p, [4]u16{ 65535, 0, 0, 65535 })) rim_red = true;
+            if (std.meta.eql(p, [4]u16{ 0, 65535, 0, 65535 })) body_green = true;
+        }
+    }
+    try std.testing.expect(rim_red and body_green);
+
+    // SVG and PDF keep these layers as pixels.
+    var rig: VectorRig = undefined;
+    try rig.init(gpa, design);
+    defer rig.deinit();
+    var rasters: usize = 0;
+    for (rig.scene.items.items) |it| switch (it) {
+        .raster => rasters += 1,
+        .glyph, .fill, .stroke => return error.TestUnexpectedResult,
+        else => {},
+    };
+    try std.testing.expectEqual(@as(usize, 3), rasters);
+}
+
+// ------------------------------------------------------------------ path layers and image tint
+
+/// Renders card `index` of `cards` (the "cards" array of a cards file);
+/// null (and the first error code in `code`) when it is not drawn.
+fn testRenderCard(gpa: Allocator, design: []const u8, cards: []const u8, index: usize, files: []const [2][]const u8, code: ?*u16) !?raster.Bitmap {
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var fs = project.MemFs.init(gpa);
+    defer fs.deinit();
+    try fs.put("t.design.json", design);
+    for (files) |f| try fs.put(f[0], f[1]);
+    try fs.put("t.cards.json", try std.fmt.allocPrint(arena, "{{ \"format\": 1, \"design\": \"t.design.json\", \"cards\": {s} }}", .{cards}));
+    var diags = diag.List.init(arena);
+    const proj = try project.load(arena, fs.vfs(), &diags);
+    try std.testing.expectEqual(@as(usize, 0), diags.errorCount());
+    var assets = Assets.init(gpa, fs.vfs());
+    defer assets.deinit();
+    const b = try renderCard(gpa, &assets, &proj.sets[0], index, .{}, &diags);
+    if (code) |out| for (diags.items.items) |d| if (d.severity == .err) {
+        out.* = d.code;
+        break;
+    };
+    return b;
+}
+
+const red_px = [4]u16{ 65535, 0, 0, 65535 };
+const white_px = [4]u16{ 65535, 65535, 65535, 65535 };
+
+test "path layer: fit contain, fill, cover and none in a box" {
+    const gpa = std.testing.allocator;
+    // A 10 x 20 frame in 100 x 100 boxes at y 50.
+    const design =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 400, "height": 200, "background": "#FFFFFF" },
+        \\  "layers": [
+        \\    { "id": "contain", "type": "path", "d": "M0 0 H10 V20 H0 Z", "box": { "x": 0, "y": 50, "w": 100, "h": 100 }, "fill": "#FF0000" },
+        \\    { "id": "fill", "type": "path", "d": "M0 0 H10 V20 H0 Z", "box": { "x": 100, "y": 50, "w": 100, "h": 100 }, "fit": "fill", "fill": "#FF0000" },
+        \\    { "id": "cover", "type": "path", "d": "M0 0 H10 V20 H0 Z", "box": { "x": 200, "y": 50, "w": 100, "h": 100 }, "fit": "cover", "fill": "#FF0000" },
+        \\    { "id": "none", "type": "path", "d": "M0 0 H10 V20 H0 Z", "box": { "x": 300, "y": 50, "w": 100, "h": 100 }, "fit": "1 > 0 ? 'none' : 'fill'", "fill": "#FF0000" }
+        \\  ]
+        \\}
+    ;
+    var code: u16 = 0;
+    var b = (try testRenderDesign(gpa, design, .{}, &code)).?;
+    defer b.deinit(gpa);
+    try std.testing.expectEqual(@as(u16, 0), code);
+    // contain: 50 x 100, centred (x 25 to 75).
+    try std.testing.expectEqual(red_px, pixel(&b, 30, 100));
+    try std.testing.expectEqual(white_px, pixel(&b, 20, 100));
+    // fill: the whole box.
+    try std.testing.expectEqual(red_px, pixel(&b, 102, 52));
+    try std.testing.expectEqual(red_px, pixel(&b, 197, 147));
+    // cover: 100 x 200, centred, reaching past the box.
+    try std.testing.expectEqual(red_px, pixel(&b, 250, 10));
+    try std.testing.expectEqual(red_px, pixel(&b, 250, 190));
+    // none: 10 x 20 at the box's top-left corner.
+    try std.testing.expectEqual(red_px, pixel(&b, 305, 55));
+    try std.testing.expectEqual(white_px, pixel(&b, 315, 55));
+    try std.testing.expectEqual(white_px, pixel(&b, 305, 75));
+}
+
+test "path layer: nonzero fill, a reversed inner outline is a hole" {
+    const gpa = std.testing.allocator;
+    const design =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 200, "height": 100, "background": "#FFFFFF" },
+        \\  "layers": [
+        \\    { "id": "hole", "type": "path", "d": "M10 10 H90 V90 H10 Z M30 30 V70 H70 V30 Z", "fill": "#FF0000" },
+        \\    { "id": "same", "type": "path", "d": "M110 10 H190 V90 H110 Z M130 30 H170 V70 H130 Z", "fill": "#FF0000" }
+        \\  ]
+        \\}
+    ;
+    var b = (try testRenderDesign(gpa, design, .{}, null)).?;
+    defer b.deinit(gpa);
+    try std.testing.expectEqual(red_px, pixel(&b, 20, 50));
+    try std.testing.expectEqual(white_px, pixel(&b, 50, 50));
+    try std.testing.expectEqual(red_px, pixel(&b, 150, 50));
+    try std.testing.expectEqual(white_px, pixel(&b, 5, 5));
+}
+
+test "path layer: d with holes per card, and a bad one" {
+    const gpa = std.testing.allocator;
+    const design =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 100, "height": 100, "background": "#FFFFFF" },
+        \\  "params": { "w": { "type": "text", "default": "50" } },
+        \\  "layers": [
+        \\    { "id": "p", "type": "path", "d": "M0 0 H{w} V10 H0 Z", "fill": "#FF0000" },
+        \\    { "id": "r", "type": "rect", "box": { "x": 0, "y": 50, "w": "@p.bounds.w", "h": 10 }, "fill": "#FF0000" }
+        \\  ]
+        \\}
+    ;
+    const cards =
+        \\[{ "id": "a", "w": "30" }, { "id": "b", "w": "80" }, { "id": "bad", "w": "8 0 Q" }]
+    ;
+    var a = (try testRenderCard(gpa, design, cards, 0, &.{}, null)).?;
+    defer a.deinit(gpa);
+    try std.testing.expectEqual(red_px, pixel(&a, 25, 5));
+    try std.testing.expectEqual(white_px, pixel(&a, 35, 5));
+    try std.testing.expectEqual(white_px, pixel(&a, 35, 55));
+    var b = (try testRenderCard(gpa, design, cards, 1, &.{}, null)).?;
+    defer b.deinit(gpa);
+    try std.testing.expectEqual(red_px, pixel(&b, 75, 5));
+    try std.testing.expectEqual(red_px, pixel(&b, 75, 55));
+    var code: u16 = 0;
+    var bad = try testRenderCard(gpa, design, cards, 2, &.{}, &code);
+    if (bad) |*x| x.deinit(gpa);
+    try std.testing.expectEqual(@as(u16, 3115), code);
+}
+
+test "path layer: literal d is read when the design loads" {
+    const arena_state = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(arena_state);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const bad =
+        \\{ "format": 1, "name": "t", "canvas": { "width": 10, "height": 10 },
+        \\  "layers": [{ "id": "p", "type": "path", "d": "M0 0 L5" }] }
+    ;
+    var diags = diag.List.init(a);
+    _ = try design_mod.load(a, &diags, "t.design.json", bad);
+    try std.testing.expect(diags.items.items.len > 0);
+    try std.testing.expectEqual(@as(u16, 1120), diags.items.items[0].code);
+    const nobox =
+        \\{ "format": 1, "name": "t", "canvas": { "width": 10, "height": 10 },
+        \\  "layers": [{ "id": "p", "type": "path", "d": "M0 0 L5 5", "fit": "cover" },
+        \\    { "id": "r", "type": "rect", "box": { "x": 0, "y": 0, "w": "@p.box.w", "h": 1 } }] }
+    ;
+    var d2 = diag.List.init(a);
+    _ = try design_mod.load(a, &d2, "t.design.json", nobox);
+    var codes: [2]u16 = .{ 0, 0 };
+    for (d2.items.items, 0..) |d, i| if (i < 2) {
+        codes[i] = d.code;
+    };
+    try std.testing.expectEqual(@as(usize, 2), d2.errorCount());
+    try std.testing.expectEqual([2]u16{ 1101, 3002 }, codes);
+}
+
+test "path layer: vector scene has its fill and stroke as paths" {
+    const gpa = std.testing.allocator;
+    const design =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 100, "height": 100, "background": "#FFFFFF" },
+        \\  "layers": [
+        \\    { "id": "p", "type": "path", "d": "M0 0 C10 0 20 10 20 20 Z", "box": { "x": 10, "y": 10, "w": 40, "h": 40 }, "fill": "#FF0000", "stroke": { "color": "#0000FF", "width": 2 } }
+        \\  ]
+        \\}
+    ;
+    var rig: VectorRig = undefined;
+    try rig.init(gpa, design);
+    defer rig.deinit();
+    const items = rig.scene.items.items;
+    try std.testing.expectEqual(@as(usize, 2), items.len);
+    try std.testing.expect(items[0] == .fill);
+    try std.testing.expect(items[1] == .stroke);
+    const cmds = items[0].fill.path.cmds;
+    try std.testing.expectEqual(@as(usize, 3), cmds.len);
+    // The 20 x 20 frame scaled by 2 into the box.
+    try std.testing.expectEqual(vector.Point{ 10, 10 }, cmds[0].move);
+    try std.testing.expectEqual(vector.Point{ 50, 50 }, cmds[1].cubic[2]);
+}
+
+test "path layer: clip_to a path and a stroke gradient" {
+    const gpa = std.testing.allocator;
+    const design =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 200, "height": 100, "background": "#FFFFFF" },
+        \\  "layers": [
+        \\    { "id": "ring", "type": "path", "d": "M10 10 H90 V90 H10 Z M30 30 V70 H70 V30 Z", "visible": false },
+        \\    { "id": "r", "type": "rect", "box": { "x": 0, "y": 0, "w": 100, "h": 100 }, "fill": "#FF0000", "clip_to": "ring" },
+        \\    { "id": "s", "type": "path", "d": "M110 50 H190", "fill": "#00000000", "stroke": { "width": 10, "gradient": { "stops": ["#FF0000", "#0000FF"] } } }
+        \\  ]
+        \\}
+    ;
+    var b = (try testRenderDesign(gpa, design, .{}, null)).?;
+    defer b.deinit(gpa);
+    try std.testing.expectEqual(red_px, pixel(&b, 20, 50));
+    try std.testing.expectEqual(white_px, pixel(&b, 50, 50));
+    try std.testing.expectEqual(white_px, pixel(&b, 5, 5));
+    const left = pixel(&b, 112, 50);
+    const right = pixel(&b, 188, 50);
+    try std.testing.expect(left[0] > 60000 and left[2] < 5000);
+    try std.testing.expect(right[2] > 60000 and right[0] < 5000);
+    try std.testing.expectEqual(white_px, pixel(&b, 150, 40));
+    // In a vector scene the clip is a path; the gradient stroke is pixels.
+    var rig: VectorRig = undefined;
+    try rig.init(gpa, design);
+    defer rig.deinit();
+    var clip = false;
+    var ras = false;
+    for (rig.scene.items.items) |it| switch (it) {
+        .begin => |bg| if (bg == .clip) {
+            clip = true;
+        },
+        .raster => ras = true,
+        else => {},
+    };
+    try std.testing.expect(clip and ras);
+}
+
+test "path layer: arrowheads at both ends of an open path, none on a closed one" {
+    const gpa = std.testing.allocator;
+    const design =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 200, "height": 100, "background": "#FFFFFF" },
+        \\  "layers": [
+        \\    { "id": "p", "type": "path", "d": "M20 50 H180", "fill": "#00000000", "stroke": { "color": "#FF0000", "width": 4, "arrow": "both" } },
+        \\    { "id": "box", "type": "path", "d": "M20 70 H60 V90 H20 Z", "fill": "#00000000", "stroke": { "color": "#FF0000", "width": 4, "arrow": "both" } }
+        \\  ]
+        \\}
+    ;
+    var b = (try testRenderDesign(gpa, design, .{}, null)).?;
+    defer b.deinit(gpa);
+    // Heads 16 long and 17.6 wide: wider than the 4 pixel line near each end.
+    try std.testing.expectEqual(red_px, pixel(&b, 30, 47));
+    try std.testing.expectEqual(red_px, pixel(&b, 170, 47));
+    try std.testing.expectEqual(red_px, pixel(&b, 30, 52));
+    try std.testing.expectEqual(white_px, pixel(&b, 100, 47));
+    // The line is pulled back, so nothing reaches past the tips.
+    try std.testing.expectEqual(white_px, pixel(&b, 17, 50));
+    try std.testing.expectEqual(white_px, pixel(&b, 182, 50));
+    // The closed outline has no heads at its corner.
+    try std.testing.expectEqual(white_px, pixel(&b, 26, 64));
+
+    var rig: VectorRig = undefined;
+    try rig.init(gpa, design);
+    defer rig.deinit();
+    const items = rig.scene.items.items;
+    // The line, its two heads (end, then start), then the closed outline.
+    try std.testing.expectEqual(@as(usize, 4), items.len);
+    try std.testing.expect(items[0] == .stroke and items[1] == .fill and items[2] == .fill and items[3] == .stroke);
+    const line = items[0].stroke.path.cmds;
+    try std.testing.expect(@abs(line[0].move[0] - 32.8) < 0.01);
+    try std.testing.expect(@abs(line[1].line[0] - 167.2) < 0.01);
+    const end = items[1].fill.path.cmds;
+    try std.testing.expectEqual(vector.Point{ 180, 50 }, end[0].move);
+    try std.testing.expect(@abs(end[1].line[0] - 164) < 0.01 and @abs(@abs(end[1].line[1] - 50) - 8.8) < 0.01);
+    try std.testing.expectEqual(vector.Point{ 20, 50 }, items[2].fill.path.cmds[0].move);
+    try std.testing.expectEqual(Color{ .r = 65535, .g = 0, .b = 0, .a = 65535 }, items[1].fill.color);
+}
+
+test "path layer: arrowheads follow the control points of curves" {
+    const gpa = std.testing.allocator;
+    var rig: VectorRig = undefined;
+    // The first curve leaves and arrives straight down; the second's first
+    // control point is its start, so its start head follows the next one.
+    try rig.init(gpa,
+        \\{ "format": 1, "name": "t", "canvas": { "width": 200, "height": 100 },
+        \\  "layers": [
+        \\    { "id": "a", "type": "path", "d": "M100 90 C100 10 180 10 180 90", "fill": "#00000000", "stroke": { "color": "#000000", "width": 2, "arrow": "both" } },
+        \\    { "id": "b", "type": "path", "d": "M20 20 C20 20 60 20 60 60", "fill": "#00000000", "stroke": { "color": "#000000", "width": 2, "arrow": "start" } }
+        \\  ] }
+    );
+    defer rig.deinit();
+    const items = rig.scene.items.items;
+    try std.testing.expectEqual(@as(usize, 5), items.len);
+    // Heads of a 2 pixel line: 8 long, 4.4 wide on each side.
+    const curve = items[0].stroke.path.cmds;
+    const last = curve[curve.len - 1].cubic[2];
+    try std.testing.expect(@abs(@sqrt((last[0] - 180) * (last[0] - 180) + (last[1] - 90) * (last[1] - 90)) - 6.4) < 0.01);
+    try std.testing.expect(@abs(@sqrt((curve[0].move[0] - 100) * (curve[0].move[0] - 100) + (curve[0].move[1] - 90) * (curve[0].move[1] - 90)) - 6.4) < 0.01);
+    const end = items[1].fill.path.cmds;
+    try std.testing.expectEqual(vector.Point{ 180, 90 }, end[0].move);
+    try std.testing.expect(@abs(end[1].line[1] - 82) < 0.01 and @abs(@abs(end[1].line[0] - 180) - 4.4) < 0.01);
+    const start = items[2].fill.path.cmds;
+    try std.testing.expectEqual(vector.Point{ 100, 90 }, start[0].move);
+    try std.testing.expect(@abs(start[1].line[1] - 82) < 0.01);
+    try std.testing.expect(items[3] == .stroke);
+    const side = items[4].fill.path.cmds;
+    try std.testing.expectEqual(vector.Point{ 20, 20 }, side[0].move);
+    try std.testing.expect(@abs(side[1].line[0] - 28) < 0.01 and @abs(@abs(side[1].line[1] - 20) - 4.4) < 0.01);
+}
+
+const evenodd_design =
+    \\{
+    \\  "format": 1,
+    \\  "name": "t",
+    \\  "canvas": { "width": 220, "height": 110, "background": "#FFFFFF" },
+    \\  "params": { "rule": { "type": "text", "default": "evenodd" } },
+    \\  "layers": [
+    \\    { "id": "eo", "type": "path", "d": "M10 10 H70 V70 H10 Z M40 40 H100 V100 H40 Z", "fill": "#FF0000", "fill_rule": "evenodd" },
+    \\    { "id": "nz", "type": "path", "d": "M110 10 H170 V70 H110 Z M140 40 H200 V100 H140 Z", "fill": "#FF0000", "fill_rule": "rule == 'evenodd' ? 'nonzero' : rule" }
+    \\  ]
+    \\}
+;
+
+test "path layer: even-odd fill leaves the overlap of two outlines empty" {
+    const gpa = std.testing.allocator;
+    var b = (try testRenderDesign(gpa, evenodd_design, .{}, null)).?;
+    defer b.deinit(gpa);
+    try std.testing.expectEqual(red_px, pixel(&b, 20, 20));
+    try std.testing.expectEqual(white_px, pixel(&b, 55, 55));
+    try std.testing.expectEqual(red_px, pixel(&b, 90, 90));
+    // The same outlines with the nonzero rule are filled where they overlap.
+    try std.testing.expectEqual(red_px, pixel(&b, 155, 55));
+    try std.testing.expectEqual(red_px, pixel(&b, 120, 20));
+
+    var rig: VectorRig = undefined;
+    try rig.init(gpa, evenodd_design);
+    defer rig.deinit();
+    const items = rig.scene.items.items;
+    try std.testing.expectEqual(@as(usize, 2), items.len);
+    try std.testing.expect(items[0].fill.path.evenodd and !items[1].fill.path.evenodd);
+    const out = try @import("svg.zig").write(gpa, &rig.scene);
+    defer gpa.free(out);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out, " fill-rule=\"evenodd\""));
+    const content = try @import("pdf_vector.zig").contentOf(gpa, &rig.scene);
+    defer gpa.free(content);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, content, " f* Q\n"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, content, " f Q\n"));
+}
+
+test "path layer: a bad fill_rule is an error per card, and clip_to follows the rule" {
+    const gpa = std.testing.allocator;
+    var code: u16 = 0;
+    var bad = try testRenderCard(gpa, evenodd_design, "[{ \"id\": \"x\", \"rule\": \"x\" }]", 0, &.{}, &code);
+    if (bad) |*x| x.deinit(gpa);
+    try std.testing.expectEqual(@as(u16, 3109), code);
+
+    const design =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 110, "height": 110, "background": "#FFFFFF" },
+        \\  "layers": [
+        \\    { "id": "shape", "type": "path", "d": "M10 10 H70 V70 H10 Z M40 40 H100 V100 H40 Z", "fill_rule": "evenodd", "visible": false },
+        \\    { "id": "r", "type": "rect", "box": { "x": 0, "y": 0, "w": 110, "h": 110 }, "fill": "#FF0000", "clip_to": "shape" }
+        \\  ]
+        \\}
+    ;
+    var b = (try testRenderDesign(gpa, design, .{}, null)).?;
+    defer b.deinit(gpa);
+    try std.testing.expectEqual(red_px, pixel(&b, 20, 20));
+    try std.testing.expectEqual(white_px, pixel(&b, 55, 55));
+    try std.testing.expectEqual(red_px, pixel(&b, 90, 90));
+    var rig: VectorRig = undefined;
+    try rig.init(gpa, design);
+    defer rig.deinit();
+    try std.testing.expect(rig.scene.items.items[0].begin.clip.evenodd);
+    const out = try @import("svg.zig").write(gpa, &rig.scene);
+    defer gpa.free(out);
+    try std.testing.expect(std.mem.indexOf(u8, out, "\" clip-rule=\"evenodd\"/></clipPath>") != null);
+    const content = try @import("pdf_vector.zig").contentOf(gpa, &rig.scene);
+    defer gpa.free(content);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, content, " W* n\n"));
+}
+
+test "typed constants: a color list as a fill per card, text and item fields" {
+    const gpa = std.testing.allocator;
+    const design =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 100, "height": 100, "background": "#FFFFFF" },
+        \\  "params": { "k": { "type": "integer", "default": 0 } },
+        \\  "consts": {
+        \\    "types": { "type": "list", "item": "color", "value": ["#F00", "#00FF00", "#0000FF"], "note": "One per kind" },
+        \\    "label": { "type": "text", "value": "a" },
+        \\    "on": { "type": "bool", "value": true },
+        \\    "size": { "type": "number", "value": 20 },
+        \\    "rows": { "type": "list", "item": { "name": "text", "tint": { "type": "color", "default": "#0000FF" } }, "value": [{ "name": "x", "tint": "#FF0000" }, { "name": "y" }] }
+        \\  },
+        \\  "layers": [
+        \\    { "id": "a", "type": "rect", "box": { "x": 0, "y": 0, "w": "size", "h": 20 }, "fill": "types[k]", "visible": "on and label == 'a'" },
+        \\    { "id": "b", "type": "rect", "box": { "x": 0, "y": 30, "w": "len(types) * 10", "h": 20 }, "fill": "last(types)" },
+        \\    { "id": "c", "type": "rect", "box": { "x": 0, "y": 60, "w": 20, "h": 20 }, "fill": "rows[1].tint" },
+        \\    { "id": "d", "type": "rect", "box": { "x": 30, "y": 60, "w": 20, "h": 20 }, "fill": "rows.x" },
+        \\    { "id": "e", "type": "group", "repeat": { "each": "types", "item": "c" }, "layers": [
+        \\      { "id": "dot", "type": "rect", "box": { "x": "60 + i * 10", "y": 90, "w": 10, "h": 10 }, "fill": "c" }
+        \\    ] }
+        \\  ]
+        \\}
+    ;
+    const cards =
+        \\[{ "id": "a", "k": 0 }, { "id": "b", "k": 2 }]
+    ;
+    const blue = [4]u16{ 0, 0, 65535, 65535 };
+    const green = [4]u16{ 0, 65535, 0, 65535 };
+    var a = (try testRenderCard(gpa, design, cards, 0, &.{}, null)).?;
+    defer a.deinit(gpa);
+    try std.testing.expectEqual(red_px, pixel(&a, 10, 10));
+    try std.testing.expectEqual(white_px, pixel(&a, 25, 10));
+    try std.testing.expectEqual(blue, pixel(&a, 25, 40));
+    try std.testing.expectEqual(white_px, pixel(&a, 35, 40));
+    try std.testing.expectEqual(blue, pixel(&a, 10, 70));
+    try std.testing.expectEqual(red_px, pixel(&a, 40, 70));
+    try std.testing.expectEqual(red_px, pixel(&a, 65, 95));
+    try std.testing.expectEqual(green, pixel(&a, 75, 95));
+    try std.testing.expectEqual(blue, pixel(&a, 85, 95));
+    var b = (try testRenderCard(gpa, design, cards, 1, &.{}, null)).?;
+    defer b.deinit(gpa);
+    try std.testing.expectEqual(blue, pixel(&b, 10, 10));
+}
+
+const tint_svg_src =
+    \\<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10">
+    \\  <rect x="0" y="0" width="10" height="10" fill="currentColor"/>
+    \\</svg>
+;
+
+test "image tint: currentColor SVG, PNG by strength, untinted unchanged" {
+    const gpa = std.testing.allocator;
+    // Half-transparent white.
+    const png = try testPng(gpa, 10, 10, .{ 32768, 32768, 32768, 32768 });
+    defer gpa.free(png);
+    const design =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 100, "height": 40, "background": "#00000000" },
+        \\  "layers": [
+        \\    { "id": "svg", "type": "image", "src": "icon.svg", "box": { "x": 0, "y": 0, "w": 20, "h": 20 }, "tint": "#12AB34" },
+        \\    { "id": "svg2", "type": "image", "src": "icon.svg", "box": { "x": 20, "y": 0, "w": 20, "h": 20 }, "tint": "#0000FF" },
+        \\    { "id": "png", "type": "image", "src": "dot.png", "box": { "x": 40, "y": 0, "w": 20, "h": 20 }, "tint": "#FF0000", "tint_strength": 0.5 },
+        \\    { "id": "plain", "type": "image", "src": "dot.png", "box": { "x": 60, "y": 0, "w": 20, "h": 20 } },
+        \\    { "id": "plainsvg", "type": "image", "src": "art.svg", "box": { "x": 0, "y": 20, "w": 20, "h": 10 } },
+        \\    { "id": "tintsvg", "type": "image", "src": "art.svg", "box": { "x": 20, "y": 20, "w": 20, "h": 10 }, "tint": "#00FF00" }
+        \\  ]
+        \\}
+    ;
+    const files = [_][2][]const u8{ .{ "icon.svg", tint_svg_src }, .{ "dot.png", png }, .{ "art.svg", test_svg } };
+    var code: u16 = 0;
+    var b = (try testRenderFiles(gpa, design, &files, .{}, &code)).?;
+    defer b.deinit(gpa);
+    try std.testing.expectEqual(@as(u16, 0), code);
+    try std.testing.expectEqual([4]u16{ 0x1212, 0xABAB, 0x3434, 65535 }, pixel(&b, 10, 10));
+    try std.testing.expectEqual([4]u16{ 0, 0, 65535, 65535 }, pixel(&b, 30, 10));
+    // Premultiplied: alpha kept, colour half way to red.
+    const p = pixel(&b, 50, 10);
+    const plain = pixel(&b, 70, 10);
+    try std.testing.expect(plain[3] > 32000 and plain[3] < 33500 and plain[0] == plain[3] and plain[1] == plain[3]);
+    try std.testing.expectEqual(plain[3], p[3]);
+    try std.testing.expect(@abs(@as(i32, p[0]) - p[3]) <= 2);
+    try std.testing.expect(@abs(@as(i32, p[1]) - p[3] / 2) <= 2);
+    try std.testing.expect(@abs(@as(i32, p[2]) - p[3] / 2) <= 2);
+    // An SVG without currentColor: untinted as it is, tinted as a whole.
+    try std.testing.expectEqual(red_px, pixel(&b, 5, 25));
+    try std.testing.expectEqual([4]u16{ 0, 65535, 0, 65535 }, pixel(&b, 25, 25));
+}
+
+test "image tint: each tint of an SVG is cached on its own" {
+    const gpa = std.testing.allocator;
+    var fs = project.MemFs.init(gpa);
+    defer fs.deinit();
+    try fs.put("icon.svg", tint_svg_src);
+    var assets = Assets.init(gpa, fs.vfs());
+    defer assets.deinit();
+    try std.testing.expect((try assets.image("icon.svg")) == .ok);
+    const a = (try assets.sizedTinted("icon.svg", 10, 10, "#FF0000".*)).?;
+    const b = (try assets.sizedTinted("icon.svg", 10, 10, "#0000FF".*)).?;
+    const c2 = (try assets.sized("icon.svg", 10, 10)).?;
+    try std.testing.expect(a != b and a != c2 and b != c2);
+    try std.testing.expect(a == (try assets.sizedTinted("icon.svg", 10, 10, "#FF0000".*)).?);
+    assets.invalidate("icon.svg");
+    try std.testing.expectEqual(@as(usize, 0), assets.images.count());
 }

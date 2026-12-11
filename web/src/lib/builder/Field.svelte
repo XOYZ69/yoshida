@@ -36,6 +36,8 @@ let {
 	path = undefined,
 	sample = null,
 	defaultSample = undefined,
+	exprOk = false,
+	literal = false,
 	extra,
 	onchange,
 }: {
@@ -64,6 +66,10 @@ let {
 	sample?: { family: string; text: string } | null;
 	/** enum: a preview on the "default" row. */
 	defaultSample?: { family: string; text: string };
+	/** enum: the value may also be an expression that gives one of the options. */
+	exprOk?: boolean;
+	/** The value is written as it is, never an expression (a typed constant): no expression switch or suggestions. */
+	literal?: boolean;
 	/** enum: controls after the dropdown. */
 	extra?: Snippet;
 	onchange: (v: Json | undefined) => void;
@@ -92,6 +98,11 @@ const isExpr = $derived.by(() => {
 			return hex === null;
 		case "bool":
 			return typeof shown !== "boolean";
+		case "enum":
+			return (
+				exprOk &&
+				!options.some((o) => (typeof o === "string" ? o : o.value) === shown)
+			);
 		default:
 			return false;
 	}
@@ -174,22 +185,29 @@ function scrubEnd() {
     onpointercancel={scrubEnd}>{label}</span>
   <div class="control">
     {#if kind === 'enum'}
-      <Select
-        value={unset ? '' : text}
-        label={label}
-        {sample}
-        options={[...(optional ? [{ value: '', label: `default${fallback !== undefined ? `: ${fallback}` : ''}`, muted: true, sample: defaultSample }] : []), ...options]}
-        onchange={(v) => onchange(v === '' && optional ? undefined : v)} />
+      {#if exprMode}
+        <ExprInput value={unset ? '' : text} mono placeholder={fallback !== undefined ? String(fallback) : placeholder} {label} {path} expect="text" oncommit={commitText} />
+      {:else}
+        <Select
+          value={unset ? '' : text}
+          label={label}
+          {sample}
+          options={[...(optional ? [{ value: '', label: `default${fallback !== undefined ? `: ${fallback}` : ''}`, muted: true, sample: defaultSample }] : []), ...options]}
+          onchange={(v) => onchange(v === '' && optional ? undefined : v)} />
+      {/if}
+      {#if exprOk}
+        <button class="mini" class:on={exprMode} title="Switch between a plain value and an expression" aria-label="{label}: {exprMode ? 'use a plain value' : 'use an expression'}" onclick={() => { forceExpr = !exprMode; if (isExpr) onchange(optional ? undefined : (typeof options[0] === 'string' ? options[0] : options[0]?.value)); }}>{exprMode ? 'expr' : 'value'}</button>
+      {/if}
       {@render extra?.()}
     {:else if kind === 'bool' && !exprMode}
       <input type="checkbox" checked={shown === true} onchange={(e) => onchange(e.currentTarget.checked)} />
     {:else if kind === 'color' && !exprMode}
       <ColorPicker value={hex ?? '#000000'} title="Pick {label}" onchange={(v) => onchange(v)} />
-      <ExprInput value={text} mono {placeholder} {label} {path} expect="color" oncommit={commitText} />
+      <ExprInput value={text} mono suggest={!literal} {placeholder} {label} {path} expect="color" oncommit={commitText} />
     {:else if kind === 'template'}
       <ExprInput value={text} template multiline rows={text.length > 30 || text.includes('\n') ? 3 : 1} {placeholder} {label} {path} expect="text" oncommit={commitText} />
     {:else}
-      <ExprInput value={text} suggest={kind !== 'text'} mono={exprMode || kind === 'expr'} {placeholder} {label} {path} expect={expects} oncommit={commitText} />
+      <ExprInput value={text} suggest={kind !== 'text' && !literal} mono={exprMode || kind === 'expr'} {placeholder} {label} {path} expect={expects} oncommit={commitText} />
     {/if}
     {#if kind !== 'enum'}
       <!-- Trailing buttons sit in one group pushed to the right edge, and the
@@ -200,7 +218,7 @@ function scrubEnd() {
         {#if kind === 'number' && allowAuto}
           <button class="mini" class:on={shown === 'auto'} title="Keep the image's aspect ratio" onclick={() => onchange(shown === 'auto' ? 100 : 'auto')}>auto</button>
         {/if}
-        {#if kind === 'color' || kind === 'bool'}
+        {#if (kind === 'color' || kind === 'bool') && !literal}
           <button class="mini" class:on={exprMode} title="Switch between a plain value and an expression" onclick={() => (isExpr ? onchange(kind === 'bool' ? true : '#000000') : (forceExpr = !forceExpr))}>{exprMode ? 'expr' : 'value'}</button>
         {:else if kind === 'number' && isExpr}
           <span class="mini on" title="This value is an expression">expr</span>

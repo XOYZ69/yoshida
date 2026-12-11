@@ -100,7 +100,10 @@ const Svg = struct {
         try w.writeAll("<path d=\"");
         try pathData(w, path);
         try w.writeAll("\"");
-        if (fill) |c| try paintAttr(w, "fill", c) else try w.writeAll(" fill=\"none\"");
+        if (fill) |c| {
+            try paintAttr(w, "fill", c);
+            if (path.evenodd) try w.writeAll(" fill-rule=\"evenodd\"");
+        } else try w.writeAll(" fill=\"none\"");
         if (stroke) |st| {
             try paintAttr(w, "stroke", st.color);
             try w.writeAll(" stroke-width=\"");
@@ -324,7 +327,7 @@ const Svg = struct {
                 const d = &s.defs.writer;
                 try d.print("<clipPath id=\"c{d}\"><path d=\"", .{id});
                 try pathData(d, path);
-                try d.writeAll("\"/></clipPath>\n");
+                try d.writeAll(if (path.evenodd) "\" clip-rule=\"evenodd\"/></clipPath>\n" else "\"/></clipPath>\n");
                 try w.print("<g clip-path=\"url(#c{d})\">\n", .{id});
                 try s.open.append(s.arena, 1);
             },

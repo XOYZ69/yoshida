@@ -1264,5 +1264,39 @@ const SHARED_NOTO = "src/core/assets/NotoSansSymbols2-OFL.txt";
 	);
 }
 
+{
+	const styled = () => ({
+		fonts: { reg: "r.ttf", heavy: "h.ttf" },
+		layers: [
+			{ id: "a", type: "text", font: "reg", bold: true, font_bold: "heavy" },
+			{
+				id: "g",
+				type: "group",
+				layers: [{ id: "b", type: "text", markup: true, font_bold_italic: "heavy" }],
+			},
+		],
+	});
+	ok(
+		"layersUsing: styled font fields count as uses",
+		same(P.layersUsing(styled(), "heavy"), ["a", "b"]),
+	);
+	const renamed = styled();
+	P.renameFont(renamed, "heavy", "black");
+	ok(
+		"renameFont: follows font_bold and font_bold_italic",
+		renamed.layers[0].font_bold === "black" &&
+			renamed.layers[1].layers[0].font_bold_italic === "black" &&
+			renamed.layers[0].font === "reg",
+	);
+	const removed = styled();
+	P.removeFont(removed, "heavy");
+	ok(
+		"removeFont: drops the styled font fields that used it",
+		!("font_bold" in removed.layers[0]) &&
+			!("font_bold_italic" in removed.layers[1].layers[0]) &&
+			removed.layers[0].font === "reg",
+	);
+}
+
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

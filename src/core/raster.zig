@@ -374,6 +374,90 @@ pub fn fillPolygon(gpa: Allocator, b: *Bitmap, pts: []const [2]f32, p: Paint) Al
     }
 }
 
+/// Several closed outlines filled together with the nonzero rule (a hole
+/// is an outline running the other way), or with the even-odd rule when
+/// `evenodd` is set (a hole is any outline inside an odd number of
+/// others), anti-aliased with 16 sub-scanlines. Each outline is closed
+/// from its last point to its first.
+pub fn fillContours(gpa: Allocator, b: *Bitmap, contours: []const []const [2]f32, p: Paint, evenodd: bool) Allocator.Error!void {
+    if (p[3] <= 0) return;
+    const Edge = struct { a: [2]f32, c: [2]f32, lo: f32, hi: f32 };
+    var edges: std.ArrayList(Edge) = .empty;
+    defer edges.deinit(gpa);
+    var minx: f32 = std.math.inf(f32);
+    var maxx: f32 = -std.math.inf(f32);
+    var miny: f32 = std.math.inf(f32);
+    var maxy: f32 = -std.math.inf(f32);
+    for (contours) |pts| {
+        if (pts.len < 2) continue;
+        for (pts, 0..) |a, i| {
+            const c = pts[(i + 1) % pts.len];
+            if (!(std.math.isFinite(a[0]) and std.math.isFinite(a[1]))) return;
+            minx = @min(minx, a[0]);
+            maxx = @max(maxx, a[0]);
+            miny = @min(miny, a[1]);
+            maxy = @max(maxy, a[1]);
+            if (a[1] == c[1]) continue;
+            try edges.append(gpa, .{ .a = a, .c = c, .lo = @min(a[1], c[1]), .hi = @max(a[1], c[1]) });
+        }
+    }
+    if (edges.items.len == 0) return;
+    const lim: f32 = 1e8;
+    const r = b.clip(@intFromFloat(@floor(clampf(minx, -lim, lim))), @intFromFloat(@floor(clampf(miny, -lim, lim))), @intFromFloat(@ceil(clampf(maxx, -lim, lim))), @intFromFloat(@ceil(clampf(maxy, -lim, lim)))) orelse return;
+    const width: usize = @intCast(r[2] - r[0]);
+    const cov = try gpa.alloc(f32, width);
+    defer gpa.free(cov);
+    const Cross = struct { x: f32, dir: i32 };
+    var xs: std.ArrayList(Cross) = .empty;
+    defer xs.deinit(gpa);
+    // The edges that reach into the current pixel row.
+    var row: std.ArrayList(Edge) = .empty;
+    defer row.deinit(gpa);
+    const subs = 16;
+    const x0f: f32 = @floatFromInt(r[0]);
+    var py = r[1];
+    while (py < r[3]) : (py += 1) {
+        const ry0: f32 = @floatFromInt(py);
+        row.clearRetainingCapacity();
+        for (edges.items) |e| if (e.hi > ry0 and e.lo < ry0 + 1) try row.append(gpa, e);
+        if (row.items.len == 0) continue;
+        @memset(cov, 0);
+        var any = false;
+        for (0..subs) |s| {
+            const sy = ry0 + (@as(f32, @floatFromInt(s)) + 0.5) / subs;
+            xs.clearRetainingCapacity();
+            for (row.items) |e| {
+                if ((e.a[1] <= sy) == (e.c[1] <= sy)) continue;
+                const t = (sy - e.a[1]) / (e.c[1] - e.a[1]);
+                try xs.append(gpa, .{ .x = e.a[0] + t * (e.c[0] - e.a[0]), .dir = if (e.c[1] > e.a[1]) 1 else -1 });
+            }
+            std.mem.sort(Cross, xs.items, {}, struct {
+                fn lt(_: void, l: Cross, rr: Cross) bool {
+                    return l.x < rr.x;
+                }
+            }.lt);
+            var wind: i32 = 0;
+            var start: f32 = 0;
+            for (xs.items) |cr| {
+                const prev = wind;
+                wind += cr.dir;
+                const was_in = if (evenodd) prev & 1 != 0 else prev != 0;
+                const is_in = if (evenodd) wind & 1 != 0 else wind != 0;
+                if (!was_in and is_in) {
+                    start = cr.x;
+                } else if (was_in and !is_in) {
+                    addSpan(cov, start - x0f, cr.x - x0f, 1.0 / @as(f32, subs));
+                    any = true;
+                }
+            }
+        }
+        if (!any) continue;
+        for (cov, 0..) |c, i| {
+            if (c > 0) b.blend(r[0] + @as(i32, @intCast(i)), py, p, c);
+        }
+    }
+}
+
 fn addSpan(cov: []f32, a: f32, c: f32, weight: f32) void {
     const lo = @max(a, 0);
     const hi = @min(c, @as(f32, @floatFromInt(cov.len)));
@@ -765,19 +849,26 @@ pub fn multiplyOpacity(b: *Bitmap, opacity: f32) void {
 
 /// Colors blended across an area, in bitmap pixels.
 pub const Gradient = struct {
-    radial: bool = false,
+    kind: Kind = .linear,
     /// Linear: t = dot(p - origin, dir) (dir already divided by the
-    /// gradient's length). Radial: t = |p - origin| / radius.
+    /// gradient's length). Radial: t = |p - origin| / radius. Conic: t is
+    /// the turn around origin, clockwise from `start`.
     origin: [2]f32,
     dir: [2]f32 = .{ 1, 0 },
     radius: f32 = 1,
+    /// Conic: where t = 0, in radians clockwise from the top.
+    start: f32 = 0,
     /// Sorted by `at`; colors premultiplied (blended as in CSS), 0..65535.
     stops: []const GradientStop,
 
     fn at(g: *const Gradient, x: f32, y: f32) [4]f32 {
         const dx = x - g.origin[0];
         const dy = y - g.origin[1];
-        const t = if (g.radial) @sqrt(dx * dx + dy * dy) / g.radius else dx * g.dir[0] + dy * g.dir[1];
+        const t = switch (g.kind) {
+            .linear => dx * g.dir[0] + dy * g.dir[1],
+            .radial => @sqrt(dx * dx + dy * dy) / g.radius,
+            .conic => conicTurn(dx, dy, g.start),
+        };
         const st = g.stops;
         if (t <= st[0].at) return st[0].color;
         for (st[1..], 1..) |b, i| {
@@ -792,7 +883,16 @@ pub const Gradient = struct {
         }
         return st[st.len - 1].color;
     }
+
+    pub const Kind = enum { linear, radial, conic };
 };
+
+/// The turn (0 to 1) of (dx, dy) around the origin, clockwise from the
+/// direction `start` (radians clockwise from the top; y points down).
+fn conicTurn(dx: f32, dy: f32, start: f32) f32 {
+    const turn = (std.math.atan2(dx, -dy) - start) / (2 * std.math.pi);
+    return turn - @floor(turn);
+}
 
 pub const GradientStop = struct { at: f32, color: [4]f32 };
 
@@ -809,6 +909,30 @@ pub fn tintGradient(b: *Bitmap, g: *const Gradient) void {
             const cov = @as(f32, @floatFromInt(o[3])) / 65535.0;
             const c = g.at(@as(f32, @floatFromInt(x)) + 0.5, @as(f32, @floatFromInt(y)) + 0.5);
             o.* = .{ q16(c[0] * cov), q16(c[1] * cov), q16(c[2] * cov), q16(c[3] * cov) };
+        }
+    }
+}
+
+/// Replaces the colour of every pixel of `b` by `c`, keeping its alpha:
+/// blended by `strength` (0 to 1) times the alpha of `c`.
+pub fn tintReplace(b: *Bitmap, c: Color, strength: f32) void {
+    const s = clampf(strength, 0, 1) * @as(f32, @floatFromInt(c.a)) / 65535.0;
+    if (s <= 0) return;
+    const rgb = [3]f32{ @as(f32, @floatFromInt(c.r)) / 65535.0, @as(f32, @floatFromInt(c.g)) / 65535.0, @as(f32, @floatFromInt(c.b)) / 65535.0 };
+    const r = b.inkRect() orelse return;
+    var y = r[1];
+    while (y < r[3]) : (y += 1) {
+        const row = (@as(usize, @intCast(y - b.y)) * b.w + @as(usize, @intCast(r[0] - b.x))) * 4;
+        const px = b.px[row .. row + @as(usize, @intCast(r[2] - r[0])) * 4];
+        var i: usize = 0;
+        while (i < px.len) : (i += 4) {
+            const o = px[i..][0..4];
+            if (o[3] == 0) continue;
+            const a: f32 = @floatFromInt(o[3]);
+            inline for (0..3) |k| {
+                const v: f32 = @floatFromInt(o[k]);
+                o[k] = q16(v + (rgb[k] * a - v) * s);
+            }
         }
     }
 }
@@ -1155,6 +1279,281 @@ fn encodeRows(gpa: Allocator, width: u32, height: u32, sixteen: bool, dpi: f64, 
     return out.toOwnedSlice();
 }
 
+// ------------------------------------------------------------------ JPEG and WebP
+
+/// The image file formats a bitmap or a sheet can be written as.
+pub const FileFormat = enum {
+    png,
+    jpg,
+    webp,
+
+    pub fn extension(f: FileFormat) []const u8 {
+        return @tagName(f);
+    }
+};
+
+/// Options of the JPEG and WebP encoders.
+pub const LossyOptions = struct {
+    /// 1 to 100: higher is better and larger. For WebP, 100 is lossless.
+    quality: u8 = default_quality,
+    /// An opaque colour under the image: transparent and semi-transparent
+    /// pixels show it. JPEG has no alpha channel, so it uses white when
+    /// this is null; WebP keeps the alpha channel.
+    background: ?Color = null,
+};
+
+pub const default_quality = 90;
+
+/// Encodes a bitmap as baseline JPEG (`o.quality` 1 to 100). The JFIF
+/// header carries the bitmap's dpi when it has one.
+pub fn encodeJpeg(gpa: Allocator, b: *const Bitmap, o: LossyOptions) ![]u8 {
+    const rgb = try flatRgb8(gpa, b, o.background orelse Color.white);
+    defer gpa.free(rgb);
+    return jpegFromRgb8(gpa, b.w, b.h, rgb, b.dpi, o.quality);
+}
+
+/// Encodes a bitmap as WebP: lossy at `o.quality` below 100, lossless at
+/// 100. error.Unsupported on WebAssembly, where the encoder is not built;
+/// error.TooLarge above 16383 pixels per side.
+pub fn encodeWebp(gpa: Allocator, b: *const Bitmap, o: LossyOptions) ![]u8 {
+    if (o.background) |bg| {
+        const rgb = try flatRgb8(gpa, b, bg);
+        defer gpa.free(rgb);
+        return webpFromPixels(gpa, b.w, b.h, rgb, 3, o.quality);
+    }
+    const rgba = try toRgba8(gpa, b);
+    defer gpa.free(rgba);
+    return webpFromPixels(gpa, b.w, b.h, rgba, 4, o.quality);
+}
+
+/// Encodes straight-alpha 8-bit RGBA pixels as JPEG over `o.background`
+/// (white when null).
+pub fn encodeJpegRgba8(gpa: Allocator, w: u32, h: u32, rgba: []const u8, dpi: f64, o: LossyOptions) ![]u8 {
+    const rgb = try flattenRgba8(gpa, rgba, o.background orelse Color.white);
+    defer gpa.free(rgb);
+    return jpegFromRgb8(gpa, w, h, rgb, dpi, o.quality);
+}
+
+/// Encodes straight-alpha 8-bit RGBA pixels as WebP, over `o.background`
+/// when it is set. Errors as `encodeWebp`.
+pub fn encodeWebpRgba8(gpa: Allocator, w: u32, h: u32, rgba: []const u8, o: LossyOptions) ![]u8 {
+    if (o.background) |bg| {
+        const rgb = try flattenRgba8(gpa, rgba, bg);
+        defer gpa.free(rgb);
+        return webpFromPixels(gpa, w, h, rgb, 3, o.quality);
+    }
+    return webpFromPixels(gpa, w, h, rgba, 4, o.quality);
+}
+
+/// 8-bit RGB of a premultiplied bitmap drawn over the opaque `bg`.
+fn flatRgb8(gpa: Allocator, b: *const Bitmap, bg: Color) Allocator.Error![]u8 {
+    const n = @as(usize, b.w) * b.h;
+    const out = try gpa.alloc(u8, n * 3);
+    const under = [3]u32{ bg.r, bg.g, bg.b };
+    for (0..n) |i| {
+        const p = b.px[i * 4 ..][0..4];
+        const rest: u32 = 65535 - @as(u32, p[3]);
+        inline for (0..3) |k| {
+            const v: u32 = @min(65535, @as(u32, p[k]) + (under[k] * rest + 32767) / 65535);
+            out[i * 3 + k] = @intCast((v * 255 + 32767) / 65535);
+        }
+    }
+    return out;
+}
+
+/// 8-bit RGB of straight-alpha 8-bit RGBA drawn over the opaque `bg`.
+fn flattenRgba8(gpa: Allocator, rgba: []const u8, bg: Color) Allocator.Error![]u8 {
+    const n = rgba.len / 4;
+    const out = try gpa.alloc(u8, n * 3);
+    const under = [3]u32{ bg.r >> 8, bg.g >> 8, bg.b >> 8 };
+    for (0..n) |i| {
+        const a: u32 = rgba[i * 4 + 3];
+        inline for (0..3) |k| {
+            out[i * 3 + k] = @intCast((@as(u32, rgba[i * 4 + k]) * a + under[k] * (255 - a) + 127) / 255);
+        }
+    }
+    return out;
+}
+
+/// The largest JPEG side in pixels.
+pub const jpeg_max_side = 65535;
+
+fn jpegFromRgb8(gpa: Allocator, w: u32, h: u32, rgb: []const u8, dpi: f64, quality: u8) ![]u8 {
+    if (w == 0 or h == 0 or w > jpeg_max_side or h > jpeg_max_side) return error.TooLarge;
+    const c = @import("c.zig");
+    const Sink = struct {
+        list: std.ArrayList(u8) = .empty,
+        gpa: Allocator,
+        failed: bool = false,
+
+        fn write(ctx: ?*anyopaque, data: ?*anyopaque, size: c_int) callconv(.c) void {
+            const sink: *@This() = @ptrCast(@alignCast(ctx.?));
+            if (sink.failed or size <= 0) return;
+            const bytes = @as([*]const u8, @ptrCast(data.?))[0..@intCast(size)];
+            sink.list.appendSlice(sink.gpa, bytes) catch {
+                sink.failed = true;
+            };
+        }
+    };
+    var sink: Sink = .{ .gpa = gpa };
+    errdefer sink.list.deinit(gpa);
+    const ok = c.ystb_write_jpg(&Sink.write, &sink, @intCast(w), @intCast(h), 3, rgb.ptr, std.math.clamp(quality, 1, 100));
+    if (sink.failed) return error.OutOfMemory;
+    if (ok == 0) return error.EncodeFailed;
+    const out = sink.list.items;
+    // stb_image_write writes a JFIF APP0 segment with a 1:1 aspect ratio
+    // and no unit; with a dpi of at least 1 (rounded), set the unit to dots
+    // per inch.
+    const dpi_r = @round(dpi);
+    if (dpi_r >= 1 and dpi_r <= 65535 and out.len > 18 and std.mem.eql(u8, out[0..4], "\xFF\xD8\xFF\xE0") and std.mem.eql(u8, out[6..11], "JFIF\x00")) {
+        const d: u16 = @intFromFloat(dpi_r);
+        out[13] = 1;
+        std.mem.writeInt(u16, out[14..16], d, .big);
+        std.mem.writeInt(u16, out[16..18], d, .big);
+    }
+    return sink.list.toOwnedSlice(gpa);
+}
+
+/// Runs the one-time setup of the WebP encoder (its tables and the choice
+/// of CPU code), which is not thread-safe, by encoding a pixel in each
+/// mode. A program that encodes from several threads calls this once
+/// before it starts them. Does nothing where the encoder is not built.
+pub fn initEncoders(gpa: Allocator) void {
+    const c = @import("c.zig");
+    if (!c.has_webp_encoder) return;
+    const px = [4]u8{ 0, 0, 0, 255 };
+    for ([_]u8{ default_quality, 100 }) |q| for ([_]u8{ 3, 4 }) |ch| {
+        const out = webpFromPixels(gpa, 1, 1, px[0..ch], ch, q) catch continue;
+        gpa.free(out);
+    };
+}
+
+/// WebP from 8-bit RGB (`channels` 3) or straight RGBA (4).
+fn webpFromPixels(gpa: Allocator, w: u32, h: u32, px: []const u8, channels: u8, quality: u8) ![]u8 {
+    const c = @import("c.zig");
+    if (!c.has_webp_encoder) return error.Unsupported;
+    if (w == 0 or h == 0 or w > c.webp_max_side or h > c.webp_max_side) return error.TooLarge;
+    const iw: c_int = @intCast(w);
+    const ih: c_int = @intCast(h);
+    const stride: c_int = @intCast(@as(usize, w) * channels);
+    var data: ?[*]u8 = null;
+    const q = std.math.clamp(quality, 1, 100);
+    const len = if (q == 100)
+        (if (channels == 4) c.WebPEncodeLosslessRGBA(px.ptr, iw, ih, stride, &data) else c.WebPEncodeLosslessRGB(px.ptr, iw, ih, stride, &data))
+    else if (channels == 4)
+        c.WebPEncodeRGBA(px.ptr, iw, ih, stride, @floatFromInt(q), &data)
+    else
+        c.WebPEncodeRGB(px.ptr, iw, ih, stride, @floatFromInt(q), &data);
+    defer c.WebPFree(data);
+    if (len == 0 or data == null) return error.EncodeFailed;
+    return gpa.dupe(u8, data.?[0..len]);
+}
+
+test "jpeg over a background" {
+    const c = @import("c.zig");
+    const gpa = std.testing.allocator;
+    var b = try Bitmap.init(gpa, 0, 0, 32, 16);
+    defer b.deinit(gpa);
+    b.dpi = 300;
+    // Left half opaque red, right half transparent.
+    for (0..16) |yy| for (0..16) |xx| {
+        b.px[(yy * 32 + xx) * 4 ..][0..4].* = .{ 65535, 0, 0, 65535 };
+    };
+    const jpg = try encodeJpeg(gpa, &b, .{ .quality = 95, .background = .{ .r = 0, .g = 0, .b = 65535, .a = 65535 } });
+    defer gpa.free(jpg);
+    // JFIF density: 300 dots per inch.
+    try std.testing.expectEqual(@as(u8, 1), jpg[13]);
+    try std.testing.expectEqual(@as(u16, 300), std.mem.readInt(u16, jpg[14..16], .big));
+    var w: c_int = 0;
+    var h: c_int = 0;
+    var ch: c_int = 0;
+    const px = c.stbi_load_from_memory(jpg.ptr, @intCast(jpg.len), &w, &h, &ch, 3).?;
+    defer c.stbi_image_free(px);
+    try std.testing.expectEqual(@as(c_int, 32), w);
+    try std.testing.expectEqual(@as(c_int, 16), h);
+    const near = struct {
+        fn f(p: [*]const u8, x: usize, y: usize, want: [3]u8) !void {
+            for (0..3) |k| try std.testing.expect(@abs(@as(i32, p[(y * 32 + x) * 3 + k]) - want[k]) <= 12);
+        }
+    }.f;
+    try near(px, 4, 8, .{ 255, 0, 0 });
+    try near(px, 28, 8, .{ 0, 0, 255 });
+    // Without a background, transparent pixels are white.
+    const white = try encodeJpegRgba8(gpa, 2, 1, &.{ 0, 0, 0, 0, 0, 0, 0, 0 }, 0, .{});
+    defer gpa.free(white);
+    const wpx = c.stbi_load_from_memory(white.ptr, @intCast(white.len), &w, &h, &ch, 3).?;
+    defer c.stbi_image_free(wpx);
+    for (0..6) |k| try std.testing.expect(wpx[k] >= 250);
+}
+
+test "jpeg density below 1 dpi is left as a plain 1:1 aspect" {
+    const gpa = std.testing.allocator;
+    var b = try Bitmap.init(gpa, 0, 0, 2, 2);
+    defer b.deinit(gpa);
+    for ([_]f64{ 0.3, 0.6 }) |dpi| {
+        b.dpi = dpi;
+        const jpg = try encodeJpeg(gpa, &b, .{});
+        defer gpa.free(jpg);
+        const want: [3]u16 = if (dpi < 0.5) .{ 0, 1, 1 } else .{ 1, 1, 1 };
+        try std.testing.expectEqual(want[0], jpg[13]);
+        try std.testing.expectEqual(want[1], std.mem.readInt(u16, jpg[14..16], .big));
+        try std.testing.expectEqual(want[2], std.mem.readInt(u16, jpg[16..18], .big));
+    }
+}
+
+test "initEncoders can run more than once" {
+    initEncoders(std.testing.allocator);
+    initEncoders(std.testing.allocator);
+}
+
+test "webp keeps alpha, lossless at quality 100" {
+    const c = @import("c.zig");
+    if (!c.has_webp_encoder) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    var b = try Bitmap.init(gpa, 0, 0, 32, 16);
+    defer b.deinit(gpa);
+    for (0..16) |yy| for (0..16) |xx| {
+        b.px[(yy * 32 + xx) * 4 ..][0..4].* = .{ 0, 65535, 0, 65535 };
+    };
+    for ([_]u8{ 80, 100 }) |q| {
+        const webp = try encodeWebp(gpa, &b, .{ .quality = q });
+        defer gpa.free(webp);
+        try std.testing.expectEqualStrings("RIFF", webp[0..4]);
+        try std.testing.expectEqualStrings("WEBP", webp[8..12]);
+        var sw: ?*c.simplewebp = null;
+        try std.testing.expectEqual(@as(c_int, 0), c.simplewebp_load_from_memory(webp.ptr, webp.len, null, &sw));
+        defer c.simplewebp_unload(sw.?);
+        var w: usize = 0;
+        var h: usize = 0;
+        c.simplewebp_get_dimensions(sw.?, &w, &h);
+        try std.testing.expectEqual(@as(usize, 32), w);
+        try std.testing.expectEqual(@as(usize, 16), h);
+        const px = try gpa.alloc(u8, w * h * 4);
+        defer gpa.free(px);
+        try std.testing.expectEqual(@as(c_int, 0), c.simplewebp_decode(sw.?, px.ptr, null));
+        const green = px[(8 * 32 + 4) * 4 ..][0..4];
+        const clear = px[(8 * 32 + 28) * 4 ..][0..4];
+        if (q == 100) {
+            try std.testing.expectEqual([4]u8{ 0, 255, 0, 255 }, green.*);
+        } else {
+            try std.testing.expect(green[1] > 240 and green[0] < 16 and green[2] < 16 and green[3] == 255);
+        }
+        try std.testing.expectEqual(@as(u8, 0), clear[3]);
+    }
+    // Over a background the result is opaque.
+    const flat = try encodeWebpRgba8(gpa, 1, 1, &.{ 0, 0, 0, 0 }, .{ .quality = 100, .background = Color.black });
+    defer gpa.free(flat);
+    var sw: ?*c.simplewebp = null;
+    try std.testing.expectEqual(@as(c_int, 0), c.simplewebp_load_from_memory(flat.ptr, flat.len, null, &sw));
+    defer c.simplewebp_unload(sw.?);
+    var px: [4]u8 = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.simplewebp_decode(sw.?, &px, null));
+    try std.testing.expectEqual([4]u8{ 0, 0, 0, 255 }, px);
+    var big = try Bitmap.init(gpa, 0, 0, 16384, 1);
+    defer big.deinit(gpa);
+    try std.testing.expectError(error.TooLarge, encodeWebp(gpa, &big, .{}));
+}
+
 /// Cards tiled left to right, top to bottom on one image, e.g. a deck sheet
 /// for a tabletop simulator. 8-bit straight RGBA, so a large sheet takes
 /// half the memory of a bitmap; empty cells stay transparent.
@@ -1232,10 +1631,20 @@ pub const Sheet = struct {
         return encodePngRgba8(gpa, s.w, s.h, s.px, s.dpi);
     }
 
-    /// The name of sheet `n` (from 1) of a set: `<set>.png` when the set
-    /// fits one sheet, `<set>-<n>.png` when it takes `many`.
-    pub fn fileName(arena: Allocator, set: []const u8, n: usize, many: bool) Allocator.Error![]u8 {
-        return if (many) std.fmt.allocPrint(arena, "{s}-{d}.png", .{ set, n }) else std.fmt.allocPrint(arena, "{s}.png", .{set});
+    /// The sheet as a PNG, JPEG or WebP file; `o` is for JPEG and WebP.
+    pub fn encode(s: *const Sheet, gpa: Allocator, format: FileFormat, o: LossyOptions) ![]u8 {
+        return switch (format) {
+            .png => s.encodePng(gpa),
+            .jpg => encodeJpegRgba8(gpa, s.w, s.h, s.px, s.dpi, o),
+            .webp => encodeWebpRgba8(gpa, s.w, s.h, s.px, o),
+        };
+    }
+
+    /// The name of sheet `n` (from 1) of a set: `<set>.<ext>` when the set
+    /// fits one sheet, `<set>-<n>.<ext>` when it takes `many`.
+    pub fn fileName(arena: Allocator, set: []const u8, n: usize, many: bool, format: FileFormat) Allocator.Error![]u8 {
+        const ext = format.extension();
+        return if (many) std.fmt.allocPrint(arena, "{s}-{d}.{s}", .{ set, n, ext }) else std.fmt.allocPrint(arena, "{s}.{s}", .{ set, ext });
     }
 
     /// Columns and rows of a sheet: 1 to 100 each.

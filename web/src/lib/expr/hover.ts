@@ -21,7 +21,12 @@ import {
 	type Tooltip,
 	ViewPlugin,
 } from "@codemirror/view";
-import type { CompletionContext, GotoTarget } from "../builder/complete";
+import {
+	type CompletionContext,
+	type GotoTarget,
+	itemTypeOf,
+	listNamed,
+} from "../builder/complete.ts";
 import {
 	BUILTINS,
 	CONSTANTS,
@@ -31,10 +36,10 @@ import {
 	layerFields,
 	lookupType,
 	typeLabel,
-} from "./catalog";
-import { HEX_COLOR } from "../hexcolor";
-import { info, signatureNode } from "./completion";
-import { exprAt, inString } from "./scan";
+} from "./catalog.ts";
+import { HEX_COLOR } from "../hexcolor.ts";
+import { constLabel, info, signatureNode } from "./completion.ts";
+import { exprAt, inString } from "./scan.ts";
 
 /** The dotted name under a position: `parts[index]` is the part at it. */
 export type NameRef = {
@@ -280,13 +285,43 @@ export function describe(
 	}
 
 	const c = ctx.consts?.find((x) => x.name === head);
-	if (c)
+	if (c) {
+		const target: GotoTarget = { kind: "const", name: c.name };
+		const list = c.type === "list" ? listNamed(ctx, c.name) : null;
+		if (list && ref.index === 1) {
+			const look = list.bare
+				? { type: itemTypeOf(list), field: undefined }
+				: lookupType(list.item);
+			return {
+				head: `${c.name}.${sub[0]}: ${look.type}`,
+				body: list.bare
+					? `The ${c.name} item '${sub[0]}'.`
+					: `The ${c.name} item whose ${keyField(list.item) ?? "key"} is '${sub[0]}'${look.field ? `; gives its ${look.field}` : ""}.`,
+				warn:
+					list.keys && !list.keys.includes(sub[0])
+						? `${c.name} has no item '${sub[0]}'.`
+						: undefined,
+				target,
+			};
+		}
+		if (list && ref.index === 2 && !list.bare && list.item[sub[1]])
+			return {
+				head: `${c.name}.${sub[0]}.${sub[1]}: ${list.item[sub[1]]}`,
+				body: `Field of the ${c.name} item '${sub[0]}'.`,
+				target,
+			};
+		const t = constLabel(c);
 		return {
-			head: `${c.name}: constant`,
-			body: "A design constant.",
-			extra: c.expr !== undefined ? `= ${c.expr}` : undefined,
-			target: { kind: "const", name: c.name },
+			head: `${c.name}: ${t ?? "constant"}`,
+			body: c.note || "A design constant.",
+			extra: c.type
+				? c.summary
+				: c.expr !== undefined
+					? `= ${c.expr}`
+					: undefined,
+			target,
 		};
+	}
 
 	const own = ctx.functions?.find((x) => x.name === head);
 	if (own) return designFunction(own);
