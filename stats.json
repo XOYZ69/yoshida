@@ -1,40 +1,134 @@
 {
 	"version": 1,
 	"repo": "XOYZ69/yoshida",
-	"generated_at": "2026-12-10T17:51:33.187Z",
+	"generated_at": "2026-12-11T19:09:06.533Z",
 	"now": {
 		"stars": 1,
 		"forks": 0,
 		"watchers": 1,
 		"contributors": 3,
-		"releases": 11,
-		"downloads": 78,
+		"releases": 13,
+		"downloads": 88,
 		"downloads_by": {
 			"kinds": {
-				"bundle": 78
+				"bundle": 84,
+				"desktop": 4
 			},
-			"systems": {},
+			"systems": {
+				"linux": 3,
+				"windows": 1
+			},
 			"formats": {
-				"zip": 78
+				"zip": 84,
+				"rpm": 1,
+				"appimage": 1,
+				"deb": 1,
+				"exe": 1
 			}
 		},
 		"latest_release": {
-			"tag": "v0.9.0",
-			"published_at": "2026-11-23T07:22:53Z",
-			"url": "https://github.com/XOYZ69/yoshida/releases/tag/v0.9.0"
+			"tag": "v0.10.1",
+			"published_at": "2026-12-11T16:21:39Z",
+			"url": "https://github.com/XOYZ69/yoshida/releases/tag/v0.10.1"
 		}
 	},
 	"releases": [
+		{
+			"tag": "v0.10.1",
+			"published_at": "2026-12-11T16:21:39Z",
+			"prerelease": false,
+			"url": "https://github.com/XOYZ69/yoshida/releases/tag/v0.10.1",
+			"downloads": 1,
+			"assets": [
+				{
+					"name": "yoshida-0.10.1.zip",
+					"downloads": 1,
+					"kind": "bundle",
+					"format": "zip"
+				},
+				{
+					"name": "yoshida-beta-0.10.1-1.x86_64.rpm",
+					"downloads": 0,
+					"kind": "desktop",
+					"format": "rpm",
+					"system": "linux"
+				},
+				{
+					"name": "yoshida-beta_0.10.1_amd64.AppImage",
+					"downloads": 0,
+					"kind": "desktop",
+					"format": "appimage",
+					"system": "linux"
+				},
+				{
+					"name": "yoshida-beta_0.10.1_amd64.deb",
+					"downloads": 0,
+					"kind": "desktop",
+					"format": "deb",
+					"system": "linux"
+				},
+				{
+					"name": "yoshida-beta_0.10.1_x64-setup.exe",
+					"downloads": 0,
+					"kind": "desktop",
+					"format": "exe",
+					"system": "windows"
+				}
+			]
+		},
+		{
+			"tag": "v0.10.0",
+			"published_at": "2026-12-11T11:34:36Z",
+			"prerelease": false,
+			"url": "https://github.com/XOYZ69/yoshida/releases/tag/v0.10.0",
+			"downloads": 8,
+			"assets": [
+				{
+					"name": "yoshida-0.10.0.zip",
+					"downloads": 4,
+					"kind": "bundle",
+					"format": "zip"
+				},
+				{
+					"name": "yoshida-beta-0.10.0-1.x86_64.rpm",
+					"downloads": 1,
+					"kind": "desktop",
+					"format": "rpm",
+					"system": "linux"
+				},
+				{
+					"name": "yoshida-beta_0.10.0_amd64.AppImage",
+					"downloads": 1,
+					"kind": "desktop",
+					"format": "appimage",
+					"system": "linux"
+				},
+				{
+					"name": "yoshida-beta_0.10.0_amd64.deb",
+					"downloads": 1,
+					"kind": "desktop",
+					"format": "deb",
+					"system": "linux"
+				},
+				{
+					"name": "yoshida-beta_0.10.0_x64-setup.exe",
+					"downloads": 1,
+					"kind": "desktop",
+					"format": "exe",
+					"system": "windows"
+				}
+			]
+		},
 		{
 			"tag": "v0.9.0",
 			"published_at": "2026-11-23T07:22:53Z",
 			"prerelease": false,
 			"url": "https://github.com/XOYZ69/yoshida/releases/tag/v0.9.0",
-			"downloads": 31,
+			"downloads": 32,
 			"assets": [
 				{
 					"name": "yoshida-0.9.0.zip",
-					"downloads": 31,
+					"downloads": 32,
 					"kind": "bundle",
 					"format": "zip"
 				}
@@ -402,6 +496,20 @@
 				"bundle": 78
 			},
 			"systems": {}
+		},
+		{
+			"date": "2026-12-11",
+			"stars": 1,
+			"forks": 0,
+			"downloads": 88,
+			"kinds": {
+				"bundle": 84,
+				"desktop": 4
+			},
+			"systems": {
+				"linux": 3,
+				"windows": 1
+			}
 		}
 	],
 	"traffic": [
@@ -670,6 +778,13 @@
 			"visitors": 1,
 			"clones": 20,
 			"cloners": 11
+		},
+		{
+			"date": "2026-12-09",
+			"views": 0,
+			"visitors": 0,
+			"clones": 16,
+			"cloners": 10
 		}
 	]
 }
