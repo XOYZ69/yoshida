@@ -5,7 +5,7 @@
 # Rust; makepkg does not check for Zig.
 
 pkgname=yoshida-desktop
-pkgver=0.9.0 # set by pkgver() from web/package.json
+pkgver=0.10.0 # kept by scripts/version.mjs; pkgver() reads web/package.json
 pkgrel=1
 pkgdesc='Card maker with a native window, folders on disk and a built-in renderer'
 arch=('x86_64' 'aarch64')
