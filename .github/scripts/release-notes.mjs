@@ -2,8 +2,10 @@
 // Release notes. GitHub finds the merged PRs between two tags; this script
 // sorts them into the sections of .github/release.yml by their conventional
 // title ("feat(web): add a ruler"), falling back to labels, and writes one
-// readable line per PR. A "Highlights" section comes from the ```release-note
-// blocks in PR bodies, and an optional intro from .github/release-intro/<version>.md.
+// readable line per PR. A PR body with a "## Release notes" section of bullets
+// gets those bullets instead of its title line (see noteLines). A "Highlights"
+// section comes from the ```release-note blocks in PR bodies, and an optional
+// intro from .github/release-intro/<version>.md.
 //
 //   release-notes.mjs title      check the title of PR $PR_NUMBER and set its type label
 //   release-notes.mjs preview    comment on PR $PR_NUMBER with the notes it will produce
@@ -71,6 +73,28 @@ function releaseNote(body) {
 	return !text || /^none$/i.test(text) ? null : text;
 }
 
+// The bullets of an optional "## Release notes" section in a PR body, up to
+// the next heading. Comments and code blocks are ignored, and indented lines
+// continue the bullet above. A PR with such a section is listed with these
+// lines instead of its title: handy for a merge of dev into master, or any PR
+// that does several things. Empty when there is no section.
+export function noteLines(body) {
+	const text = (body || '').replace(/\r/g, '').replace(/<!--[\s\S]*?-->/g, '');
+	const m = /^#{2,3}[ \t]*release notes[ \t]*:?[ \t]*$/im.exec(text);
+	if (!m) return [];
+	const lines = [];
+	let fence = false;
+	for (const raw of text.slice(m.index + m[0].length).split('\n')) {
+		if (/^\s*(```|~~~)/.test(raw)) fence = !fence;
+		else if (fence) continue;
+		else if (/^#{1,6}\s/.test(raw)) break;
+		else if (/^ ?[-*+]\s+\S/.test(raw)) lines.push(raw.replace(/^ ?[-*+]\s+/, '').trim());
+		else if (/^\s{2,}\S/.test(raw) && lines.length && !/^\s*[-*+]\s/.test(raw))
+			lines[lines.length - 1] += ' ' + raw.trim();
+	}
+	return lines;
+}
+
 // Conventional commit types and the label each one stands for. The label
 // decides the section through .github/release.yml.
 export const TYPES = {
@@ -132,13 +156,27 @@ function linkify(s) {
 
 const upperFirst = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
-// One line per PR: "- **web:** Add a ruler ([#41](url) by [@user](url))".
-function line(pr) {
-	const t = parseTitle(pr.title);
-	const scope = t?.scope ? `**${esc(t.scope)}:** ` : '';
-	const text = upperFirst(esc(t ? t.desc : pr.title));
+// The entries a PR adds to the notes: one per line of its "## Release notes"
+// section, or one for its title. A line with its own conventional prefix
+// ("fix(web): ...") is sorted by that prefix alone; any other line goes where
+// the PR's title and labels put it.
+export function entries(pr) {
+	const labels = pr.labels.map((l) => l.name ?? l);
+	const notes = noteLines(pr.body);
+	if (!notes.length) return [{ pr, title: pr.title, labels, text: pr.title }];
+	return notes.map((n) =>
+		parseTitle(n)?.legacy === false ? { pr, title: n, labels: [], text: n } : { pr, title: pr.title, labels, text: n },
+	);
+}
+
+// One line per entry: "- **web:** Add a ruler ([#41](url) by [@user](url))".
+export function line({ pr, text }) {
+	const t = parseTitle(text);
+	const own = t && !t.legacy;
+	const scope = own && t.scope ? `**${esc(t.scope)}:** ` : '';
+	const desc = upperFirst(esc(own ? t.desc : t && text === pr.title ? t.desc : text));
 	const who = pr.user.login;
-	return `- ${scope}${text} ([#${pr.number}](${pr.html_url}) by [@${who}](https://github.com/${who}))`;
+	return `- ${scope}${desc} ([#${pr.number}](${pr.html_url}) by [@${who}](https://github.com/${who}))`;
 }
 
 // --- notes -----------------------------------------------------------------------
@@ -195,9 +233,10 @@ async function collect(cfg, generatedBody, extra = []) {
 		.filter((pr) => !pr.labels.some((l) => cfg.exclude.includes(l.name)))
 		.sort((a, b) => a.number - b.number);
 
+	const all = kept.flatMap(entries);
 	const sections = [];
 	for (const c of cfg.categories) {
-		const lines = kept.filter((pr) => category(cfg, pr.title, pr.labels.map((l) => l.name)) === c).map(line);
+		const lines = all.filter((e) => category(cfg, e.title, e.labels) === c).map(line);
 		if (lines.length) sections.push({ title: c.title, lines });
 	}
 	const items = [];
@@ -249,6 +288,9 @@ async function preview() {
 	if (excluded) hints.push(`Left out of the notes because of the \`${excluded}\` label.`);
 	else if (!t) hints.push(`The title has no type, so this is listed under "Other changes". ${TITLE_HELP}`);
 	else if (t.legacy) hints.push(`Branch-style title, sorted by its prefix this time. ${TITLE_HELP}`);
+	const own = noteLines(pr.body).length;
+	if (!excluded && own)
+		hints.push(`Listed with the ${own} line${own === 1 ? '' : 's'} of its \`## Release notes\` section instead of the title.`);
 	if (!excluded && !releaseNote(pr.body))
 		hints.push('No release note: only the list entry appears. Add text in the `release-note` block for a Highlights line.');
 
