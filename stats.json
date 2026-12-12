@@ -1,17 +1,17 @@
 {
 	"version": 1,
 	"repo": "XOYZ69/yoshida",
-	"generated_at": "2026-12-11T19:09:06.533Z",
+	"generated_at": "2026-12-12T17:52:11.378Z",
 	"now": {
 		"stars": 1,
 		"forks": 0,
 		"watchers": 1,
 		"contributors": 3,
 		"releases": 13,
-		"downloads": 88,
+		"downloads": 90,
 		"downloads_by": {
 			"kinds": {
-				"bundle": 84,
+				"bundle": 86,
 				"desktop": 4
 			},
 			"systems": {
@@ -19,7 +19,7 @@
 				"windows": 1
 			},
 			"formats": {
-				"zip": 84,
+				"zip": 86,
 				"rpm": 1,
 				"appimage": 1,
 				"deb": 1,
@@ -81,11 +81,11 @@
 			"published_at": "2026-12-11T11:34:36Z",
 			"prerelease": false,
 			"url": "https://github.com/XOYZ69/yoshida/releases/tag/v0.10.0",
-			"downloads": 8,
+			"downloads": 9,
 			"assets": [
 				{
 					"name": "yoshida-0.10.0.zip",
-					"downloads": 4,
+					"downloads": 5,
 					"kind": "bundle",
 					"format": "zip"
 				},
@@ -124,11 +124,11 @@
 			"published_at": "2026-11-23T07:22:53Z",
 			"prerelease": false,
 			"url": "https://github.com/XOYZ69/yoshida/releases/tag/v0.9.0",
-			"downloads": 32,
+			"downloads": 33,
 			"assets": [
 				{
 					"name": "yoshida-0.9.0.zip",
-					"downloads": 32,
+					"downloads": 33,
 					"kind": "bundle",
 					"format": "zip"
 				}
@@ -510,6 +510,20 @@
 				"linux": 3,
 				"windows": 1
 			}
+		},
+		{
+			"date": "2026-12-12",
+			"stars": 1,
+			"forks": 0,
+			"downloads": 90,
+			"kinds": {
+				"bundle": 86,
+				"desktop": 4
+			},
+			"systems": {
+				"linux": 3,
+				"windows": 1
+			}
 		}
 	],
 	"traffic": [
@@ -785,6 +799,20 @@
 			"visitors": 0,
 			"clones": 16,
 			"cloners": 10
+		},
+		{
+			"date": "2026-12-10",
+			"views": 1,
+			"visitors": 1,
+			"clones": 13,
+			"cloners": 5
+		},
+		{
+			"date": "2026-12-11",
+			"views": 1,
+			"visitors": 1,
+			"clones": 227,
+			"cloners": 26
 		}
 	]
 }
