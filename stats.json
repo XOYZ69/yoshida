@@ -1,17 +1,17 @@
 {
 	"version": 1,
 	"repo": "XOYZ69/yoshida",
-	"generated_at": "2026-12-13T17:11:11.710Z",
+	"generated_at": "2026-12-14T18:45:29.518Z",
 	"now": {
 		"stars": 1,
 		"forks": 0,
 		"watchers": 1,
 		"contributors": 3,
 		"releases": 13,
-		"downloads": 91,
+		"downloads": 98,
 		"downloads_by": {
 			"kinds": {
-				"bundle": 87,
+				"bundle": 94,
 				"desktop": 4
 			},
 			"systems": {
@@ -19,7 +19,7 @@
 				"windows": 1
 			},
 			"formats": {
-				"zip": 87,
+				"zip": 94,
 				"rpm": 1,
 				"appimage": 1,
 				"deb": 1,
@@ -38,11 +38,11 @@
 			"published_at": "2026-12-11T16:21:39Z",
 			"prerelease": false,
 			"url": "https://github.com/XOYZ69/yoshida/releases/tag/v0.10.1",
-			"downloads": 1,
+			"downloads": 4,
 			"assets": [
 				{
 					"name": "yoshida-0.10.1.zip",
-					"downloads": 1,
+					"downloads": 4,
 					"kind": "bundle",
 					"format": "zip"
 				},
@@ -81,11 +81,11 @@
 			"published_at": "2026-12-11T11:34:36Z",
 			"prerelease": false,
 			"url": "https://github.com/XOYZ69/yoshida/releases/tag/v0.10.0",
-			"downloads": 9,
+			"downloads": 12,
 			"assets": [
 				{
 					"name": "yoshida-0.10.0.zip",
-					"downloads": 5,
+					"downloads": 8,
 					"kind": "bundle",
 					"format": "zip"
 				},
@@ -124,11 +124,11 @@
 			"published_at": "2026-11-23T07:22:53Z",
 			"prerelease": false,
 			"url": "https://github.com/XOYZ69/yoshida/releases/tag/v0.9.0",
-			"downloads": 34,
+			"downloads": 35,
 			"assets": [
 				{
 					"name": "yoshida-0.9.0.zip",
-					"downloads": 34,
+					"downloads": 35,
 					"kind": "bundle",
 					"format": "zip"
 				}
@@ -538,6 +538,20 @@
 				"linux": 3,
 				"windows": 1
 			}
+		},
+		{
+			"date": "2026-12-14",
+			"stars": 1,
+			"forks": 0,
+			"downloads": 98,
+			"kinds": {
+				"bundle": 94,
+				"desktop": 4
+			},
+			"systems": {
+				"linux": 3,
+				"windows": 1
+			}
 		}
 	],
 	"traffic": [
@@ -827,6 +841,20 @@
 			"visitors": 1,
 			"clones": 227,
 			"cloners": 26
+		},
+		{
+			"date": "2026-12-12",
+			"views": 0,
+			"visitors": 0,
+			"clones": 42,
+			"cloners": 16
+		},
+		{
+			"date": "2026-12-13",
+			"views": 1,
+			"visitors": 1,
+			"clones": 36,
+			"cloners": 17
 		}
 	]
 }
