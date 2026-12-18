@@ -957,6 +957,14 @@ const RepeatGrid = struct {
 
 const Local = struct { name: []const u8, value: Value };
 
+/// A constant that reads layers, kept for one layer (`Ctx.const_memo`).
+const ConstMemo = struct {
+    gen: u64 = 0,
+    current: ?usize = null,
+    value: Value = .{ .number = 0 },
+    valid: bool = false,
+};
+
 /// A group's coordinate frame: its `translate`, and for a repeated group the
 /// loop names of the iteration being evaluated.
 const Frame = struct {
@@ -1019,6 +1027,11 @@ const Ctx = struct {
     counts: []u32 = &.{},
     /// Design constants, evaluated once per card.
     consts: []?Value = &.{},
+    /// Constants that read layers: the value for the layer being evaluated,
+    /// kept while nothing evaluated has changed (see `touch`).
+    const_memo: []ConstMemo = &.{},
+    /// Counts changes to evaluated layers, frames and flows.
+    gen: u64 = 0,
     /// Groups: the current frame (a repeated group only has one while one of
     /// its iterations is evaluated or drawn).
     frames: []?Frame = &.{},
@@ -1306,6 +1319,7 @@ const Ctx = struct {
         const g = &ctx.d.layers[gi];
         if (g.repeat != null) return error.Failed;
         if (g.translate == null and g.args.len == 0) {
+            ctx.touch();
             ctx.frames[gi] = .{};
             return .{};
         }
@@ -1321,6 +1335,7 @@ const Ctx = struct {
         var fr: Frame = .{};
         if (g.translate) |t| fr.translate = try ctx.evalTranslate(gi, t, outer);
         if (g.args.len > 0) fr.args = try ctx.evalArgs(gi, outer);
+        ctx.touch();
         ctx.frames[gi] = fr;
         return fr;
     }
@@ -1505,6 +1520,7 @@ const Ctx = struct {
         if (flow.direction == .grid) {
             try ctx.placeGrid(items.items, grid, at, alignment, cross);
             ctx.resetGroup(gi);
+            ctx.touch();
             ctx.flows[gi] = out;
             return out;
         }
@@ -1523,6 +1539,7 @@ const Ctx = struct {
         }
         // The children are evaluated again, in their places.
         ctx.resetGroup(gi);
+        ctx.touch();
         ctx.flows[gi] = out;
         return out;
     }
@@ -1645,6 +1662,7 @@ const Ctx = struct {
     }
 
     fn restoreGroup(ctx: *Ctx, gi: usize, s: *const Saved) void {
+        ctx.touch();
         const a = gi + 1;
         ctx.frames[gi] = s.frame;
         @memcpy(ctx.states[a..][0..s.states.len], s.states);
@@ -1659,7 +1677,12 @@ const Ctx = struct {
     }
 
     /// Forgets what was evaluated inside group `gi`.
+    fn touch(ctx: *Ctx) void {
+        ctx.gen +%= 1;
+    }
+
     fn resetGroup(ctx: *Ctx, gi: usize) void {
+        ctx.touch();
         const a = gi + 1;
         const b = ctx.d.layers[gi].end;
         @memset(ctx.states[a..b], .todo);
@@ -1672,12 +1695,14 @@ const Ctx = struct {
 
     /// Makes iteration `k` of repeated group `gi` the current one.
     fn enterIteration(ctx: *Ctx, gi: usize, k: usize) void {
+        ctx.touch();
         ctx.frames[gi] = ctx.group_iters[gi].?[k];
         ctx.flows[gi] = null;
         ctx.resetGroup(gi);
     }
 
     fn leaveIteration(ctx: *Ctx, gi: usize) void {
+        ctx.touch();
         ctx.frames[gi] = null;
         ctx.flows[gi] = null;
         ctx.resetGroup(gi);
@@ -1688,6 +1713,11 @@ const Ctx = struct {
         const k = &ctx.d.consts[index];
         if (k.value) |v| return v;
         if (!k.reads_layers) if (ctx.consts[index]) |v| return v;
+        if (k.reads_layers) {
+            const m = ctx.const_memo[index];
+            if (m.gen == ctx.gen and m.current == ctx.current and m.valid) return m.value;
+        }
+        const gen0 = ctx.gen;
         const saved = ctx.locals;
         ctx.locals = &.{};
         defer ctx.locals = saved;
@@ -1697,6 +1727,8 @@ const Ctx = struct {
             error.Failed => return error.Eval,
         };
         if (!k.reads_layers) ctx.consts[index] = v;
+        // Only when the evaluation changed nothing it could have read.
+        if (k.reads_layers and ctx.gen == gen0) ctx.const_memo[index] = .{ .gen = gen0, .current = ctx.current, .value = v, .valid = true };
         return v;
     }
 
@@ -1796,6 +1828,7 @@ const Ctx = struct {
         try ctx.ensureFlows(li);
         if (ctx.states[li] == .done) return &ctx.resolved[li];
         const outer = try ctx.outerLocals(li);
+        ctx.touch();
         ctx.states[li] = .busy;
         const saved_locals = ctx.locals;
         const saved_current = ctx.current;
@@ -1806,9 +1839,11 @@ const Ctx = struct {
             ctx.current = saved_current;
         }
         ctx.evalLayer(&ctx.d.layers[li], &ctx.resolved[li]) catch |e| {
+            ctx.touch();
             ctx.states[li] = .failed;
             return e;
         };
+        ctx.touch();
         ctx.states[li] = .done;
         return &ctx.resolved[li];
     }
@@ -2595,11 +2630,14 @@ const Ctx = struct {
             },
             else => {},
         }
+        ctx.touch();
         ctx.states[li] = .busy;
         const out = ctx.evalRepeat(li) catch |e| {
+            ctx.touch();
             ctx.states[li] = .failed;
             return e;
         };
+        ctx.touch();
         ctx.states[li] = .done;
         ctx.instances[li] = out;
         return out;
@@ -4191,6 +4229,7 @@ pub fn renderCard(gpa: Allocator, assets: *Assets, set: *const project.Set, inde
         .instances = instances,
         .counts = try arena.alloc(u32, d.layers.len),
         .consts = try arena.alloc(?Value, d.consts.len),
+        .const_memo = try arena.alloc(ConstMemo, d.consts.len),
         .frames = try arena.alloc(?Frame, d.layers.len),
         .frame_busy = try arena.alloc(bool, d.layers.len),
         .group_iters = try arena.alloc(?[]Frame, d.layers.len),
@@ -4201,6 +4240,7 @@ pub fn renderCard(gpa: Allocator, assets: *Assets, set: *const project.Set, inde
     };
     @memset(ctx.counts, 0);
     @memset(ctx.consts, null);
+    @memset(ctx.const_memo, .{});
     @memset(ctx.frames, null);
     @memset(ctx.frame_busy, false);
     @memset(ctx.group_iters, null);

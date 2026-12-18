@@ -171,6 +171,41 @@ fn sheetFreeCell(capacity: usize) ?usize {
     return if (i < capacity) i else null;
 }
 
+/// The project loaded from the files now in the file system. Loading checks
+/// every design of the project, which costs far more than drawing one small
+/// card, so it is kept until a file changes (`dropProject`).
+const Loaded = struct {
+    arena: std.heap.ArenaAllocator,
+    project: y.project.Project,
+    diags: y.diag.List,
+};
+var loaded: ?*Loaded = null;
+
+fn dropProject() void {
+    const l = loaded orelse return;
+    loaded = null;
+    var arena = l.arena;
+    arena.deinit();
+    gpa.destroy(l);
+}
+
+/// The project of the files now in the file system. Its problems are added
+/// to `diags`, the list of the request, which may collect more.
+fn loadProject(diags: *y.diag.List) !y.project.Project {
+    if (loaded == null) {
+        const l = try gpa.create(Loaded);
+        errdefer gpa.destroy(l);
+        l.arena = std.heap.ArenaAllocator.init(gpa);
+        errdefer l.arena.deinit();
+        const a = l.arena.allocator();
+        l.diags = y.diag.List.init(a);
+        l.project = try y.project.load(a, fs.vfs(), &l.diags);
+        loaded = l;
+    }
+    try diags.items.appendSlice(diags.arena, loaded.?.diags.items.items);
+    return loaded.?.project;
+}
+
 fn getAssets() *y.render.Assets {
     if (assets == null) assets = y.render.Assets.init(gpa, fs.vfs());
     return &assets.?;
@@ -187,6 +222,7 @@ export fn free(ptr: [*]u8, len: usize) void {
 
 export fn vfs_put(path_ptr: [*]const u8, path_len: usize, data_ptr: [*]const u8, data_len: usize) i32 {
     const path = path_ptr[0..path_len];
+    dropProject();
     fs.put(path, data_ptr[0..data_len]) catch return -1;
     if (assets) |*a| a.invalidate(path);
     return 0;
@@ -194,11 +230,13 @@ export fn vfs_put(path_ptr: [*]const u8, path_len: usize, data_ptr: [*]const u8,
 
 export fn vfs_remove(path_ptr: [*]const u8, path_len: usize) void {
     const path = path_ptr[0..path_len];
+    dropProject();
     fs.remove(path);
     if (assets) |*a| a.invalidate(path);
 }
 
 export fn vfs_clear() void {
+    dropProject();
     fs.clear();
     if (assets) |*a| {
         a.deinit();
@@ -367,6 +405,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
     // A number sets a limit, null removes it, a missing or other value keeps
     // it. Answers with the limits now in force.
     if (std.mem.eql(u8, op, "limits")) {
+        dropProject();
         if (req.get("limits")) |given| if (given.data == .object) {
             for (y.limits.settings) |setting| {
                 const v = given.get(setting.key) orelse continue;
@@ -388,7 +427,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
     }
 
     var diags = y.diag.List.init(arena);
-    const proj = try y.project.load(arena, fs.vfs(), &diags);
+    const proj = try loadProject(&diags);
 
     if (std.mem.eql(u8, op, "check")) {
         try w.writeAll("{\"diagnostics\":");
