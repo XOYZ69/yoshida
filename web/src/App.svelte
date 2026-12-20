@@ -442,6 +442,10 @@
 	);
 	let locked = $state.raw(new Set<string>());
 	let image = $state.raw<ImageData | null>(null);
+	/** Counts design picks, so a pick still waiting for its frame yields to a newer one. */
+	let pickId = 0;
+	/** The design just picked, shown in the picker until the editor has switched to it. */
+	let pickedName = $state<string | null>(null);
 	/** Canvas size of the last render (the image is smaller for a proxy render). */
 	let imageSize = $state.raw<{ w: number; h: number } | null>(null);
 	let layout = $state.raw<Placed[]>([]);
@@ -2354,6 +2358,15 @@
 			// Keep the last good picture (dimmed) so the canvas does not jump away
 			// while a field is being typed.
 			lastRender = null;
+			if (editingComponent) {
+				// Not errors: the component uses names that only the design
+				// including it has, and no design includes it.
+				image = null;
+				stale = false;
+				status =
+					"This component uses names of the design that includes it, and no design includes it. Add params to edit it on its own.";
+				return;
+			}
 			stale = !!image;
 			status = "Fix the errors to see the preview.";
 			return;
@@ -3124,6 +3137,8 @@
 	 * it opens, with the including group selected.
 	 */
 	async function openComponent(path: string) {
+		pickId++;
+		pickedName = null;
 		const info = componentInfos.find((c) => c.path === path);
 		mode = "build";
 		if (info && !info.ok) {
@@ -5520,7 +5535,7 @@
 {#snippet previewBar()}
 	<span class="pick">
 		<Select
-			value={setName}
+			value={pickedName ?? setName}
 			caption="Design"
 			label="Design file"
 			title="The design (card layout) being edited, with its card set"
@@ -5579,11 +5594,19 @@
 					openComponent(v.slice("component:".length));
 					return;
 				}
-				// Show the chip before the editor swaps its content (that takes
-				// a moment on a big project): wait for one painted frame.
+				// Show the pick and the chip before the editor swaps its content
+				// (that takes a moment on a big project): wait for one painted
+				// frame. A later pick, of a design or a component, wins.
+				const id = ++pickId;
+				pickedName = v;
 				drawing++;
 				requestAnimationFrame(() =>
 					setTimeout(() => {
+						if (id !== pickId) {
+							drawing--;
+							return;
+						}
+						pickedName = null;
 						setName = v;
 						cardIndex = 0;
 						selectedLayers = [];
