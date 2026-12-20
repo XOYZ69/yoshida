@@ -357,6 +357,12 @@ function finish() {
   /* --row is the row's (opaque) background; the tools that float over the
      end of the name use it too. A colour tag is mixed into it faintly, so
      it does not compete with the icon colours. */
+  /* A design can have hundreds of rows: the browser skips layout and paint
+     of the ones out of view (about one row of 24px plus its borders). */
+  li[role='treeitem'] {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 28px;
+  }
   li {
     --row: var(--bg);
     background: var(--row);

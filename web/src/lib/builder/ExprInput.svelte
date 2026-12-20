@@ -375,12 +375,26 @@ onMount(() => {
 		ready = true;
 	};
 	buildNow = build;
-	const r = host?.getBoundingClientRect();
-	const onScreen = !!r && r.bottom > 0 && r.top < window.innerHeight;
-	const cancel = onScreen ? (build(), () => {}) : whenIdle(build);
+	// In view (the observer sees scroll areas too): build at once. The rest
+	// wait a little, then go through the idle queue.
+	const seen = new IntersectionObserver(
+		(entries) => {
+			if (!entries.some((e) => e.isIntersecting)) return;
+			seen.disconnect();
+			build();
+		},
+		{ rootMargin: "200px" },
+	);
+	if (host) seen.observe(host);
+	let cancelIdle = () => {};
+	const later = setTimeout(() => {
+		cancelIdle = whenIdle(build);
+	}, 600);
 	return () => {
 		buildNow = null;
-		cancel();
+		seen.disconnect();
+		clearTimeout(later);
+		cancelIdle();
 		view?.destroy();
 		view = null;
 	};
