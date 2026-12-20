@@ -100,13 +100,6 @@ function parse(text: string): Record<string, unknown> | null {
 	}
 }
 
-/** The files a design or component names in `import`. */
-function importsOf(text: string): string[] {
-	if (!text.includes('"import"')) return [];
-	const v = parse(text)?.import;
-	return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-}
-
 /**
  * The design inputs of a set's cards: the design file plus the component
  * files it includes (also through other components), the definitions files
@@ -120,33 +113,80 @@ export function designFingerprint(
 	files: ReadonlyMap<string, Uint8Array>,
 	designPath: string,
 ): DesignInputs {
-	const dec = new TextDecoder();
+	// The editor asks for every set on each change of the files or the check
+	// result, and sets share components. A result stays valid while each file
+	// it read is the very same bytes (or still missing), so most calls are
+	// a handful of map lookups.
+	const hit = fingerprints.get(designPath);
+	if (hit && hit.deps.every(([p, b]) => files.get(p) === b)) return hit.out;
 	const seen = new Set<string>();
+	const deps: [string, Uint8Array | undefined][] = [];
 	const parts: string[] = [];
 	let usesId = false;
+	const read = (path: string) => {
+		const bytes = files.get(path);
+		deps.push([path, bytes]);
+		return bytes;
+	};
 	const visit = (path: string) => {
 		if (seen.has(path)) return;
 		seen.add(path);
-		const bytes = files.get(path);
+		const bytes = read(path);
 		if (!bytes) {
 			parts.push(path, "\0missing");
 			return;
 		}
-		const text = dec.decode(bytes);
-		parts.push(path, normalized(text));
-		if (/\bcard\.id\b/.test(text)) usesId = true;
-		for (const m of text.matchAll(/"include"\s*:\s*"([^"]+)"/g)) visit(m[1]);
+		const info = fileInfo(bytes);
+		parts.push(path, info.normalized);
+		if (info.usesId) usesId = true;
+		for (const inc of info.includes) visit(inc);
 		// Definitions files count only when they bring functions or fonts
 		// (their params and constants never did).
-		for (const p of importsOf(text)) {
-			const t = files.get(p);
+		for (const p of info.imports) {
+			const t = read(p);
 			if (!t || seen.has(p)) continue;
-			const d = parse(dec.decode(t));
-			if (d && (d.functions !== undefined || d.fonts !== undefined)) visit(p);
+			if (fileInfo(t).hasDefinitions) visit(p);
 		}
 	};
 	visit(designPath);
-	return { print: hashText(parts.join("\0")), usesId };
+	const out = { print: hashText(parts.join("\0")), usesId };
+	fingerprints.set(designPath, { deps, out });
+	return out;
+}
+
+type FileInfo = {
+	normalized: string;
+	usesId: boolean;
+	includes: string[];
+	imports: string[];
+	hasDefinitions: boolean;
+};
+
+const fileInfos = new WeakMap<Uint8Array, FileInfo>();
+const fingerprints = new Map<
+	string,
+	{ deps: [string, Uint8Array | undefined][]; out: DesignInputs }
+>();
+
+/** What the fingerprint needs from one file, worked out once per file content. */
+function fileInfo(bytes: Uint8Array): FileInfo {
+	let info = fileInfos.get(bytes);
+	if (info) return info;
+	const text = new TextDecoder().decode(bytes);
+	const d = parse(text);
+	const imp = d?.import;
+	info = {
+		normalized: normalized(text),
+		usesId: /\bcard\.id\b/.test(text),
+		includes: [...text.matchAll(/"include"\s*:\s*"([^"]+)"/g)].map((m) => m[1]),
+		imports:
+			text.includes('"import"') && Array.isArray(imp)
+				? imp.filter((x): x is string => typeof x === "string")
+				: [],
+		hasDefinitions: !!d && (d.functions !== undefined || d.fonts !== undefined),
+	};
+	fileInfos.set(bytes, info);
+	return info;
 }
 
 /** The hash an approval of this card records: its values and the design inputs, plus its id when the design reads `card.id`. */
