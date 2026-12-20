@@ -1,3 +1,39 @@
+<script module lang="ts">
+// A design panel can hold well over a hundred expression fields, and a
+// CodeMirror view costs a few milliseconds to build. Fields on screen are
+// built at once; the rest wait in this queue and are built in small batches
+// when the browser is idle, so opening a design does not freeze the page.
+const pending: (() => void)[] = [];
+let pumping = false;
+
+function pump() {
+	if (pumping) return;
+	pumping = true;
+	const run = (idle?: IdleDeadline) => {
+		const t0 = performance.now();
+		while (
+			pending.length &&
+			(idle ? idle.timeRemaining() > 3 : performance.now() - t0 < 8)
+		)
+			pending.shift()?.();
+		pumping = false;
+		if (pending.length) pump();
+	};
+	if (typeof requestIdleCallback === "function")
+		requestIdleCallback(run, { timeout: 250 });
+	else setTimeout(() => run(), 16);
+}
+
+function whenIdle(job: () => void): () => void {
+	pending.push(job);
+	pump();
+	return () => {
+		const i = pending.indexOf(job);
+		if (i >= 0) pending.splice(i, 1);
+	};
+}
+</script>
+
 <script lang="ts">
 // Input for expressions and templates (CodeMirror 6): syntax highlighting,
 // suggestions with types and docs (params, repeat names, @layer fields,
@@ -107,6 +143,8 @@ const gotoFn = getContext<((t: GotoTarget) => void) | undefined>(
 let host: HTMLDivElement | undefined = $state();
 let fbtn: HTMLButtonElement | undefined = $state();
 let view: EditorView | null = null;
+/** Builds this field's editor now; set once mounted (a hover does not wait for the idle queue). */
+let buildNow: (() => void) | null = null;
 let ready = $state(false);
 /** The user changed the text since the last commit or outside update. */
 let editing = false;
@@ -325,13 +363,38 @@ function extensions(): Extension[] {
 }
 
 onMount(() => {
-	view = new EditorView({
-		state: EditorState.create({ doc: value, extensions: extensions() }),
-		parent: host!,
-	});
 	draft = value;
-	ready = true;
+	const build = () => {
+		if (view || !host) return;
+		view = new EditorView({
+			state: EditorState.create({ doc: value, extensions: extensions() }),
+			parent: host,
+		});
+		// The text may have changed while the field waited.
+		draft = view.state.doc.toString();
+		ready = true;
+	};
+	buildNow = build;
+	// In view (the observer sees scroll areas too): build at once. The rest
+	// wait a little, then go through the idle queue.
+	const seen = new IntersectionObserver(
+		(entries) => {
+			if (!entries.some((e) => e.isIntersecting)) return;
+			seen.disconnect();
+			build();
+		},
+		{ rootMargin: "200px" },
+	);
+	if (host) seen.observe(host);
+	let cancelIdle = () => {};
+	const later = setTimeout(() => {
+		cancelIdle = whenIdle(build);
+	}, 600);
 	return () => {
+		buildNow = null;
+		seen.disconnect();
+		clearTimeout(later);
+		cancelIdle();
 		view?.destroy();
 		view = null;
 	};
@@ -418,8 +481,8 @@ function insertRef(t: string, reopen: boolean) {
 </script>
 
 <!-- A long one-line value is cut at the edge: the tooltip shows all of it. -->
-<div class="expr" class:mono class:multiline class:hasfx={suggest && !!ctxFn} style:--rows={rows} title={!multiline && value.length > 18 ? value : undefined}>
-  <div class="host" bind:this={host}></div>
+<div class="expr" role="presentation" onpointerenter={() => buildNow?.()} class:mono class:multiline class:hasfx={suggest && !!ctxFn} style:--rows={rows} title={!multiline && value.length > 18 ? value : undefined}>
+  <div class="host" class:waiting={!ready} bind:this={host}></div>
   {#if !bare && suggest && (ctxFn || !template)}
     <div class="fxs">
       {#if suggest && ctxFn}
@@ -506,6 +569,10 @@ function insertRef(t: string, reopen: boolean) {
     overflow: hidden;
     text-overflow: ellipsis;
     user-select: none;
+  }
+  /* Until its editor is built the field keeps the height it will have. */
+  .host.waiting {
+    min-height: calc(var(--rows, 1) * 18px + 6px);
   }
   .host :global(.cm-editor) {
     width: 100%;

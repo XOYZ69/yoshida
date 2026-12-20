@@ -9,7 +9,16 @@ export type Files = Map<string, Uint8Array>;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-export const textOf = (b: Uint8Array) => dec.decode(b);
+/** Decoded text by file content: the editor reads the same files again on every change. */
+const decoded = new WeakMap<Uint8Array, string>();
+export function textOf(b: Uint8Array): string {
+	let t = decoded.get(b);
+	if (t === undefined) {
+		t = dec.decode(b);
+		decoded.set(b, t);
+	}
+	return t;
+}
 export const bytesOf = (s: string) => enc.encode(s);
 
 export function isText(path: string) {

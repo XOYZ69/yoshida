@@ -33,13 +33,14 @@ class BreakWidget extends WidgetType {
 
 /** The widest layout: the width the formula window formats to, so both show the same. */
 const MAX_WIDTH = 72;
+const MIN_WIDTH = 24;
 
 /** The field's width in characters, for formatting: 24 to 72. */
 function widthOf(v: EditorView): number {
 	const cw = v.defaultCharacterWidth || 8;
 	return Math.min(
 		MAX_WIDTH,
-		Math.max(24, Math.floor(v.contentDOM.clientWidth / cw)),
+		Math.max(MIN_WIDTH, Math.floor(v.contentDOM.clientWidth / cw)),
 	);
 }
 
@@ -47,6 +48,12 @@ function build(v: EditorView): DecorationSet {
 	const b = new RangeSetBuilder<Decoration>();
 	if (!exprCoreReady()) return b.finish();
 	const doc = v.state.doc.toString();
+	// Measuring the field forces a layout of the page, and most expressions
+	// are short: nothing breaks at the narrowest width, so nothing breaks at
+	// any width.
+	if (/[\r\n]/.test(doc)) return b.finish();
+	const narrow = formatExpr(doc, MIN_WIDTH);
+	if (narrow === null || !narrow.includes("\n")) return b.finish();
 	const breaks = layoutBreaks(doc, widthOf(v), formatExpr, (s) =>
 		parseExpr(s, false).tokens.map((t): [number, number] => [t[0], t[1]]),
 	);

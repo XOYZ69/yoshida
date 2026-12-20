@@ -127,6 +127,11 @@ inline fn blendAt(d: *[4]u16, p: Paint, cov: f32) void {
     const sa = p[3] * c;
     if (sa <= 0) return;
     const inv = 1 - sa / 65535.0;
+    if (inv == 0) {
+        // Opaque: nothing of the destination shows (d * 0 is exactly 0).
+        inline for (0..4) |i| d[i] = q16(p[i] * c);
+        return;
+    }
     inline for (0..4) |i| {
         d[i] = q16(p[i] * c + @as(f32, @floatFromInt(d[i])) * inv);
     }
@@ -330,20 +335,35 @@ pub fn fillPolygon(gpa: Allocator, b: *Bitmap, pts: []const [2]f32, p: Paint) Al
     const Cross = struct { x: f32, dir: i32 };
     var xs: std.ArrayList(Cross) = .empty;
     defer xs.deinit(gpa);
+    // The edges that cross some scanline, with their vertical extent; each
+    // pixel row only walks the ones that reach into it.
+    const Edge = struct { a: [2]f32, c: [2]f32, lo: f32, hi: f32 };
+    var edges: std.ArrayList(Edge) = .empty;
+    defer edges.deinit(gpa);
+    for (pts, 0..) |a, i| {
+        const c = pts[(i + 1) % pts.len];
+        if (a[1] == c[1]) continue;
+        try edges.append(gpa, .{ .a = a, .c = c, .lo = @min(a[1], c[1]), .hi = @max(a[1], c[1]) });
+    }
+    var row: std.ArrayList(Edge) = .empty;
+    defer row.deinit(gpa);
     const subs = 16;
     const x0f: f32 = @floatFromInt(r[0]);
     var py = r[1];
     while (py < r[3]) : (py += 1) {
+        const ry0: f32 = @floatFromInt(py);
+        row.clearRetainingCapacity();
+        for (edges.items) |e| if (e.hi > ry0 and e.lo < ry0 + 1) try row.append(gpa, e);
+        if (row.items.len == 0) continue;
         @memset(cov, 0);
         var any = false;
         for (0..subs) |s| {
-            const sy = @as(f32, @floatFromInt(py)) + (@as(f32, @floatFromInt(s)) + 0.5) / subs;
+            const sy = ry0 + (@as(f32, @floatFromInt(s)) + 0.5) / subs;
             xs.clearRetainingCapacity();
-            for (pts, 0..) |a, i| {
-                const c = pts[(i + 1) % pts.len];
-                if ((a[1] <= sy) == (c[1] <= sy)) continue;
-                const t = (sy - a[1]) / (c[1] - a[1]);
-                try xs.append(gpa, .{ .x = a[0] + t * (c[0] - a[0]), .dir = if (c[1] > a[1]) 1 else -1 });
+            for (row.items) |e| {
+                if ((e.a[1] <= sy) == (e.c[1] <= sy)) continue;
+                const t = (sy - e.a[1]) / (e.c[1] - e.a[1]);
+                try xs.append(gpa, .{ .x = e.a[0] + t * (e.c[0] - e.a[0]), .dir = if (e.c[1] > e.a[1]) 1 else -1 });
             }
             std.mem.sort(Cross, xs.items, {}, struct {
                 fn lt(_: void, l: Cross, rr: Cross) bool {
@@ -741,32 +761,6 @@ pub const Image = struct {
         return img.px[(y * img.w + x) * 4 ..][0..4];
     }
 
-    fn sample(img: *const Image, u: f32, v: f32, bilinear: bool) Paint {
-        const fw: f32 = @floatFromInt(img.w);
-        const fh: f32 = @floatFromInt(img.h);
-        if (!bilinear) {
-            const x: usize = @intFromFloat(std.math.clamp(@floor(u), 0, fw - 1));
-            const y: usize = @intFromFloat(std.math.clamp(@floor(v), 0, fh - 1));
-            const s = img.at(x, y);
-            return .{ @floatFromInt(s[0]), @floatFromInt(s[1]), @floatFromInt(s[2]), @floatFromInt(s[3]) };
-        }
-        const sx = std.math.clamp(u - 0.5, 0, fw - 1);
-        const sy = std.math.clamp(v - 0.5, 0, fh - 1);
-        const x0: usize = @intFromFloat(@floor(sx));
-        const y0: usize = @intFromFloat(@floor(sy));
-        const x1 = @min(x0 + 1, img.w - 1);
-        const y1 = @min(y0 + 1, img.h - 1);
-        const tx = sx - @as(f32, @floatFromInt(x0));
-        const ty = sy - @as(f32, @floatFromInt(y0));
-        var out: Paint = undefined;
-        inline for (0..4) |k| {
-            const a = @as(f32, @floatFromInt(img.at(x0, y0)[k])) * (1 - tx) + @as(f32, @floatFromInt(img.at(x1, y0)[k])) * tx;
-            const c = @as(f32, @floatFromInt(img.at(x0, y1)[k])) * (1 - tx) + @as(f32, @floatFromInt(img.at(x1, y1)[k])) * tx;
-            out[k] = a * (1 - ty) + c * ty;
-        }
-        return out;
-    }
-
     /// Alpha-weighted average color.
     pub fn average(img: *const Image) Color {
         var sum: [4]f64 = .{ 0, 0, 0, 0 };
@@ -802,19 +796,81 @@ pub fn drawImage(gpa: Allocator, b: *Bitmap, img: *Image, dx: f32, dy: f32, dw: 
     const r = b.clip(@intFromFloat(@floor(cx0)), @intFromFloat(@floor(cy0)), @intFromFloat(@ceil(cx1)), @intFromFloat(@ceil(cy1))) orelse return;
     const sxk = @as(f32, @floatFromInt(src.w)) / dw;
     const syk = @as(f32, @floatFromInt(src.h)) / dh;
+    // The source column of every destination column is the same on every row:
+    // work it out once. The arithmetic is that of `Image.sample`.
+    const Col = struct { x0: usize, x1: usize, tx: f32, covx: f32 };
+    const width: usize = @intCast(r[2] - r[0]);
+    const cols = try gpa.alloc(Col, width);
+    defer gpa.free(cols);
+    const fw: f32 = @floatFromInt(src.w);
+    const fh: f32 = @floatFromInt(src.h);
+    for (cols, 0..) |*c, i| {
+        const fx = @as(f32, @floatFromInt(r[0] + @as(i32, @intCast(i))));
+        c.covx = maxf(0, minf(fx + 1, cx1) - maxf(fx, cx0));
+        const u = (fx + 0.5 - dx) * sxk;
+        if (bilinear) {
+            const sx = std.math.clamp(u - 0.5, 0, fw - 1);
+            c.x0 = @intFromFloat(@floor(sx));
+            c.x1 = @min(c.x0 + 1, src.w - 1);
+            c.tx = sx - @as(f32, @floatFromInt(c.x0));
+        } else {
+            c.x0 = @intFromFloat(std.math.clamp(@floor(u), 0, fw - 1));
+            c.x1 = c.x0;
+            c.tx = 0;
+        }
+    }
+    const stride: usize = src.w * 4;
+    var ink = b.ink;
     var py = r[1];
     while (py < r[3]) : (py += 1) {
         const fy = @as(f32, @floatFromInt(py));
         const covy = maxf(0, minf(fy + 1, cy1) - maxf(fy, cy0));
         const v = (fy + 0.5 - dy) * syk;
-        var px = r[0];
-        while (px < r[2]) : (px += 1) {
-            const fx = @as(f32, @floatFromInt(px));
-            const covx = maxf(0, minf(fx + 1, cx1) - maxf(fx, cx0));
-            const s = src.sample((fx + 0.5 - dx) * sxk, v, bilinear);
-            b.blend(px, py, s, covx * covy * opacity);
+        var y0: usize = undefined;
+        var y1: usize = undefined;
+        var ty: f32 = 0;
+        if (bilinear) {
+            const sy = std.math.clamp(v - 0.5, 0, fh - 1);
+            y0 = @intFromFloat(@floor(sy));
+            y1 = @min(y0 + 1, src.h - 1);
+            ty = sy - @as(f32, @floatFromInt(y0));
+        } else {
+            y0 = @intFromFloat(std.math.clamp(@floor(v), 0, fh - 1));
+            y1 = y0;
+        }
+        const row0 = src.px[y0 * stride ..][0..stride];
+        const row1 = src.px[y1 * stride ..][0..stride];
+        const dst_row = @as(usize, @intCast(py - b.y)) * b.w;
+        const oty = 1 - ty;
+        var first: i32 = r[2];
+        var last: i32 = r[0] - 1;
+        for (cols, 0..) |c, i| {
+            const cov = c.covx * covy * opacity;
+            if (cov <= 0) continue;
+            const px = r[0] + @as(i32, @intCast(i));
+            if (px < first) first = px;
+            last = px;
+            var s: Paint = undefined;
+            if (bilinear) {
+                const otx = 1 - c.tx;
+                inline for (0..4) |k| {
+                    const a = @as(f32, @floatFromInt(row0[c.x0 * 4 + k])) * otx + @as(f32, @floatFromInt(row0[c.x1 * 4 + k])) * c.tx;
+                    const d = @as(f32, @floatFromInt(row1[c.x0 * 4 + k])) * otx + @as(f32, @floatFromInt(row1[c.x1 * 4 + k])) * c.tx;
+                    s[k] = a * oty + d * ty;
+                }
+            } else {
+                inline for (0..4) |k| s[k] = @floatFromInt(row0[c.x0 * 4 + k]);
+            }
+            blendAt(b.px[(dst_row + @as(usize, @intCast(px - b.x))) * 4 ..][0..4], s, cov);
+        }
+        if (first <= last) {
+            if (first < ink[0]) ink[0] = first;
+            if (py < ink[1]) ink[1] = py;
+            if (last >= ink[2]) ink[2] = last + 1;
+            if (py >= ink[3]) ink[3] = py + 1;
         }
     }
+    b.ink = ink;
 }
 
 /// Grey checkerboard used in previews for images that are missing.

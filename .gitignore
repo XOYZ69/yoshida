@@ -17,3 +17,6 @@ site/static/stats.json
 .env
 site/content/releases/*.md
 !site/content/releases/_index.md
+
+# Local example projects for trying things out; not part of the repo.
+examples/testing/

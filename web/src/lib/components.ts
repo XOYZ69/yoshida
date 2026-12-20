@@ -23,14 +23,27 @@ export function includeOf(l: Json | undefined): string | null {
 	return isGroup(l) && typeof l.include === "string" ? l.include : null;
 }
 
+/**
+ * Parsed components by text: the editor asks again for every file of the
+ * project on each change, and the callers only read the result. Bounded, and
+ * emptied when full.
+ */
+const parsed = new Map<string, Obj | null>();
+
 function parseComponent(text: string | undefined): Obj | null {
 	if (text === undefined) return null;
+	const hit = parsed.get(text);
+	if (hit !== undefined) return hit;
+	let out: Obj | null = null;
 	try {
 		const v = JSON.parse(text);
-		return isObj(v) && Array.isArray(v.layers) ? v : null;
+		out = isObj(v) && Array.isArray(v.layers) ? v : null;
 	} catch {
-		return null;
+		out = null;
 	}
+	if (parsed.size >= 800) parsed.clear();
+	parsed.set(text, out);
+	return out;
 }
 
 /** Whether a project file is a component: an object with layers and no canvas. */

@@ -53,6 +53,8 @@ let folded = $state(new Set<string>());
 type Row = {
 	l: Obj;
 	id: string;
+	/** Unique in the list: the same component included twice repeats its layer ids. */
+	key: string;
 	depth: number;
 	group: boolean;
 	divider: boolean;
@@ -67,20 +69,26 @@ type Row = {
 };
 const rows = $derived.by(() => {
 	const out: Row[] = [];
+	const keys = new Set<string>();
 	const walk = (
 		list: Obj[],
 		depth: number,
 		hiddenBy: boolean,
 		shared = false,
+		path = "",
 	) => {
 		for (let i = list.length - 1; i >= 0; i--) {
 			const l = list[i];
 			const id = String(l.id ?? `#${i}`);
 			const group = isGroup(l);
 			const kids = group ? childrenOf(l) : [];
+			let key = `${path}/${id}`;
+			for (let n = 2; keys.has(key); n++) key = `${path}/${id}#${n}`;
+			keys.add(key);
 			out.push({
 				l,
 				id,
+				key,
 				depth,
 				group,
 				divider: isDivider(l),
@@ -96,6 +104,7 @@ const rows = $derived.by(() => {
 					depth + 1,
 					hiddenBy || l.visible === false,
 					shared || !!includeOf(l),
+					key,
 				);
 		}
 	};
@@ -106,6 +115,90 @@ const rows = $derived.by(() => {
 let anchor: string | null = null;
 
 let tree: HTMLUListElement | undefined = $state();
+
+// ---------------------------------------------------------------- windowing
+// A design can have thousands of rows (components repeat their layers). Past
+// WINDOW_MIN rows only the ones around the scroll position exist in the DOM;
+// spacers above and below keep the scroll bar honest. Rows are one height
+// (measured from the first one).
+const WINDOW_MIN = 120;
+const OVERSCAN = 12;
+let rowH = $state(28);
+let measured = false;
+let scroller: HTMLElement | null = null;
+let view = $state({ from: 0, to: 60 });
+const windowed = $derived(rows.length > WINDOW_MIN);
+const shown = $derived(
+	windowed ? rows.slice(view.from, Math.min(view.to, rows.length)) : rows,
+);
+const before = $derived(windowed ? view.from * rowH : 0);
+const after = $derived(
+	windowed ? (rows.length - Math.min(view.to, rows.length)) * rowH : 0,
+);
+
+function findScroller(el: HTMLElement): HTMLElement | null {
+	for (let p = el.parentElement; p; p = p.parentElement) {
+		const o = getComputedStyle(p).overflowY;
+		if (o === "auto" || o === "scroll") return p;
+	}
+	return null;
+}
+
+function measure() {
+	if (!tree || !windowed) return;
+	scroller ??= findScroller(tree);
+	if (!scroller) return;
+	if (!measured) {
+		const li = tree.querySelector<HTMLElement>("li[role='treeitem']");
+		if (li && li.offsetHeight > 0) {
+			rowH = li.offsetHeight;
+			measured = true;
+		}
+	}
+	const top =
+		tree.getBoundingClientRect().top -
+		scroller.getBoundingClientRect().top +
+		scroller.scrollTop;
+	const from = Math.max(
+		0,
+		Math.floor((scroller.scrollTop - top - 4) / rowH) - OVERSCAN,
+	);
+	const to = Math.min(
+		rows.length,
+		Math.ceil((scroller.scrollTop + scroller.clientHeight - top) / rowH) +
+			OVERSCAN,
+	);
+	if (from !== untrack(() => view.from) || to !== untrack(() => view.to))
+		view = { from, to };
+}
+
+$effect(() => {
+	void rows.length;
+	void windowed;
+	untrack(measure);
+});
+
+$effect(() => {
+	if (!tree) return;
+	const sc = (scroller ??= findScroller(tree));
+	if (!sc) return;
+	let raf = 0;
+	const on = () => {
+		if (raf) return;
+		raf = requestAnimationFrame(() => {
+			raf = 0;
+			measure();
+		});
+	};
+	sc.addEventListener("scroll", on, { passive: true });
+	const ro = new ResizeObserver(on);
+	ro.observe(sc);
+	return () => {
+		sc.removeEventListener("scroll", on);
+		ro.disconnect();
+		cancelAnimationFrame(raf);
+	};
+});
 $effect(() => {
 	const r = reveal;
 	if (!r || r.n === revealed) return;
@@ -131,7 +224,23 @@ function show(id: string) {
 		for (const g of outer) next.delete(g);
 		folded = next;
 	}
-	tick().then(() => {
+	tick().then(async () => {
+		if (windowed && tree) {
+			// Bring the row into the window first: it may not exist yet.
+			const sc = (scroller ??= findScroller(tree));
+			const i = rows.findIndex((r) => r.id === id);
+			if (sc && i >= 0) {
+				const top =
+					tree.getBoundingClientRect().top -
+					sc.getBoundingClientRect().top +
+					sc.scrollTop;
+				const y = top + 4 + i * rowH;
+				if (y < sc.scrollTop || y + rowH > sc.scrollTop + sc.clientHeight)
+					sc.scrollTop = Math.max(0, y - sc.clientHeight / 3);
+				measure();
+				await tick();
+			}
+		}
 		const el = tree?.querySelector<HTMLElement>(
 			`li[data-id="${CSS.escape(id)}"] .row`,
 		);
@@ -214,7 +323,8 @@ function finish() {
     e.preventDefault();
     oncontext(e, null);
   }}>
-  {#each rows as r (r.id)}
+  {#if before}<li class="spacer" aria-hidden="true" style:height="{before}px"></li>{/if}
+  {#each shown as r (r.key)}
     {@const vis = r.l.visible}
     <li
       data-id={r.id}
@@ -303,6 +413,7 @@ function finish() {
       {/if}
     </li>
   {/each}
+  {#if after}<li class="spacer" aria-hidden="true" style:height="{after}px"></li>{/if}
   <!-- Dropping below the last row moves the layers to the bottom. -->
   <li
     class="end"
@@ -348,6 +459,12 @@ function finish() {
   /* --row is the row's (opaque) background; the tools that float over the
      end of the name use it too. A colour tag is mixed into it faintly, so
      it does not compete with the icon colours. */
+  /* A design can have hundreds of rows: the browser skips layout and paint
+     of the ones out of view (about one row of 24px plus its borders). */
+  li[role='treeitem'] {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 28px;
+  }
   li {
     --row: var(--bg);
     background: var(--row);
@@ -500,6 +617,12 @@ function finish() {
   }
   li.end {
     min-height: 24px;
+  }
+  li.spacer {
+    padding: 0;
+    border: 0;
+    flex: none;
+    pointer-events: none;
   }
   .tree {
     min-height: 100%;

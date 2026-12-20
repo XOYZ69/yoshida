@@ -680,20 +680,44 @@ const Loader = struct {
     /// Set while compiling `repeat.count`: a list there counts its items.
     list_counts: bool = false,
     fields: std.ArrayList(FieldInfo) = .empty,
+    /// Positions in `fields`, and the last copies of the scope lists (see `note`).
+    field_seen: std.AutoHashMapUnmanaged(u32, void) = .empty,
+    kept: struct {
+        locals: []const expr.Symbol = &.{},
+        consts: []const expr.Symbol = &.{},
+        functions: []const expr.FnSig = &.{},
+        rgroups: []const usize = &.{},
+    } = .{},
     /// Constants compiled once the layers are known (see `loadConsts`).
     late_consts: []const json.Node.Field = &.{},
 
     /// Remembers the scope of an expression field (see `FieldInfo`). The
     /// first note for a position wins.
     fn note(l: *Loader, pos: u32, want: ?Type, is_template: bool, scope: *const expr.Scope) Allocator.Error!void {
-        for (l.fields.items) |f| if (f.pos == pos) return;
+        const seen = try l.field_seen.getOrPut(l.arena, pos);
+        if (seen.found_existing) return;
         var sc = scope.*;
-        // The lists may still grow while the design loads: keep a copy.
-        sc.locals = try l.arena.dupe(expr.Symbol, scope.locals);
-        sc.consts = try l.arena.dupe(expr.Symbol, scope.consts);
-        sc.functions = try l.arena.dupe(expr.FnSig, scope.functions);
-        sc.rgroups = try l.arena.dupe(usize, scope.rgroups);
+        // The lists may still grow while the design loads: keep a copy. The
+        // next field usually has the same lists, so a copy is shared.
+        sc.locals = try l.keepCopy(expr.Symbol, &l.kept.locals, scope.locals);
+        sc.consts = try l.keepCopy(expr.Symbol, &l.kept.consts, scope.consts);
+        sc.functions = try l.keepCopy(expr.FnSig, &l.kept.functions, scope.functions);
+        sc.rgroups = try l.keepCopy(usize, &l.kept.rgroups, scope.rgroups);
         try l.fields.append(l.arena, .{ .pos = pos, .want = want, .template = is_template, .scope = sc });
+    }
+
+    /// A copy of `items`, or the previous copy when it holds the same.
+    fn keepCopy(l: *Loader, comptime T: type, last: *[]const T, items: []const T) Allocator.Error![]const T {
+        if (last.*.len == items.len) {
+            var same = true;
+            for (last.*, items) |a, b| if (!std.meta.eql(a, b)) {
+                same = false;
+                break;
+            };
+            if (same) return last.*;
+        }
+        last.* = try l.arena.dupe(T, items);
+        return last.*;
     }
 
     fn report(l: *Loader, sev: diag.Severity, code: u16, pos: u32, msg: []const u8, hint: ?[]const u8) Allocator.Error!void {

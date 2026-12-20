@@ -38,6 +38,7 @@ function sampleFont(family: string): string {
     compact = false,
     caption = '',
     sample = null,
+    busy = false,
   }: {
     value: string;
     options: (string | Option)[];
@@ -54,6 +55,8 @@ function sampleFont(family: string): string {
     caption?: string;
     /** Shows a small "Aa" in this font on the trigger (font pickers). */
     sample?: { family: string; text: string } | null;
+    /** Shows a spinner in place of the arrow (the value is still being applied). */
+    busy?: boolean;
   } = $props();
 
   const opts = $derived(options.map((o): Option => (typeof o === 'string' ? { value: o } : o)));
@@ -65,6 +68,7 @@ function sampleFont(family: string): string {
   let button: HTMLButtonElement | undefined = $state();
   let list: HTMLUListElement | undefined = $state();
   let search: HTMLInputElement | undefined = $state();
+  let pop: HTMLDivElement | undefined = $state();
   let query = $state('');
   let active = $state(0);
   let pos = $state({ left: 0, top: 0, maxHeight: 300, width: 160 });
@@ -160,11 +164,17 @@ function sampleFont(family: string): string {
   {#if caption}<span class="cap">{caption}</span>{/if}
   <span class="text">{current ? (current.label ?? current.value) : value || placeholder}</span>
   {#if sample}<span class="aa" style:font-family={sampleFont(sample.family)} aria-hidden="true">Aa</span>{/if}
-  <svg class="chev" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" /></svg>
+  {#if busy}<span class="busy" aria-hidden="true"></span>{/if}
+  <svg class="chev" class:gone={busy} viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" /></svg>
 </button>
 
 {#if open}
-  <div class="pop" style:left="{pos.left}px" style:top="{pos.top}px" style:width="{pos.width}px" style:max-height="{pos.maxHeight}px">
+  <div class="pop" bind:this={pop} onfocusout={(e) => {
+      // Focus left the list (a click elsewhere, even while the page was busy):
+      // never leave the popup stuck open.
+      const to = e.relatedTarget as Node | null;
+      if (!to || (!pop?.contains(to) && !button?.contains(to))) hide(false);
+    }} style:left="{pos.left}px" style:top="{pos.top}px" style:width="{pos.width}px" style:max-height="{pos.maxHeight}px">
     {#if canSearch}
       <input bind:this={search} class="search" placeholder="Filter…" bind:value={query} oninput={() => (active = 0)} {onkeydown} />
     {/if}
@@ -291,6 +301,28 @@ function sampleFont(family: string): string {
   li.mono .lbl {
     font-family: var(--mono);
     font-size: 12px;
+  }
+  .chev.gone {
+    display: none;
+  }
+  .busy {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border: 2px solid var(--line);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: select-spin 0.8s linear infinite;
+  }
+  @keyframes select-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .busy {
+      animation: none;
+    }
   }
   .chev {
     width: 10px;

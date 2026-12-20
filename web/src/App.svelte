@@ -442,10 +442,18 @@
 	);
 	let locked = $state.raw(new Set<string>());
 	let image = $state.raw<ImageData | null>(null);
+	/** Counts design picks, so a pick still waiting for its frame yields to a newer one. */
+	let pickId = 0;
+	/** The design just picked, shown in the picker until the editor has switched to it. */
+	let pickedName = $state<string | null>(null);
+	/** The label of the design being switched to, while the editor swaps and draws it. */
+	let switching = $state<string | null>(null);
 	/** Canvas size of the last render (the image is smaller for a proxy render). */
 	let imageSize = $state.raw<{ w: number; h: number } | null>(null);
 	let layout = $state.raw<Placed[]>([]);
 	let stale = $state(false);
+	/** Preview renders in flight: shows the "Drawing…" chip over the stage. */
+	let drawing = $state(0);
 
 	// Proxy renders: the preview renders as many pixels as the screen shows.
 	const qualityKey = "yoshida.preview";
@@ -454,20 +462,54 @@
 	);
 	/** Screen (CSS) pixels per canvas pixel on the stage; 0 until it is laid out. */
 	let stageShown = $state(0);
+	/** The stage's size and whether the card is fitted to it (zoom not set by hand). */
+	let stageBox = $state({ w: 0, h: 0, fit: true });
 	/** The scale of the picture on the stage. */
 	let shownScale = 1;
+	/** The scale of the newest preview render asked for (it may still be on its way). */
+	let requestedScale = 0;
 	const dpr = () =>
 		typeof devicePixelRatio === "number" ? devicePixelRatio : 1;
 	const wantedScale = $derived.by(() => {
 		const c = canvasSize;
+		// A fitted card is sized by the design it is switched to, not by the
+		// picture still on the stage: its fit zoom is known before it is drawn,
+		// so a switch renders once instead of twice. The design's own canvas
+		// numbers stand in for the card's (a card with its own size renders
+		// again after the first picture, as before).
+		const lit = {
+			w: literalNumber(getPath(doc ?? undefined, ["canvas", "width"])),
+			h: literalNumber(getPath(doc ?? undefined, ["canvas", "height"])),
+		};
+		const target =
+			!editingComponent && lit.w && lit.h ? { w: lit.w, h: lit.h } : c;
 		// Before the stage is laid out, assume it is about 1400 pixels wide.
-		const shown = stageShown || Math.min(1, 1400 / Math.max(c.w, c.h, 1));
+		const shown =
+			stageBox.fit && stageBox.w > 0
+				? Math.min(
+						(stageBox.w - 32) / target.w,
+						(stageBox.h - 32) / target.h,
+						4,
+					)
+				: stageShown || Math.min(1, 1400 / Math.max(c.w, c.h, 1));
 		return previewScale(previewQuality, shown, dpr());
 	});
 	// A zoom or quality change that needs a sharper (or allows a cheaper) picture.
+	// Only the picture changes, no file: draw it again without the project
+	// check a refresh starts (the check queues in front of the render).
+	let rescaleTimer: ReturnType<typeof setTimeout> | undefined;
 	$effect(() => {
 		const k = wantedScale;
-		if (image && k !== shownScale) scheduleRefresh();
+		// Also not while a render at this very scale is on its way.
+		if (!image || k === shownScale || k === requestedScale) return;
+		clearTimeout(rescaleTimer);
+		rescaleTimer = setTimeout(() => {
+			if (running) scheduleRefresh();
+			else
+				renderPreview().catch((e) => {
+					status = `Error: ${(e as Error).message}`;
+				});
+		}, 250);
 	});
 
 	function setPreviewQuality(q: PreviewQuality) {
@@ -2297,6 +2339,15 @@
 	}
 
 	async function renderPreview() {
+		drawing++;
+		try {
+			await drawPreview();
+		} finally {
+			drawing--;
+		}
+	}
+
+	async function drawPreview() {
 		if (!currentSet?.cards.length) {
 			lastRender = null;
 			stale = !!image;
@@ -2309,12 +2360,22 @@
 			// Keep the last good picture (dimmed) so the canvas does not jump away
 			// while a field is being typed.
 			lastRender = null;
+			if (editingComponent) {
+				// Not errors: the component uses names that only the design
+				// including it has, and no design includes it.
+				image = null;
+				stale = false;
+				status =
+					"This component uses names of the design that includes it, and no design includes it. Add params to edit it on its own.";
+				return;
+			}
 			stale = !!image;
 			status = "Fix the errors to see the preview.";
 			return;
 		}
 		const t0 = performance.now();
 		const scale = wantedScale;
+		requestedScale = scale;
 		const r = await engine.render({
 			set: setName,
 			card: cardIndex,
@@ -3078,6 +3139,9 @@
 	 * it opens, with the including group selected.
 	 */
 	async function openComponent(path: string) {
+		pickId++;
+		pickedName = null;
+		switching = null;
 		const info = componentInfos.find((c) => c.path === path);
 		mode = "build";
 		if (info && !info.ok) {
@@ -5474,7 +5538,8 @@
 {#snippet previewBar()}
 	<span class="pick">
 		<Select
-			value={setName}
+			value={pickedName ?? setName}
+			busy={!!switching}
 			caption="Design"
 			label="Design file"
 			title="The design (card layout) being edited, with its card set"
@@ -5533,10 +5598,30 @@
 					openComponent(v.slice("component:".length));
 					return;
 				}
-				setName = v;
-				cardIndex = 0;
-				selectedLayers = [];
-				renderPreview();
+				// Show the pick and the chip before the editor swaps its content
+				// (that takes a moment on a big project): wait for one painted
+				// frame. A later pick, of a design or a component, wins.
+				const id = ++pickId;
+				pickedName = v;
+				switching =
+					sets.find((x) => x.name === v)?.design_name ?? v;
+				drawing++;
+				requestAnimationFrame(() =>
+					setTimeout(() => {
+						if (id !== pickId) {
+							drawing--;
+							return;
+						}
+						pickedName = null;
+						setName = v;
+						cardIndex = 0;
+						selectedLayers = [];
+						renderPreview().finally(() => {
+							drawing--;
+							if (id === pickId) switching = null;
+						});
+					}),
+				);
 			}}
 		/>
 		<CardPicker
@@ -6191,6 +6276,7 @@
 					size={imageSize}
 					sprite={dragSprite}
 					onview={(v) => (stageShown = v)}
+					onbox={(b) => (stageBox = b)}
 					{layout}
 					selected={selectedLayers}
 					handles={handlesFor}
@@ -6224,6 +6310,18 @@
 								style:width="{((loading.step + 0.5) / loadSteps.length) * 100}%"
 							></span></span
 						>
+					</div>
+				{/if}
+				{#if switching && !loading}
+					<div class="switching" role="status" aria-live="polite">
+						<div class="switch-card">
+							<span class="spinner" aria-hidden="true"></span>
+							<span>Loading <b>{switching}</b>…</span>
+						</div>
+					</div>
+				{:else if drawing && !loading}
+					<div class="drawing" role="status" aria-live="polite">
+						<span class="spinner" aria-hidden="true"></span>Drawing…
 					</div>
 				{/if}
 				<div class="status">
@@ -6426,6 +6524,7 @@
 					{image}
 					size={imageSize}
 					onview={(v) => (stageShown = v)}
+					onbox={(b) => (stageBox = b)}
 					{layout}
 					selected={[]}
 					handles={() => "none"}
@@ -7042,6 +7141,65 @@
 		border-radius: 50%;
 		animation: load-spin 0.8s linear infinite;
 	}
+	/* A render in flight: a small chip, shown only when it takes a moment. */
+	.drawing {
+		position: absolute;
+		top: 10px;
+		right: 10px;
+		z-index: 4;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 4px 10px;
+		font-size: 12px;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--bg) 90%, transparent);
+		box-shadow: var(--shadow-pop);
+		pointer-events: none;
+		opacity: 0;
+		animation: load-in 0.2s ease 0.15s forwards;
+	}
+	/* Switching design: shown at once, over the old card, until the new one is drawn. */
+	.switching {
+		position: absolute;
+		inset: 0;
+		z-index: 5;
+		display: grid;
+		place-items: center;
+		background: color-mix(in srgb, var(--bg) 55%, transparent);
+		pointer-events: none;
+	}
+	.switch-card {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		max-width: 80%;
+		padding: 10px 16px;
+		font-size: 13px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--bg);
+		box-shadow: var(--shadow-pop);
+	}
+	.switch-card .spinner {
+		flex: none;
+		width: 16px;
+		height: 16px;
+		border: 2px solid var(--line);
+		border-top-color: var(--accent);
+		border-radius: 50%;
+		animation: load-spin 0.8s linear infinite;
+	}
+	.drawing .spinner {
+		width: 12px;
+		height: 12px;
+		border-width: 2px;
+		border: 2px solid var(--line);
+		border-top-color: var(--accent);
+		border-radius: 50%;
+		animation: load-spin 0.8s linear infinite;
+	}
 	.loadbar {
 		width: 220px;
 		height: 4px;
@@ -7066,7 +7224,9 @@
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.loading .spinner {
+		.loading .spinner,
+		.switch-card .spinner,
+		.drawing .spinner {
 			animation: none;
 		}
 		.loading {
