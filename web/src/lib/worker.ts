@@ -151,7 +151,9 @@ function withBytes<T>(bytes: Uint8Array, fn: (ptr: number) => T): T {
 	const x = wasm!;
 	const ptr = x.alloc(bytes.length);
 	if (!ptr) throw new Error("out of memory");
-	new Uint8Array(x.memory.buffer, ptr, bytes.length).set(bytes);
+	// Pointers come back as signed 32-bit numbers: past 2 GiB (a big board
+	// render grows the memory that far) they would be negative.
+	new Uint8Array(x.memory.buffer, ptr >>> 0, bytes.length).set(bytes);
 	try {
 		return fn(ptr);
 	} finally {
@@ -173,13 +175,17 @@ function request(req: object): { json: Reply; bin: Uint8Array } {
 	if (rc < 0) throw new Error("the render engine ran out of memory");
 	const json: Reply = JSON.parse(
 		decoder.decode(
-			new Uint8Array(x.memory.buffer, x.result_json_ptr(), x.result_json_len()),
+			new Uint8Array(
+				x.memory.buffer,
+				x.result_json_ptr() >>> 0,
+				x.result_json_len(),
+			),
 		),
 	);
 	if (rc > 0) throw new Error(json.error ?? "request failed");
 	const bin = new Uint8Array(
 		x.memory.buffer,
-		x.result_bin_ptr(),
+		x.result_bin_ptr() >>> 0,
 		x.result_bin_len(),
 	).slice();
 	return { json, bin };
