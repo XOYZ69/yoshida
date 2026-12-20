@@ -25,7 +25,7 @@ The editor shows the **Render on server** switch only when `capabilities.render`
 
 ```json
 {
-	"version": "0.10.1",
+	"version": "0.10.2",
 	"channel": "",
 	"format": 1,
 	"render": true,
