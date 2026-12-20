@@ -108,6 +108,8 @@ const tileX = p
 		"aside.right section:has(h3:text-is('Functions')) .effect:has(strong:has-text('tile_x(')) .cm-content",
 	)
 	.first();
+// Editors below the fold are built when the browser is idle: wait for this one.
+await tileX.waitFor();
 const unknownInFn = await tileX.locator(".yx-unknown").allTextContents();
 const argMarks = await tileX.locator(".yx-local").allTextContents();
 ok(
