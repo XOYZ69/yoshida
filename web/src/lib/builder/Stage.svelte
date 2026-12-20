@@ -32,6 +32,7 @@ let {
 	size = null,
 	sprite = null,
 	onview = undefined,
+	onbox = undefined,
 	layout,
 	selected,
 	handles,
@@ -54,6 +55,8 @@ let {
 	sprite?: Sprite | null;
 	/** Screen pixels per canvas pixel, whenever the view changes. */
 	onview?: (shown: number) => void;
+	/** The stage's size in screen pixels and whether the card is fitted to it, whenever either changes. */
+	onbox?: (box: { w: number; h: number; fit: boolean }) => void;
 	layout: Placed[];
 	selected: string[];
 	handles: (id: string) => HandleMode;
@@ -120,6 +123,10 @@ $effect(() => {
 
 $effect(() => {
 	if (scale > 0) onview?.(scale);
+});
+
+$effect(() => {
+	if (avail.w > 0) onbox?.({ w: avail.w, h: avail.h, fit });
 });
 
 $effect(() => {
