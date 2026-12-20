@@ -53,6 +53,8 @@ let folded = $state(new Set<string>());
 type Row = {
 	l: Obj;
 	id: string;
+	/** Unique in the list: the same component included twice repeats its layer ids. */
+	key: string;
 	depth: number;
 	group: boolean;
 	divider: boolean;
@@ -67,20 +69,26 @@ type Row = {
 };
 const rows = $derived.by(() => {
 	const out: Row[] = [];
+	const keys = new Set<string>();
 	const walk = (
 		list: Obj[],
 		depth: number,
 		hiddenBy: boolean,
 		shared = false,
+		path = "",
 	) => {
 		for (let i = list.length - 1; i >= 0; i--) {
 			const l = list[i];
 			const id = String(l.id ?? `#${i}`);
 			const group = isGroup(l);
 			const kids = group ? childrenOf(l) : [];
+			let key = `${path}/${id}`;
+			for (let n = 2; keys.has(key); n++) key = `${path}/${id}#${n}`;
+			keys.add(key);
 			out.push({
 				l,
 				id,
+				key,
 				depth,
 				group,
 				divider: isDivider(l),
@@ -96,6 +104,7 @@ const rows = $derived.by(() => {
 					depth + 1,
 					hiddenBy || l.visible === false,
 					shared || !!includeOf(l),
+					key,
 				);
 		}
 	};
@@ -214,7 +223,7 @@ function finish() {
     e.preventDefault();
     oncontext(e, null);
   }}>
-  {#each rows as r (r.id)}
+  {#each rows as r (r.key)}
     {@const vis = r.l.visible}
     <li
       data-id={r.id}
