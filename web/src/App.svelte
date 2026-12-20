@@ -446,6 +446,8 @@
 	let pickId = 0;
 	/** The design just picked, shown in the picker until the editor has switched to it. */
 	let pickedName = $state<string | null>(null);
+	/** The label of the design being switched to, while the editor swaps and draws it. */
+	let switching = $state<string | null>(null);
 	/** Canvas size of the last render (the image is smaller for a proxy render). */
 	let imageSize = $state.raw<{ w: number; h: number } | null>(null);
 	let layout = $state.raw<Placed[]>([]);
@@ -3139,6 +3141,7 @@
 	async function openComponent(path: string) {
 		pickId++;
 		pickedName = null;
+		switching = null;
 		const info = componentInfos.find((c) => c.path === path);
 		mode = "build";
 		if (info && !info.ok) {
@@ -5536,6 +5539,7 @@
 	<span class="pick">
 		<Select
 			value={pickedName ?? setName}
+			busy={!!switching}
 			caption="Design"
 			label="Design file"
 			title="The design (card layout) being edited, with its card set"
@@ -5599,6 +5603,8 @@
 				// frame. A later pick, of a design or a component, wins.
 				const id = ++pickId;
 				pickedName = v;
+				switching =
+					sets.find((x) => x.name === v)?.design_name ?? v;
 				drawing++;
 				requestAnimationFrame(() =>
 					setTimeout(() => {
@@ -5610,7 +5616,10 @@
 						setName = v;
 						cardIndex = 0;
 						selectedLayers = [];
-						renderPreview().finally(() => drawing--);
+						renderPreview().finally(() => {
+							drawing--;
+							if (id === pickId) switching = null;
+						});
 					}),
 				);
 			}}
@@ -6303,7 +6312,14 @@
 						>
 					</div>
 				{/if}
-				{#if drawing && !loading}
+				{#if switching && !loading}
+					<div class="switching" role="status" aria-live="polite">
+						<div class="switch-card">
+							<span class="spinner" aria-hidden="true"></span>
+							<span>Loading <b>{switching}</b>…</span>
+						</div>
+					</div>
+				{:else if drawing && !loading}
 					<div class="drawing" role="status" aria-live="polite">
 						<span class="spinner" aria-hidden="true"></span>Drawing…
 					</div>
@@ -7144,6 +7160,37 @@
 		opacity: 0;
 		animation: load-in 0.2s ease 0.15s forwards;
 	}
+	/* Switching design: shown at once, over the old card, until the new one is drawn. */
+	.switching {
+		position: absolute;
+		inset: 0;
+		z-index: 5;
+		display: grid;
+		place-items: center;
+		background: color-mix(in srgb, var(--bg) 55%, transparent);
+		pointer-events: none;
+	}
+	.switch-card {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		max-width: 80%;
+		padding: 10px 16px;
+		font-size: 13px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--bg);
+		box-shadow: var(--shadow-pop);
+	}
+	.switch-card .spinner {
+		flex: none;
+		width: 16px;
+		height: 16px;
+		border: 2px solid var(--line);
+		border-top-color: var(--accent);
+		border-radius: 50%;
+		animation: load-spin 0.8s linear infinite;
+	}
 	.drawing .spinner {
 		width: 12px;
 		height: 12px;
@@ -7178,6 +7225,7 @@
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.loading .spinner,
+		.switch-card .spinner,
 		.drawing .spinner {
 			animation: none;
 		}

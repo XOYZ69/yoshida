@@ -107,6 +107,13 @@ ok(
 		"true",
 );
 
+// The design picker never stays open once focus goes elsewhere.
+await p.locator('.select[aria-label="Design file"]').click();
+ok("the design picker opens", (await p.locator(".pop").count()) === 1);
+await p.locator(".tree li.end").click({ force: true });
+await p.waitForTimeout(200);
+ok("a click elsewhere closes it", (await p.locator(".pop").count()) === 0);
+
 ok("no page errors", logs.length === 0, logs.join("; "));
 await b.close();
 if (failed) {
