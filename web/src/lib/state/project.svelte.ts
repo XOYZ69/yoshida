@@ -1,19 +1,27 @@
 // The open project and the place in it: one store the editor and the other
 // state modules read, instead of each getting its own getters.
 import type { CardInfo, CheckResult, SetInfo } from "../engine";
+import type { Stage } from "../place";
 import type { Files } from "../project";
 
 /**
- * Where the editor is: the set (design) shown, its card and the selected
- * layers. Read and set as one value (for the address bar).
+ * Where the editor is: the stage, the set (design) shown, its card and the
+ * selected layers. Read and set as one value (for the address bar).
  */
-export type Place = { set: string; card: number; layers: string[] };
+export type Place = {
+	stage: Stage;
+	set: string;
+	card: number;
+	layers: string[];
+};
 
 export class Project {
 	/** Id in this browser's storage; null for an unchanged example. */
 	id = $state<string | null>(null);
 	name = $state("");
 	files = $state.raw<Files>(new Map());
+	/** The step of the work shown: the top bar's tabs. Kept across projects. */
+	stage = $state<Stage>("design");
 	/** Whether a file was changed since the project was opened. */
 	edited = $state(false);
 	/** The last check of the whole project. */
@@ -47,6 +55,7 @@ export class Project {
 
 	get place(): Place {
 		return {
+			stage: this.stage,
 			set: this.setName,
 			card: this.cardIndex,
 			layers: this.selectedLayers,
@@ -55,6 +64,7 @@ export class Project {
 
 	/** Moves to another place; what is left out stays. */
 	set place(p: Partial<Place>) {
+		if (p.stage !== undefined) this.stage = p.stage;
 		if (p.set !== undefined) this.setName = p.set;
 		if (p.card !== undefined) this.cardIndex = p.card;
 		if (p.layers !== undefined) this.selectedLayers = p.layers;

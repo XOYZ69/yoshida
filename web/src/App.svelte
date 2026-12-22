@@ -262,6 +262,7 @@
 		confirmAction,
 		type MenuItem,
 		openMenu,
+		overlay,
 	} from "./lib/ui/overlay.svelte";
 	import ProgressHost from "./lib/ui/ProgressHost.svelte";
 	import {
@@ -274,6 +275,12 @@
 	import Splitter from "./lib/ui/Splitter.svelte";
 	import TooltipHost from "./lib/ui/TooltipHost.svelte";
 	import Window from "./lib/ui/Window.svelte";
+	import JumpPalette from "./lib/ui/JumpPalette.svelte";
+	import StageSoon from "./lib/ui/StageSoon.svelte";
+	import StageTabs from "./lib/ui/StageTabs.svelte";
+	import { type JumpItem, jumpItems } from "./lib/jump";
+	import { type Place as Spot, STAGES, type Stage as StageName } from "./lib/place";
+	import { Address } from "./lib/state/address.svelte";
 	import FunctionsWindow from "./lib/expr/FunctionsWindow.svelte";
 	import {
 		closeFunctions,
@@ -301,6 +308,10 @@
 
 	/** The open project and the place in it (see lib/state/project). */
 	const project = new Project(() => componentSets);
+	/** The place in the address bar (see lib/state/address). */
+	const address = new Address(project, goPlace);
+	/** The place the page was opened at, until the first check of its project. */
+	let arriving: Spot | null = null;
 	/**
 	 * A project being opened: its name and the step it is in. Shown over the
 	 * preview until the first card is drawn (see refresh).
@@ -836,6 +847,10 @@
 		await leaveProject();
 		loading = { name, step: 0, label: loadSteps[0] };
 		switchProject(name, f, id, saved, link, sigs);
+		// The first project opened goes to the place in the address bar; a
+		// name it does not have falls back to its first design (see refresh).
+		arriving = address.takeStart();
+		if (arriving?.set) project.setName = arriving.set;
 		if (id) setLastProject(id);
 		try {
 			await engine.setFiles(f);
@@ -849,6 +864,7 @@
 			null;
 		if (link && id) sync.persist();
 		await refresh();
+		address.ready = true;
 	}
 
 	async function openExample(name: string) {
@@ -1067,8 +1083,10 @@
 		await refresh();
 	}
 
-	function projectMenu(e: MouseEvent) {
-		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+	function projectMenu(e: MouseEvent | HTMLElement) {
+		const r = (
+			e instanceof HTMLElement ? e : (e.currentTarget as HTMLElement)
+		).getBoundingClientRect();
 		const current = autosave.projects.find((p) => p.id === project.id);
 		const open = !!project.files.size;
 		const items: MenuItem[] = [
@@ -1853,6 +1871,14 @@
 				project.cardIndex = 0;
 			}
 			const cs = s.find((x) => x.name === project.setName);
+			if (arriving) {
+				const at = arriving;
+				arriving = null;
+				const i = at.card ? (cs?.cards.findIndex((c) => c.id === at.card) ?? -1) : -1;
+				if (i >= 0) project.cardIndex = i;
+				// A layer the design does not have is dropped (see selectedLayers).
+				if (at.layer) project.selectedLayers = [at.layer];
+			}
 			if (cs && project.cardIndex >= cs.cards.length)
 				project.cardIndex = Math.max(0, cs.cards.length - 1);
 			await renderPreview();
@@ -2052,6 +2078,142 @@
 		project.cardIndex = index;
 		cardIdError = "";
 		renderPreview();
+	}
+
+	// ---------------------------------------------------------------- stages, address bar and jumping
+
+	function setStage(next: StageName) {
+		if (next === project.stage) return;
+		project.stage = next;
+		if (next !== "design") {
+			// Nothing of Design keeps the keys while it is out of sight.
+			const a = document.activeElement as HTMLElement | null;
+			if (a && appEl?.querySelector(".design-stage")?.contains(a)) a.blur();
+		}
+	}
+
+	/** Goes to a place read from the address bar; names that are not there stay as they are. */
+	function goPlace(p: Spot) {
+		setStage(p.stage);
+		const all = [...sets, ...componentSets];
+		const target = p.set ? all.find((s) => s.name === p.set) : undefined;
+		const set = target ?? currentSet;
+		if (!set) return;
+		const i = p.card ? set.cards.findIndex((c) => c.id === p.card) : -1;
+		if (set.name !== project.setName) goToCard(set.name, i >= 0 ? i : null);
+		else if (i >= 0 && i !== project.cardIndex) goToCard(set.name, i);
+		const d = doc;
+		project.selectedLayers =
+			p.layer && d && findLayer(d, p.layer) ? [p.layer] : [];
+	}
+
+	/** A modal dialog or a menu is open: the jump palette and stage keys wait. */
+	function overlayOpen() {
+		return !!(
+			overlay.dialog ||
+			overlay.menu ||
+			exporter.open ||
+			document.querySelector('[aria-modal="true"], [role="menu"]')
+		);
+	}
+
+	let jumpOpen = $state(false);
+	let projectBtn: HTMLButtonElement | undefined = $state();
+
+	const jumpCommands = [
+		...STAGES.map((s, i) => ({
+			id: `stage:${s}`,
+			label: `Go to ${s[0].toUpperCase()}${s.slice(1)}`,
+			keywords: `stage ${i + 1}`,
+		})),
+		{ id: "builder", label: "Builder view", keywords: "visual design" },
+		{ id: "json", label: "Advanced (JSON) view", keywords: "code source" },
+		{ id: "open", label: "Open project…", keywords: "project menu saved new" },
+		{ id: "export", label: "Export…", keywords: "png zip pdf svg download" },
+		{ id: "export-project", label: "Export project file", keywords: "save backup yoshida" },
+		{ id: "functions", label: "Function reference", keywords: "help expressions f1" },
+		{ id: "privacy", label: "Privacy and usage statistics", keywords: "telemetry" },
+	];
+
+	const jumpList = $derived.by((): JumpItem[] =>
+		jumpOpen
+			? jumpItems({
+					sets,
+					components: componentRows,
+					layers: doc
+						? layersOf(doc)
+								.filter((l) => typeof l.id === "string" && l.type !== "divider")
+								.map((l) => ({ id: String(l.id), type: String(l.type ?? "") }))
+						: [],
+					files: fileList,
+					commands: jumpCommands,
+				})
+			: [],
+	);
+
+	function onJump(item: JumpItem) {
+		if (item.kind === "command") return runCommand(item.id);
+		setStage("design");
+		if (item.kind === "design") {
+			const s =
+				sets.find((x) => x.design === item.id && x.name === project.setName) ??
+				sets.find((x) => x.design === item.id);
+			if (s) goToCard(s.name, null);
+		} else if (item.kind === "set") goToCard(item.id, null);
+		else if (item.kind === "card") {
+			const s = sets.find((x) => x.name === item.set);
+			const i = s?.cards.findIndex((c) => c.id === item.id) ?? -1;
+			if (s && i >= 0) goToCard(s.name, i);
+		} else if (item.kind === "component") openComponent(item.id);
+		else if (item.kind === "layer") {
+			if (mode !== "build") switchMode("build");
+			project.selectedLayers = [item.id];
+			leftTab = "layers";
+			layerReveal = { id: item.id, n: ++gotoCount };
+		} else if (item.kind === "file") {
+			if (mode === "code" || /\.(json|md|txt|csv)$/i.test(item.id)) openFileInCode(item.id);
+			else {
+				leftTab = "files";
+				filesSelected = item.id;
+				filesHighlight = item.id;
+			}
+		}
+	}
+
+	function runCommand(id: string) {
+		if (id.startsWith("stage:")) return setStage(id.slice(6) as StageName);
+		if (id === "builder" || id === "json") {
+			setStage("design");
+			switchMode(id === "json" ? "code" : "build");
+		} else if (id === "open") {
+			if (projectBtn) projectMenu(projectBtn);
+		} else if (id === "export") {
+			// The same rule as the Export… button.
+			if (busy || !sets.length || editingComponent)
+				project.status = "Nothing to export right now.";
+			else exporter.openExport();
+		} else if (id === "export-project") {
+			if (project.files.size) exportProject();
+			else project.status = "Open a project first.";
+		}
+		else if (id === "functions") openFunctions();
+		else if (id === "privacy") openPrivacy();
+	}
+
+	/** Ctrl/Cmd+K, before any field (CodeMirror included) sees it. */
+	function onKeyCapture(e: KeyboardEvent) {
+		if (
+			!(e.ctrlKey || e.metaKey) ||
+			e.altKey ||
+			e.shiftKey ||
+			e.key.toLowerCase() !== "k" ||
+			jumpOpen ||
+			overlayOpen()
+		)
+			return;
+		e.preventDefault();
+		e.stopPropagation();
+		jumpOpen = true;
 	}
 
 	function stepCard(by: number) {
@@ -3166,6 +3328,7 @@
 		const t = e.target as HTMLElement | null;
 		const focused = document.activeElement as HTMLElement | null;
 		return (
+			project.stage === "design" &&
 			mode === "build" &&
 			!!doc &&
 			!!t?.isConnected &&
@@ -3559,6 +3722,14 @@
 			else openFunctions();
 			return;
 		}
+		const digit = "12345".indexOf(e.key);
+		if (e.key.length === 1 && digit >= 0 && !typing && !mod && !e.altKey && !overlayOpen()) {
+			e.preventDefault();
+			setStage(STAGES[digit]);
+			return;
+		}
+		// The keys below are Design's.
+		if (project.stage !== "design") return;
 		if (mod && !typing && (k === "z" || k === "y")) {
 			e.preventDefault();
 			if (k === "y" || e.shiftKey) history.redo();
@@ -3778,6 +3949,7 @@
 	bind:innerWidth={panels.winW}
 	bind:innerHeight={panels.winH}
 	onkeydown={onKey}
+	onkeydowncapture={onKeyCapture}
 	oncopy={(e) => onCopy(e)}
 	oncut={(e) => onCopy(e, true)}
 	onpaste={onPaste}
@@ -4258,6 +4430,7 @@
 				>
 			{/if}
 			<button
+				bind:this={projectBtn}
 				class="project-btn"
 				onclick={projectMenu}
 				aria-haspopup="menu"
@@ -4296,11 +4469,12 @@
 									: "Example (saved once you change it)"}</span
 				>
 			</span>
+			<StageTabs stage={project.stage} onstage={setStage} />
 			<span class="spacer"></span>
 			<span class="exports">
 				<span class="btn-group" role="group" aria-label="Export">
 					<span class="group-cap" aria-hidden="true"
-						><Icon name="download" /> Export</span
+						><Icon name="download" /> <span class="lbl">Export</span></span
 					>
 					<button
 						onclick={exporter.exportPng}
@@ -4340,7 +4514,7 @@
 					>
 						<input type="checkbox" role="switch" bind:checked={useServer} />
 						<Icon name="cloud" />
-						<span>Render on server</span>
+						<span class="lbl">Render on server</span>
 					</label>
 				{/if}
 			</span>
@@ -4367,7 +4541,7 @@
 					functionsRef.open ? closeFunctions() : openFunctions()}
 				aria-pressed={functionsRef.open}
 				title="Function reference: every function with a short example (F1)"
-				><span class="fn-mark" aria-hidden="true">ƒ</span> Functions</button
+				><span class="fn-mark" aria-hidden="true">ƒ</span> <span class="lbl">Functions</span></button
 			>
 			<button
 				class="fn-btn"
@@ -4375,11 +4549,14 @@
 				aria-pressed={telemetry.settingsOpen}
 				data-testid="privacy-button"
 				title="Privacy and usage statistics: what is counted on the server that hosts this editor, and what {hostWord()} sent"
-				><Icon name="lock" /> Privacy</button
+				><Icon name="lock" /> <span class="lbl">Privacy</span></button
 			>
 			<ThemeToggle />
 		</header>
 
+		<!-- Design: today's whole editor. Kept in place (not unmounted) while
+		     another stage covers it, so nothing is lost or re-laid out. -->
+		<div class="design-stage" inert={project.stage !== "design"}>
 		{#if mode === "build"}
 			<aside class="left" data-testid="nav-panel">
 				<div class="tabs tabbar" role="tablist">
@@ -4822,7 +4999,35 @@
 				cardCount={currentSet?.cards.length ?? 0}
 			/>
 		</footer>
+		</div>
+		{#if project.stage !== "design"}
+			<StageSoon
+				stage={project.stage}
+				actions={[
+					{ label: "Back to Design", run: () => setStage("design") },
+					...(project.stage === "data"
+						? [{ label: "Open Card data in Design", run: () => {
+								setStage("design");
+								if (mode !== "build") switchMode("build");
+								leftTab = "card";
+							} }]
+						: project.stage === "review"
+							? [{ label: "Open the QA overview", run: () => {
+									setStage("design");
+									review.overviewOpen = true;
+								} }]
+							: []),
+				]}
+			/>
+		{/if}
 	</div>
+	{#if jumpOpen}
+		<JumpPalette
+			items={jumpList}
+			onpick={onJump}
+			onclose={() => (jumpOpen = false)}
+		/>
+	{/if}
 {/if}
 
 {#if exporter.open}
@@ -5056,6 +5261,9 @@
 			"files fsplit problems problems problems";
 		height: 100vh;
 	}
+	.design-stage {
+		display: contents;
+	}
 	.app.build {
 		grid-template-columns: var(--left-w) 1px minmax(360px, 1fr) 1px var(
 				--right-w
@@ -5270,9 +5478,12 @@
 		color: var(--muted);
 		white-space: nowrap;
 		overflow: hidden;
-		max-width: 16em;
+		flex: 100 1 0;
+		min-width: 18px;
+		max-width: fit-content;
 	}
 	.folder-chip .text {
+		max-width: 14em;
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -5307,6 +5518,8 @@
 		gap: 6px;
 		flex: none;
 	}
+	/* The save state and the folder chip take the room that is left (up to
+	   their whole text) and shorten first, so they never wrap the top bar. */
 	.saved {
 		display: inline-flex;
 		align-items: center;
@@ -5315,7 +5528,9 @@
 		color: var(--muted);
 		white-space: nowrap;
 		overflow: hidden;
-		max-width: 16em;
+		flex: 100 1 0;
+		min-width: 18px;
+		max-width: fit-content;
 	}
 	.saved .text {
 		min-width: 0;
@@ -5354,6 +5569,20 @@
 	}
 	.spacer {
 		flex: 1;
+	}
+	/* Below this width the stage tabs would push the top bar onto a second
+	   row: the labels of Functions, Privacy and Render on server go (their
+	   tooltips and screen readers keep them) and the save state is shorter. */
+	@media (max-width: 1600px) {
+		.fn-btn .lbl,
+		.switch.server .lbl {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
 	}
 	.files,
 	.left {
