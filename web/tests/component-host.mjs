@@ -345,5 +345,104 @@ ok(
 	) === JSON.stringify({ own: 2, effect: "effect" }),
 );
 
+// Design D includes wrap, which includes C in a repeat; design A includes C
+// in a repeat too. Both C's `label` (of the designs) and `i` (of the loops)
+// have to reach C through every include, or the cards change.
+const cPath = "components/c.component.json";
+const wrapPath = "components/wrap.component.json";
+const chain = new Map([
+	[
+		"designs/a.design.json",
+		JSON.stringify({
+			format: 1,
+			canvas: { width: 10, height: 10 },
+			params: { label: { type: "text" } },
+			layers: [
+				{
+					id: "row",
+					type: "group",
+					repeat: { count: 3, index: "i" },
+					layers: [{ id: "inc", type: "group", include: cPath }],
+				},
+				{ id: "once", type: "group", include: cPath, id_prefix: "o_" },
+			],
+		}),
+	],
+	[
+		"designs/d.design.json",
+		JSON.stringify({
+			format: 1,
+			canvas: { width: 10, height: 10 },
+			params: { label: { type: "text" } },
+			layers: [{ id: "w", type: "group", include: wrapPath }],
+		}),
+	],
+	[
+		"designs/e.design.json",
+		JSON.stringify({
+			format: 1,
+			canvas: { width: 10, height: 10 },
+			layers: [
+				{
+					id: "w",
+					type: "group",
+					include: wrapPath,
+					repeat: { count: 2, index: "k" },
+				},
+			],
+		}),
+	],
+	[
+		wrapPath,
+		JSON.stringify({
+			format: 1,
+			name: "Wrap",
+			layers: [
+				{
+					id: "rows",
+					type: "group",
+					repeat: { count: 2, index: "i" },
+					layers: [{ id: "inner", type: "group", include: cPath }],
+				},
+			],
+		}),
+	],
+	[
+		cPath,
+		JSON.stringify({
+			format: 1,
+			name: "C",
+			layers: [{ id: "t", type: "text", text: "{label} {i} {k}" }],
+		}),
+	],
+]);
+const pass = (n) =>
+	passArgEverywhere([...chain.keys()], (p) => chain.get(p), cPath, n);
+const label = pass("label");
+ok(
+	"a component between passes on a name of the design around it",
+	label.get(wrapPath)?.layers[0].layers[0].args?.label === "label",
+	JSON.stringify([...label.keys()]),
+);
+ok(
+	"and the design that has it passes it too",
+	label.get("designs/a.design.json")?.layers[0].layers[0].args?.label ===
+		"label",
+);
+const loop = pass("i");
+const a = loop.get("designs/a.design.json");
+ok(
+	"a loop index is passed inside a repeat with that index",
+	a?.layers[0].layers[0].args?.i === "i" &&
+		loop.get(wrapPath)?.layers[0].layers[0].args?.i === "i",
+);
+ok("but not outside one", a?.layers[1].args === undefined);
+ok(
+	"a loop index of the design around a component is passed on through it",
+	pass("k").get(wrapPath)?.layers[0].layers[0].args?.k === "k" &&
+		!pass("k").has("designs/a.design.json"),
+);
+ok("a name nobody gives is passed nowhere", pass("nope").size === 0);
+
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

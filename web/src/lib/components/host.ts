@@ -4,7 +4,12 @@
 // host's card instead, keeps the component's own layers selectable and dims
 // the rest. Everything here is pure: App.svelte owns the state.
 
-import { includeOf, includersOf, type ReadText } from "../components.ts";
+import {
+	includeOf,
+	includersOf,
+	isComponentFile,
+	type ReadText,
+} from "../components.ts";
 import {
 	type Bounds,
 	childrenOf,
@@ -299,11 +304,48 @@ function gives(doc: Obj, name: string): boolean {
 	);
 }
 
+/** A file of the project as a fresh object, or null when it is not one with layers. */
+function parseFile(read: ReadText, path: string): Obj | null {
+	try {
+		const d: Json = JSON.parse(read(path) ?? "");
+		return isObj(d) && Array.isArray(d.layers) ? d : null;
+	} catch {
+		return null;
+	}
+}
+
 /**
- * Passes `name` on to a component that just got a param of that name: every
- * group that includes `component`, in a file that has a param or constant
- * `name`, gets `args: { name: "name" }` (unless it passes one already), so
- * the card stays the same. Returns the changed files.
+ * Calls `f` for every group of `doc` that includes `component`, with the
+ * loop index names it sees: those of the repeated groups around it and of
+ * its own repeat (args are read once per repeat).
+ */
+function eachInclude(
+	doc: Obj,
+	component: string,
+	f: (g: Obj, loops: string[]) => void,
+) {
+	const walk = (owner: Obj, loops: string[]) => {
+		for (const g of childrenOf(owner)) {
+			if (!isGroup(g)) continue;
+			const here = isObj(g.repeat)
+				? [...loops, String(g.repeat.index ?? "i")]
+				: loops;
+			if (includeOf(g) === component) f(g, here);
+			walk(g, here);
+		}
+	};
+	walk(doc, []);
+}
+
+/**
+ * Passes `name` on to a component that just got a param of that name, so
+ * the cards stay the same: every group that includes `component` and sees
+ * `name` gets `args: { name: "name" }` (unless it passes one already). A
+ * group sees a name when its file has a param or constant of that name,
+ * when a repeat around it (or its own) has that index, or, in a component,
+ * when the name is seen where that component is included (it reads the name
+ * of the design around it, which the arg then passes on). Returns the
+ * changed files.
  */
 export function passArgEverywhere(
 	paths: string[],
@@ -311,30 +353,39 @@ export function passArgEverywhere(
 	component: string,
 	name: string,
 ): Map<string, Obj> {
+	const seenAbove = new Map<string, boolean>();
+	// Whether `name` is seen where some file includes the component `file`.
+	const seenWhereIncluded = (file: string, stack: string[]): boolean => {
+		const known = seenAbove.get(file);
+		if (known !== undefined) return known;
+		if (stack.includes(file)) return false;
+		let hit = false;
+		for (const p of includersOf(file, paths, read)) {
+			const d = parseFile(read, p);
+			if (!d) continue;
+			eachInclude(d, file, (_, loops) => {
+				if (!hit) hit = sees(p, d, loops, [...stack, file]);
+			});
+			if (hit) break;
+		}
+		seenAbove.set(file, hit);
+		return hit;
+	};
+	const sees = (p: string, d: Obj, loops: string[], stack: string[]) =>
+		loops.includes(name) ||
+		gives(d, name) ||
+		(isComponentFile(p, read(p)) && seenWhereIncluded(p, stack));
 	const out = new Map<string, Obj>();
 	for (const p of includersOf(component, paths, read)) {
-		let d: Json;
-		try {
-			d = JSON.parse(read(p) ?? "");
-		} catch {
-			continue;
-		}
-		if (!isObj(d) || !Array.isArray(d.layers) || !gives(d, name)) continue;
+		const d = parseFile(read, p);
+		if (!d) continue;
 		let changed = false;
-		const walk = (owner: Obj) => {
-			for (const g of childrenOf(owner)) {
-				if (!isGroup(g)) continue;
-				if (includeOf(g) === component) {
-					const args = isObj(g.args) ? g.args : {};
-					if (!(name in args)) {
-						g.args = { ...args, [name]: name };
-						changed = true;
-					}
-				}
-				walk(g);
-			}
-		};
-		walk(d);
+		eachInclude(d, component, (g, loops) => {
+			const args = isObj(g.args) ? g.args : {};
+			if (name in args || !sees(p, d, loops, [component])) return;
+			g.args = { ...args, [name]: name };
+			changed = true;
+		});
 		if (changed) out.set(p, d);
 	}
 	return out;
