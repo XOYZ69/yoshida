@@ -1,7 +1,7 @@
 // Checks the jump palette's search (src/lib/jump.ts).
 //
 //   node --experimental-strip-types tests/jump.mjs
-import { parseJumpQuery, rankJump } from "../src/lib/jump.ts";
+import { jumpItems, parseJumpQuery, rankJump } from "../src/lib/jump.ts";
 
 let failed = 0;
 const ok = (name, cond, extra = "") => {
@@ -96,6 +96,62 @@ const t0 = performance.now();
 for (let n = 0; n < 5; n++) for (const q of queries) rankJump(q, many);
 const each = (performance.now() - t0) / (5 * queries.length);
 ok("2,500 items rank quickly", each < 50, `${each.toFixed(1)} ms per query`);
+
+// The items of a project.
+const built = jumpItems({
+	sets: [
+		{
+			name: "base",
+			design: "designs/a.design.json",
+			design_name: "Project",
+			cards: [
+				{ id: "BAS-1", values: { name: "Noctis Farming" } },
+				{ id: "BAS-2", values: { name: 7 } },
+			],
+		},
+		{
+			name: "promo",
+			design: "designs/a.design.json",
+			design_name: "Project",
+			cards: [{ id: "BAS-1" }],
+		},
+	],
+	components: [{ path: "components/tag.json", name: "tag" }],
+	layers: [{ id: "title", type: "text" }],
+	files: ["yoshida.json", "assets/img/car.png"],
+	commands: [{ id: "export", label: "Export…" }],
+});
+ok(
+	"one design item per design file",
+	built.filter((i) => i.kind === "design").length === 1,
+);
+ok(
+	"kinds in order: designs, sets, components, layers, commands, cards, files",
+	built.map((i) => i.kind).join(",") ===
+		"design,set,set,component,layer,command,card,card,card,file,file",
+	built.map((i) => i.kind).join(","),
+);
+const cards = built.filter((i) => i.kind === "card");
+ok(
+	"a card keeps its set, and its name when it has a text one",
+	cards[0].set === "base" &&
+		cards[0].detail === "Noctis Farming · base" &&
+		cards[1].detail === "base" &&
+		cards[2].set === "promo",
+);
+ok("a card is found by its name", rankJump("noctis", built)[0]?.id === "BAS-1");
+const files = built.filter((i) => i.kind === "file");
+ok(
+	"files show their name, with the folder beside it",
+	files[0].label === "yoshida.json" &&
+		files[0].detail === undefined &&
+		files[1].label === "car.png" &&
+		files[1].detail === "assets/img",
+);
+ok(
+	"the same card id in two sets is two items",
+	ids("#bas-1", built) === "BAS-1,BAS-1",
+);
 
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

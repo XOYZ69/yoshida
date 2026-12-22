@@ -109,3 +109,75 @@ export function rankJump<T extends JumpItem>(
 	);
 	return found.slice(0, limit).map((f) => f.item);
 }
+
+/** What the palette lists for a project, in this order. */
+export type JumpSource = {
+	sets: readonly {
+		name: string;
+		design: string;
+		design_name: string;
+		cards: readonly { id: string; values?: Record<string, unknown> }[];
+	}[];
+	components: readonly { path: string; name: string }[];
+	/** The layers of the design shown. */
+	layers: readonly { id: string; type?: string }[];
+	files: readonly string[];
+	commands: readonly { id: string; label: string; keywords?: string }[];
+};
+
+// A card's own name, when it has one, is shown and matched beside its id.
+function cardName(values: Record<string, unknown> | undefined): string {
+	for (const k of ["name", "title"]) {
+		const v = values?.[k];
+		if (typeof v === "string" && v.trim()) return v.trim();
+	}
+	return "";
+}
+
+export function jumpItems(src: JumpSource): JumpItem[] {
+	const out: JumpItem[] = [];
+	const designs = new Set<string>();
+	for (const s of src.sets) {
+		if (designs.has(s.design)) continue;
+		designs.add(s.design);
+		out.push({
+			kind: "design",
+			id: s.design,
+			label: s.design_name || s.design,
+			detail: s.design,
+		});
+	}
+	for (const s of src.sets)
+		out.push({
+			kind: "set",
+			id: s.name,
+			label: s.name,
+			detail: `${s.cards.length} card${s.cards.length === 1 ? "" : "s"} · ${s.design_name}`,
+		});
+	for (const c of src.components)
+		out.push({ kind: "component", id: c.path, label: c.name, detail: c.path });
+	for (const l of src.layers)
+		out.push({ kind: "layer", id: l.id, label: l.id, detail: l.type });
+	for (const c of src.commands) out.push({ kind: "command", ...c });
+	for (const s of src.sets)
+		for (const c of s.cards) {
+			const name = cardName(c.values);
+			out.push({
+				kind: "card",
+				id: c.id,
+				label: c.id,
+				detail: name ? `${name} · ${s.name}` : s.name,
+				set: s.name,
+			});
+		}
+	for (const f of src.files) {
+		const cut = f.lastIndexOf("/");
+		out.push({
+			kind: "file",
+			id: f,
+			label: f.slice(cut + 1),
+			detail: cut > 0 ? f.slice(0, cut) : undefined,
+		});
+	}
+	return out;
+}
