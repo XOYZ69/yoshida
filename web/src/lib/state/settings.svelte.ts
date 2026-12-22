@@ -1,5 +1,10 @@
 // The project settings window: what it edits in yoshida.json.
-import { MANIFEST, UTC_OFFSET_LIMIT, utcOffsetOf, withUtcOffset } from "../project";
+import {
+	MANIFEST,
+	UTC_OFFSET_LIMIT,
+	utcOffsetOf,
+	withUtcOffset,
+} from "../project";
 
 type Host = {
 	manifest: () => string | undefined;

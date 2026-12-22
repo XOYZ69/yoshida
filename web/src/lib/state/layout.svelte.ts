@@ -36,9 +36,7 @@ export class PanelLayout {
 	sideRoom = $derived.by(
 		() => this.winW - 10 - (this.#mode() === "build" ? 360 : 300),
 	);
-	rightW = $derived.by(() =>
-		clamp(this.sizes.right, 260, this.sideRoom - 200),
-	);
+	rightW = $derived.by(() => clamp(this.sizes.right, 260, this.sideRoom - 200));
 	leftW = $derived.by(() =>
 		clamp(this.sizes.left, 200, this.sideRoom - this.rightW),
 	);

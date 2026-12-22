@@ -2,17 +2,42 @@
 // checking every card and the export dialog.
 import { unzipSync, zipSync } from "fflate";
 import { tick } from "svelte";
-import { hostWord, isDesktop, rendererWord } from "../desktop.ts";
-import { track } from "../telemetry/state.svelte";
+import type { Obj } from "../design";
 import { getPath, literalNumber } from "../design";
+import { hostWord, isDesktop, rendererWord } from "../desktop.ts";
+import type { CardInfo, CoreLimits, Engine, RenderResult } from "../engine";
 import { type Diagnostic, renderClock, type SetInfo } from "../engine";
+import {
+	type CanvasInfo,
+	canEncodeLosslessWebp,
+	canEncodeWebp,
+	cleanSettings,
+	designHasBleed,
+	designOutputs,
+	type ExportFormat,
+	type ExportSettings,
+	formatLabels,
+	formatScale,
+	hasBleed,
+	imageOptions,
+	imagePath,
+	lossyFields,
+	type PlanSet,
+	pdfPath,
+	planExport,
+	planSheets,
+	printRequest,
+	resolveBack,
+	type SampleRequest,
+	type SampleSet,
+	sheetPath,
+	withCardSizes,
+} from "../exportPlan";
 import { download } from "../project";
-import { type CanvasInfo, canEncodeLosslessWebp, canEncodeWebp, cleanSettings, designHasBleed, designOutputs, type ExportFormat, type ExportSettings, formatLabels, formatScale, hasBleed, imageOptions, imagePath, lossyFields, pdfPath, printRequest, type PlanSet, type SampleRequest, type SampleSet, planExport, planSheets, resolveBack, sheetPath, withCardSizes } from "../exportPlan";
+import type { ServerTelemetry } from "../telemetry/core";
+import { track } from "../telemetry/state.svelte";
 import { loadPref, savePref } from "../ui/drag";
 import { formatBytes, formatMs, progress, Run } from "../ui/progress.svelte";
-import type { CoreLimits, CardInfo, Engine, RenderResult } from "../engine";
-import type { Obj } from "../design";
-import type { ServerTelemetry } from "../telemetry/core";
 
 /** What the server the editor is served from says about itself. */
 export type ServerInfo = {
@@ -56,7 +81,11 @@ export function createExporter(host: ExportHost) {
 	function fullCardEstimate(): number | null {
 		if (perCardMs) return perCardMs;
 		if (!host.renderMs) return null;
-		return (host.renderMs / Math.max(host.renderScale * host.renderScale, 1 / 4096)) * 1.2;
+		return (
+			(host.renderMs /
+				Math.max(host.renderScale * host.renderScale, 1 / 4096)) *
+			1.2
+		);
 	}
 	/** ZIP and PDF exports go to the server (the switch next to the export buttons). */
 	const onServer = $derived(host.useServer && !!host.server?.render);
@@ -92,9 +121,7 @@ export function createExporter(host: ExportHost) {
 				run.log(`${errs} error(s); see the problems panel`, "error");
 			} else host.status = `Exported ${card.id}.png.`;
 			if (r.bin.length)
-				run.finish(
-					`Saved ${card.id}.png (${formatBytes(r.bin.length)})`,
-				);
+				run.finish(`Saved ${card.id}.png (${formatBytes(r.bin.length)})`);
 			else run.fail("Nothing was drawn; see the problems panel.");
 		} catch (e) {
 			run.fail(`Could not render: ${(e as Error).message}`);
@@ -112,14 +139,11 @@ export function createExporter(host: ExportHost) {
 		const n = set.cards.length;
 		const clock = renderClock();
 		// Weights: rendering is nearly all of the time; the zip is stored, not compressed.
-		const run = new Run(
-			`Exporting ${n} card${n === 1 ? "" : "s"} as a ZIP`,
-			[
-				["Render the cards", 94],
-				["Pack the zip", 4],
-				["Save", 2],
-			],
-		);
+		const run = new Run(`Exporting ${n} card${n === 1 ? "" : "s"} as a ZIP`, [
+			["Render the cards", 94],
+			["Pack the zip", 4],
+			["Save", 2],
+		]);
 		let stop = false;
 		run.onCancel(() => (stop = true));
 		host.busy = "Exporting…";
@@ -272,9 +296,7 @@ export function createExporter(host: ExportHost) {
 			const warns = r.diagnostics.filter(
 				(d) => d.severity === "warning",
 			).length;
-			const hints = r.diagnostics.filter(
-				(d) => d.severity === "hint",
-			).length;
+			const hints = r.diagnostics.filter((d) => d.severity === "hint").length;
 			const plural = (k: number, word: string) =>
 				`${k} ${word}${k === 1 ? "" : "s"}`;
 			host.status = `Checked ${n} card(s): ${errs} error(s), ${warns} warning(s)`;
@@ -429,7 +451,9 @@ export function createExporter(host: ExportHost) {
 
 	/** The project's files as the JSON of a render request's "files". */
 	const filesJson = () =>
-		JSON.stringify(Object.fromEntries([...host.files].map(([p, d]) => [p, b64(d)])));
+		JSON.stringify(
+			Object.fromEntries([...host.files].map(([p, d]) => [p, b64(d)])),
+		);
 
 	/**
 	 * A render request for the project (`fj`: its files from `filesJson`);
@@ -509,8 +533,7 @@ export function createExporter(host: ExportHost) {
 			host.status = `Rendered ${n} card(s) ${isDesktop() ? "with the built-in renderer" : "on the server"} in ${formatMs(Date.now() - t0)}; saved ${fileName}.`;
 			run.finish(`Saved ${fileName} (${formatBytes(res.blob.size)})`);
 		} catch (e) {
-			if ((e as Error).name === "AbortError")
-				host.status = "Render cancelled.";
+			if ((e as Error).name === "AbortError") host.status = "Render cancelled.";
 			else {
 				host.status = `Render failed: ${(e as Error).message}`;
 				run.fail(host.status);
@@ -619,7 +642,6 @@ export function createExporter(host: ExportHost) {
 		exportOpen = false;
 		requestAnimationFrame(() => exportButton?.focus());
 	}
-
 
 	/** The last estimate's renders; exports wait for them (the PDF builder is shared). */
 	let sampleIdle: Promise<unknown> = Promise.resolve();
@@ -814,7 +836,13 @@ export function createExporter(host: ExportHost) {
 		savePref(EXPORT_PREF, st);
 		closeExport();
 		await sampleIdle;
-		const plan = planExport(st, host.projectName, planSets, host.setName, host.cardIndex);
+		const plan = planExport(
+			st,
+			host.projectName,
+			planSets,
+			host.setName,
+			host.cardIndex,
+		);
 		if (!plan.files) return;
 		for (const f of st.formats) track("export", f);
 		const clock = renderClock();
@@ -863,7 +891,10 @@ export function createExporter(host: ExportHost) {
 			...(remote.length
 				? ([
 						["Pack the project", 3],
-						[isDesktop() ? "Hand the project over" : "Upload to the server", 10],
+						[
+							isDesktop() ? "Hand the project over" : "Upload to the server",
+							10,
+						],
 						[isDesktop() ? "Render" : "Render on the server", passes ? 50 : 77],
 						["Download the result", 8],
 					] as [string, number][])
@@ -916,8 +947,7 @@ export function createExporter(host: ExportHost) {
 						const req = {
 							set: t.set,
 							...clock,
-							format:
-								f === "png" && st.pngDepth === 16 ? "png16" : f,
+							format: f === "png" && st.pngDepth === 16 ? "png16" : f,
 							// JPEG and WebP: "jpg" or "webp" with "quality" and "background".
 							...(f === "jpeg" || f === "webp"
 								? lossyFields(imageOptions(st, f))
@@ -1058,9 +1088,13 @@ export function createExporter(host: ExportHost) {
 					if (localPdf && !plan.noPdf.includes(t.set)) {
 						const marks = cropMarksFor(info, st.cropMarks);
 						const print = st.pdfLayout === "print";
-						await host.engine.pdfBegin(print ? printRequest(st, marks) : undefined);
+						await host.engine.pdfBegin(
+							print ? printRequest(st, marks) : undefined,
+						);
 						const back = print
-							? host.sets.find((x) => x.name === st.printBack && x.ok && x.cards.length)
+							? host.sets.find(
+									(x) => x.name === st.printBack && x.ok && x.cards.length,
+								)
 							: undefined;
 						if (back) {
 							const r = await host.engine.pdfBack({
@@ -1117,9 +1151,7 @@ export function createExporter(host: ExportHost) {
 							last,
 						);
 						const back =
-							last === "back"
-								? resolveBack(st.sheetBack, planSets)
-								: null;
+							last === "back" ? resolveBack(st.sheetBack, planSets) : null;
 						const many = layout.sheets.length > 1;
 						const lastNote =
 							last === "none"

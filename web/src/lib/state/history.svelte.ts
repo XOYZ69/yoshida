@@ -41,10 +41,7 @@ export class History {
 		}
 		this.#lastKey = key;
 		this.#lastTime = now;
-		this.#undo = [
-			...this.#undo.slice(-199),
-			[{ path, data: bytesOf(before) }],
-		];
+		this.#undo = [...this.#undo.slice(-199), [{ path, data: bytesOf(before) }]];
 		this.#redo = [];
 	}
 

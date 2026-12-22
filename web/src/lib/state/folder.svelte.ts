@@ -54,7 +54,11 @@ export class FolderSync {
 		this.#host = host;
 		// Writes shortly after a change, so typing is not one write per key.
 		$effect(() => {
-			if (!this.link || !this.dirty.size || (this.notice && this.notice.kind !== "error"))
+			if (
+				!this.link ||
+				!this.dirty.size ||
+				(this.notice && this.notice.kind !== "error")
+			)
 				return;
 			clearTimeout(this.#timer);
 			this.#timer = setTimeout(this.flush, 500);
@@ -159,8 +163,17 @@ export class FolderSync {
 		this.persist();
 	}
 
-	markForWrite(d: { onlyMine: string[]; onlyTheirs: string[]; differ: string[] }) {
-		this.dirty = new Set([...this.dirty, ...d.onlyMine, ...d.onlyTheirs, ...d.differ]);
+	markForWrite(d: {
+		onlyMine: string[];
+		onlyTheirs: string[];
+		differ: string[];
+	}) {
+		this.dirty = new Set([
+			...this.dirty,
+			...d.onlyMine,
+			...d.onlyTheirs,
+			...d.differ,
+		]);
 	}
 
 	/** Asks for access to the folder again (needs a click). */
@@ -177,7 +190,7 @@ export class FolderSync {
 		} catch (e) {
 			this.notice = { kind: "error", message: (e as Error).message };
 		}
-	}
+	};
 
 	/** Links the open project to a folder the user picks. */
 	linkTo = async () => {
@@ -218,7 +231,11 @@ export class FolderSync {
 			this.link = link;
 			this.#sigs = sigs;
 			this.notice = null;
-			this.markForWrite({ onlyMine: diff.onlyMine, onlyTheirs: [], differ: diff.differ });
+			this.markForWrite({
+				onlyMine: diff.onlyMine,
+				onlyTheirs: [],
+				differ: diff.differ,
+			});
 			await this.#host.save();
 			await this.persist();
 			this.#host.status = `Linked to ${link.name}: changes are saved there as you work.`;
@@ -227,7 +244,7 @@ export class FolderSync {
 			if ((e as Error).name !== "AbortError")
 				this.#host.status = `Could not link the folder: ${(e as Error).message}`;
 		}
-	}
+	};
 
 	/** Stops writing to the folder. Its files and the project's both stay as they are. */
 	unlink = async () => {
@@ -237,9 +254,10 @@ export class FolderSync {
 		this.link = null;
 		this.#sigs = new Map();
 		this.notice = null;
-		if (this.#host.projectId) await deleteFolder(this.#host.projectId).catch(() => {});
+		if (this.#host.projectId)
+			await deleteFolder(this.#host.projectId).catch(() => {});
 		this.#host.status = `Unlinked from ${link.name}. The project stays in ${hostWord()}.`;
-	}
+	};
 
 	/** Replaces the project's files with what is in the folder now. */
 	reload = async () => {
@@ -261,7 +279,7 @@ export class FolderSync {
 		} catch (e) {
 			this.notice = { kind: "error", message: (e as Error).message };
 		}
-	}
+	};
 
 	/** Keeps the project's version of the files the folder changed. */
 	keepProjectVersion = () => {
@@ -269,7 +287,10 @@ export class FolderSync {
 		if (n?.kind === "changed") {
 			this.#sigs = n.sigs;
 			// Files that were added outside the editor are left alone.
-			this.dirty = new Set([...this.dirty, ...n.paths.filter((p) => this.#host.files().has(p))]);
+			this.dirty = new Set([
+				...this.dirty,
+				...n.paths.filter((p) => this.#host.files().has(p)),
+			]);
 			this.notice = null;
 			this.persist();
 		} else if (n?.kind === "conflict") {
@@ -283,22 +304,28 @@ export class FolderSync {
 				this.persist();
 			});
 		}
-	}
+	};
 
 	/** Writes the changed files to the folder, one flush at a time. */
 	flush = (): Promise<void> => {
 		clearTimeout(this.#timer);
 		this.#flushing = this.#flushing.then(this.write, this.write);
 		return this.#flushing;
-	}
+	};
 
 	write = async () => {
 		const link = this.link;
 		// Writing over a folder that has changed under us would lose those
 		// changes, so it waits for the user's answer to a notice.
-		if (!link || !this.dirty.size || (this.notice && this.notice.kind !== "error"))
+		if (
+			!link ||
+			!this.dirty.size ||
+			(this.notice && this.notice.kind !== "error")
+		)
 			return;
-		const todo = [...this.dirty].map((p) => [p, this.#host.files().get(p)] as const);
+		const todo = [...this.dirty].map(
+			(p) => [p, this.#host.files().get(p)] as const,
+		);
 		try {
 			if ((await link.permission()) !== "granted") {
 				this.notice = { kind: "permission" };
@@ -317,7 +344,8 @@ export class FolderSync {
 			this.#sigs = sigs;
 			// A file edited again while it was being written stays pending.
 			const rest = new Set(this.dirty);
-			for (const [p, d] of todo) if (this.#host.files().get(p) === d) rest.delete(p);
+			for (const [p, d] of todo)
+				if (this.#host.files().get(p) === d) rest.delete(p);
 			this.dirty = rest;
 			if (this.notice?.kind === "error") this.notice = null;
 			this.persist();
@@ -326,7 +354,7 @@ export class FolderSync {
 		} finally {
 			this.writing = false;
 		}
-	}
+	};
 
 	/** Looks for changes made outside the editor. */
 	check = async () => {
@@ -347,9 +375,19 @@ export class FolderSync {
 			}
 			const found = await findExternalChanges(link, this.#host.files(), known);
 			// Edited, written or switched while scanning: the next check sees it.
-			if (!found || link !== this.link || known !== this.#sigs || this.dirty.size) return;
+			if (
+				!found ||
+				link !== this.link ||
+				known !== this.#sigs ||
+				this.dirty.size
+			)
+				return;
 			if (found.changed.length)
-				this.notice = { kind: "changed", paths: found.changed, sigs: found.sigs };
+				this.notice = {
+					kind: "changed",
+					paths: found.changed,
+					sigs: found.sigs,
+				};
 			else {
 				this.#sigs = found.sigs;
 				this.persist();
@@ -357,5 +395,5 @@ export class FolderSync {
 		} catch {
 			// A file may be half written (a git checkout): the next check tries again.
 		}
-	}
+	};
 }

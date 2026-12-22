@@ -56,7 +56,8 @@ export class Review {
 		});
 	}
 
-	sets = $derived.by(() => this.#host.sets.map((s) => {
+	sets = $derived.by(() =>
+		this.#host.sets.map((s) => {
 			const inputs = designFingerprint(this.#host.files, s.design);
 			return {
 				key: s.cards_file ?? s.name,
@@ -66,19 +67,43 @@ export class Review {
 					content: contentHash(c, inputs),
 				})),
 			};
-		}));
-	doc = $derived.by(() => reconcileQa(
-			parseQa(this.#host.files.has(QA_FILE) ? textOf(this.#host.files.get(QA_FILE)!) : undefined),
+		}),
+	);
+	doc = $derived.by(() =>
+		reconcileQa(
+			parseQa(
+				this.#host.files.has(QA_FILE)
+					? textOf(this.#host.files.get(QA_FILE)!)
+					: undefined,
+			),
 			this.sets,
-		));
-	key = $derived.by(() => this.#host.currentSet?.cards_file ?? this.#host.currentSet?.name ?? "");
-	hashes = $derived.by(() => this.sets.find((s) => s.key === this.key)?.cards.map((c) => c.hash) ?? []);
-	content = $derived.by(() => this.sets.find((s) => s.key === this.key)?.cards.map((c) => c.content) ?? []);
-	statuses = $derived.by(() => (this.#host.currentSet?.cards ?? []).map((c, i) =>
+		),
+	);
+	key = $derived.by(
+		() =>
+			this.#host.currentSet?.cards_file ?? this.#host.currentSet?.name ?? "",
+	);
+	hashes = $derived.by(
+		() =>
+			this.sets.find((s) => s.key === this.key)?.cards.map((c) => c.hash) ?? [],
+	);
+	content = $derived.by(
+		() =>
+			this.sets.find((s) => s.key === this.key)?.cards.map((c) => c.content) ??
+			[],
+	);
+	statuses = $derived.by(() =>
+		(this.#host.currentSet?.cards ?? []).map((c, i) =>
 			statusOf(this.doc.cards[this.key]?.[c.id], this.hashes[i]),
-		));
-	entry = $derived.by(() => this.#host.currentCard ? this.doc.cards[this.key]?.[this.#host.currentCard.id] : undefined);
-	pins = $derived.by(() => (this.entry?.comments ?? []).flatMap((c, i) =>
+		),
+	);
+	entry = $derived.by(() =>
+		this.#host.currentCard
+			? this.doc.cards[this.key]?.[this.#host.currentCard.id]
+			: undefined,
+	);
+	pins = $derived.by(() =>
+		(this.entry?.comments ?? []).flatMap((c, i) =>
 			c.x === undefined || c.y === undefined
 				? []
 				: [
@@ -91,8 +116,10 @@ export class Review {
 							active: this.active === c.id,
 						},
 					],
-		));
-	rows = $derived.by(() => this.#host.sets.flatMap((s, si) =>
+		),
+	);
+	rows = $derived.by(() =>
+		this.#host.sets.flatMap((s, si) =>
 			s.cards.flatMap((c, i) => {
 				const e = this.doc.cards[this.sets[si]?.key]?.[c.id];
 				if (!e) return [];
@@ -107,7 +134,8 @@ export class Review {
 					},
 				];
 			}),
-		));
+		),
+	);
 
 	mark = (mark: QaMark | null) => {
 		const c = this.#host.currentCard;
@@ -127,39 +155,55 @@ export class Review {
 				this.content[this.#host.cardIndex],
 			),
 		);
-	}
+	};
 
 	add = (text: string) => {
 		const c = this.#host.currentCard;
 		if (!c) return;
-		const r = withComment(this.doc, this.key, c.id, this.hashes[this.#host.cardIndex], {
-			text,
-			content: this.content[this.#host.cardIndex],
-			...this.reviewer.stamp(),
-		});
+		const r = withComment(
+			this.doc,
+			this.key,
+			c.id,
+			this.hashes[this.#host.cardIndex],
+			{
+				text,
+				content: this.content[this.#host.cardIndex],
+				...this.reviewer.stamp(),
+			},
+		);
 		this.#host.write(r.doc);
 		this.active = r.id;
-	}
+	};
 
 	edit = (
 		id: string,
 		patch: Partial<Pick<QaComment, "text" | "resolved" | "x" | "y">>,
 	) => {
 		if (this.#host.currentCard)
-			this.#host.write(withCommentEdit(this.doc, this.key, this.#host.currentCard.id, id, patch));
-	}
+			this.#host.write(
+				withCommentEdit(
+					this.doc,
+					this.key,
+					this.#host.currentCard.id,
+					id,
+					patch,
+				),
+			);
+	};
 
 	remove = (id: string) => {
 		if (this.#host.currentCard)
-			this.#host.write(withoutComment(this.doc, this.key, this.#host.currentCard.id, id));
+			this.#host.write(
+				withoutComment(this.doc, this.key, this.#host.currentCard.id, id),
+			);
 		if (this.active === id) this.active = null;
 		if (this.pinTarget === id) this.pinTarget = null;
-	}
+	};
 
 	placePin = (x: number, y: number) => {
 		if (!this.pinTarget) return;
 		this.edit(this.pinTarget, { x: Math.round(x), y: Math.round(y) });
 		this.active = this.pinTarget;
 		this.pinTarget = null;
-	}
+	};
 }
