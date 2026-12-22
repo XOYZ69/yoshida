@@ -4293,7 +4293,7 @@
 				</span>
 			</div>
 		{/if}
-		<header class="top">
+		<header class="top" data-testid="top-bar">
 			<span class="brand"><Logo size={26} /></span>
 			<span class="ver">{engine.version}</span>
 			{#if channel}
@@ -4427,7 +4427,7 @@
 		</header>
 
 		{#if mode === "build"}
-			<aside class="left">
+			<aside class="left" data-testid="nav-panel">
 				<div class="tabs tabbar" role="tablist">
 					<button
 						role="tab"
@@ -4509,7 +4509,7 @@
 					/>
 				{/if}
 			</aside>
-			<div class="split-l">
+			<div class="split-l" data-testid="nav-splitter">
 				<Splitter
 					axis="x"
 					label="Left panel width"
@@ -4523,7 +4523,7 @@
 			</div>
 
 			<main class="center">
-				<div class="toolbar">
+				<div class="toolbar" data-testid="design-toolbar">
 					<span class="adds">
 						<span
 							class="btn-group group"
@@ -4659,7 +4659,7 @@
 					ondone={panels.save}
 				/>
 			</div>
-			<aside class="right">
+			<aside class="right" data-testid="inspector-panel">
 				{#if doc}
 					<Inspector
 						{doc}
@@ -4705,7 +4705,7 @@
 				{/if}
 			</aside>
 		{:else}
-			<aside class="files">
+			<aside class="files" data-testid="side-panel">
 				<div class="tabs tabbar" role="tablist">
 					<button
 						role="tab"
@@ -4856,7 +4856,7 @@
 				ondone={panels.save}
 			/>
 		</div>
-		<footer class="problems-pane">
+		<footer class="problems-pane" data-testid="problems-panel">
 			<Problems
 				{diagnostics}
 				onselect={openDiagnostic}

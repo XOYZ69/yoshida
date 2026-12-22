@@ -50,8 +50,8 @@ const rendered = () =>
 
 async function fileText(path) {
 	await p.click('button[role=tab]:has-text("Advanced")');
-	await p.click('aside.files .tabs button:has-text("Files")');
-	await p.click(`aside.files li[data-path="${path}"] .row`);
+	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
+	await p.click(`[data-testid=side-panel] li[data-path="${path}"] .row`);
 	await p.waitForSelector(".cm-content");
 	const t = await p.evaluate(() => {
 		const el = document.querySelector(".cm-content");
@@ -131,7 +131,7 @@ ok(
 );
 
 // Params: groups, A to Z view, filter
-await p.click('.left .tabs button:has-text("Params")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Params")');
 const sections = await p.locator(".params .section .title").allTextContents();
 ok(
 	"params are grouped",
@@ -175,7 +175,7 @@ ok(
 );
 
 // Enum options editor: add, rename (updates the cards), templates warn
-await p.click('.left .tabs button:has-text("Params")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Params")');
 await p.click('.param .head:has(.mono:text-is("star_type"))');
 const optInputs = p.locator(".param.open .opts li input");
 ok("enum options are rows", (await optInputs.count()) === 2);
@@ -187,14 +187,14 @@ ok(
 	(await p.locator(".param.open .opts li input").count()) === 3,
 );
 // Give the card a value, then rename that option.
-await p.click('.left .tabs button:has-text("Card data")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Card data")');
 await p
 	.locator('.fld:has(.name:has-text("star_type")) button[aria-haspopup]')
 	.first()
 	.click();
 await p.locator('[role=option]:has-text("red")').click();
 await settle();
-await p.click('.left .tabs button:has-text("Params")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Params")');
 await p.click('.param .head:has(.mono:text-is("star_type"))');
 const red = p.locator(".param.open .opts li input").nth(1);
 await red.fill("crimson");
@@ -225,7 +225,7 @@ ok(
 );
 
 // Notes in the card form
-await p.click('.left .tabs button:has-text("Card data")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Card data")');
 const info = p.locator('.fld:has(.name:has-text("author")) .info');
 ok("note shows an info icon", (await info.count()) === 1);
 await info.hover();
@@ -249,7 +249,7 @@ await p.keyboard.press("Control+z");
 await settle();
 
 // Files tab: choose a folder, upload into it, rename a referenced file
-await p.click('.left .tabs button:has-text("Files")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Files")');
 await p.click('.ftree li[data-path="assets/images/lvl"] .row');
 const png = await readFile(`${shots}/v04-card-form.png`);
 const chooser = p.waitForEvent("filechooser");
@@ -285,13 +285,13 @@ ok(
 	c.cards[0].art === "assets/images/portrait.jpg",
 	c.cards[0].art,
 );
-const probs = (await p.textContent(".problems-pane")) ?? "";
+const probs = (await p.textContent("[data-testid=problems-panel]")) ?? "";
 ok(
 	"no problems after the rename",
 	!probs.includes("portrait"),
 	probs.slice(0, 120),
 );
-await p.click('.left .tabs button:has-text("Files")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Files")');
 await p
 	.locator('.ftree li[data-path="assets/images/cards/effect.png"]')
 	.dragTo(p.locator('.ftree li[data-path="assets/images"]'));
@@ -303,7 +303,7 @@ await p.click(".dialog .ghost");
 await p.screenshot({ path: `${shots}/v04-files.png` });
 
 // Card browser
-await p.click('.left .tabs button:has-text("Card data")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Card data")');
 await p.click('.cards-head button:has-text("Browse")');
 await p.waitForSelector(".win");
 ok("card browser table", (await p.locator(".win .tr").count()) === 1);
@@ -341,13 +341,13 @@ await p.keyboard.press("Escape");
 ok("escape closes the window", (await p.locator(".win").count()) === 0);
 
 // Splitters
-const left0 = (await p.locator("aside.left").boundingBox()).width;
-const sp = await p.locator(".split-l .split").boundingBox();
+const left0 = (await p.locator("[data-testid=nav-panel]").boundingBox()).width;
+const sp = await p.locator("[data-testid=nav-splitter] .split").boundingBox();
 await p.mouse.move(sp.x + 2, sp.y + 200);
 await p.mouse.down();
 await p.mouse.move(sp.x + 82, sp.y + 200, { steps: 4 });
 await p.mouse.up();
-const left1 = (await p.locator("aside.left").boundingBox()).width;
+const left1 = (await p.locator("[data-testid=nav-panel]").boundingBox()).width;
 ok(
 	"left panel resizes",
 	Math.round(left1 - left0) === 80,
@@ -357,17 +357,17 @@ await p.reload();
 await rendered();
 ok(
 	"panel size is remembered",
-	Math.round((await p.locator("aside.left").boundingBox()).width) ===
+	Math.round((await p.locator("[data-testid=nav-panel]").boundingBox()).width) ===
 		Math.round(left1),
 );
-await p.dblclick(".split-l .split");
+await p.dblclick("[data-testid=nav-splitter] .split");
 ok(
 	"double-click resets",
-	Math.round((await p.locator("aside.left").boundingBox()).width) === 250,
+	Math.round((await p.locator("[data-testid=nav-panel]").boundingBox()).width) === 250,
 );
 
 // Themed dialogs move by their title
-await p.click('.left .tabs button:has-text("Layers")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Layers")');
 await p.click(".tree li.end", { button: "right", force: true });
 await p.locator('.menu [role=menuitem]:has-text("Divider")').click();
 await p.waitForTimeout(300);
@@ -386,9 +386,9 @@ await p.click(".dialog .ghost");
 
 // List items by key: suggestions after `list.` and `list["`, bracket form for
 // keys that are not plain names.
-await p.click('.left .tabs button:has-text("Layers")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Layers")');
 await p.locator('.tree .row:has-text("stats_text")').first().click();
-const tmpl = p.locator('aside.right .cm-content[aria-label="text"]').first();
+const tmpl = p.locator('[data-testid=inspector-panel] .cm-content[aria-label="text"]').first();
 const keyOptions = () =>
 	p.locator(".cm-tooltip-autocomplete li").allTextContents();
 await tmpl.click();
@@ -423,11 +423,11 @@ await p.keyboard.press("Control+a");
 await p.keyboard.type("{stats.Speed}");
 ok(
 	"a key after the dot is not flagged",
-	(await p.locator("aside.right .cm-content [class*=unknown]").count()) === 0,
+	(await p.locator("[data-testid=inspector-panel] .cm-content [class*=unknown]").count()) === 0,
 );
 
 await p.emulateMedia({ colorScheme: "dark" });
-await p.click('.left .tabs button:has-text("Params")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Params")');
 await p.screenshot({ path: `${shots}/v04-params-dark.png` });
 ok("no page errors", !logs.length, logs.join("\n"));
 await b.close();

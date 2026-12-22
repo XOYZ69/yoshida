@@ -89,9 +89,9 @@ const row = (id) => p.locator(`.tree .row:has(.name:text-is("${id}"))`).first();
 const win = () => p.locator('[role="dialog"][aria-label^="Fonts"]');
 const tab = (name) => win().getByRole("tab", { name, exact: true });
 const fontField = () =>
-	p.locator('aside.right button[aria-label="font"]').first();
+	p.locator('[data-testid=inspector-panel] button[aria-label="font"]').first();
 const aaButton = () =>
-	p.locator('aside.right button[aria-label="Browse fonts"]').first();
+	p.locator('[data-testid=inspector-panel] button[aria-label="Browse fonts"]').first();
 const flat = (ls) =>
 	ls.flatMap((l) => [l, ...(l.layers ? flat(l.layers) : [])]);
 
@@ -104,8 +104,8 @@ async function selectTitle() {
 // The design JSON, read the way ui-features.mjs reads a file.
 async function fileText(path) {
 	await p.click('button[role=tab]:has-text("Advanced")');
-	await p.click('aside.files .tabs button:has-text("Files")');
-	await p.click(`aside.files li[data-path="${path}"] .row`);
+	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
+	await p.click(`[data-testid=side-panel] li[data-path="${path}"] .row`);
 	await p.waitForSelector(".cm-content");
 	const t = await p.evaluate(() => {
 		const el = document.querySelector(".cm-content");
@@ -121,8 +121,8 @@ const design = async () =>
 // Whether a project file is listed in the Files tab.
 async function inFiles(path) {
 	await p.click('button[role=tab]:has-text("Advanced")');
-	await p.click('aside.files .tabs button:has-text("Files")');
-	const n = await p.locator(`aside.files li[data-path="${path}"]`).count();
+	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
+	const n = await p.locator(`[data-testid=side-panel] li[data-path="${path}"]`).count();
 	await p.click('button[role=tab]:has-text("Builder")');
 	await selectTitle();
 	return n === 1;

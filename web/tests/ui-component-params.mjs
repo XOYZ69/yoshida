@@ -46,15 +46,15 @@ const rendered = () =>
 const errorCount = async () =>
 	Number(
 		/(\d+) errors?/.exec(
-			(await p.locator(".problems-pane").innerText()) ?? "",
+			(await p.locator("[data-testid=problems-panel]").innerText()) ?? "",
 		)?.[1] ?? 0,
 	);
 
 /** The view of the Advanced editor with `path` open. */
 async function openInCode(path) {
 	await p.click('button[role=tab]:has-text("Advanced")');
-	await p.click('aside.files .tabs button:has-text("Files")');
-	await p.click(`aside.files li[data-path="${path}"] .row`);
+	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
+	await p.click(`[data-testid=side-panel] li[data-path="${path}"] .row`);
 	await p.waitForSelector(".cm-content");
 	await p.waitForTimeout(300);
 }
@@ -80,8 +80,8 @@ async function setFileText(path, text) {
 }
 async function hasFile(path) {
 	await p.click('button[role=tab]:has-text("Advanced")');
-	await p.click('aside.files .tabs button:has-text("Files")');
-	const n = await p.locator(`aside.files li[data-path="${path}"]`).count();
+	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
+	const n = await p.locator(`[data-testid=side-panel] li[data-path="${path}"]`).count();
 	await p.click('button[role=tab]:has-text("Builder")');
 	return n > 0;
 }
@@ -152,7 +152,7 @@ ok("redo: the component is back", await hasFile(made));
 
 // --- The args in the inspector.
 await row("req_row").locator(".row").click();
-const args = p.locator('aside.right section[data-goto="args"]');
+const args = p.locator('[data-testid=inspector-panel] section[data-goto="args"]');
 ok("the inspector has an Args section", (await args.count()) === 1);
 ok("with a row for the param", (await args.locator('[data-arg="requirement"]').count()) === 1);
 ok("a name passed on shows as an expression", (await args.locator('[data-arg="requirement"] .fx-toggle').getAttribute("aria-pressed")) === "true");
@@ -170,7 +170,7 @@ await rendered();
 ok("fixed text renders without errors", (await errorCount()) === 0, await status());
 
 // --- A second include of the same component gets an id_prefix.
-await p.locator(".toolbar .add-component").click();
+await p.locator("[data-testid=design-toolbar] .add-component").click();
 const again = menuItem("Req row");
 ok("the component is offered again", !(await again.isDisabled()), (await again.textContent()) ?? "");
 await again.click();
@@ -189,16 +189,16 @@ await rendered();
 ok("the component shows on its own", /rendered in/.test(await status()), await status());
 ok("its layers are listed", (await row("req_text").count()) === 1 && (await row("req_row").count()) === 0);
 ok("exports are off", await p.locator('.exports button:has-text("PNG")').isDisabled());
-await p.click('aside.left .tabs button:has-text("Params")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Params")');
 await p.locator('input[aria-label="New param name"]').fill("tint");
 await p.keyboard.press("Enter");
 await settle();
 comp = JSON.parse(await fileText(made));
 ok("a param added in the Params tab goes to the component", !!comp.params?.tint, JSON.stringify(comp.params));
-await p.click('aside.left .tabs button:has-text("Card data")');
-ok("the Card data tab shows the preview", /Preview of/.test(await p.locator("aside.left").innerText()));
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Card data")');
+ok("the Card data tab shows the preview", /Preview of/.test(await p.locator("[data-testid=nav-panel]").innerText()));
 const before = await p.evaluate(() => localStorage.getItem("yoshida.componentPreview"));
-const field = p.locator("aside.left textarea").first();
+const field = p.locator("[data-testid=nav-panel] textarea").first();
 await field.fill("Preview text");
 await field.press("Tab");
 await settle();
@@ -208,9 +208,9 @@ await rendered();
 ok("and the preview renders with it", /rendered in/.test(await status()), await status());
 
 // Completion inside the component lists its params.
-await p.click('aside.left .tabs button:has-text("Layers")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Layers")');
 await row("req_text").locator(".row").click();
-const text = p.locator('aside.right .cm-content[aria-label="text"]').first();
+const text = p.locator('[data-testid=inspector-panel] .cm-content[aria-label="text"]').first();
 await text.click();
 await p.keyboard.press("ControlOrMeta+End");
 await p.keyboard.insertText(" {ti");
@@ -231,7 +231,7 @@ await row("req_row").locator(".row").click();
 await settle();
 const tintRow = args.locator('[data-arg="tint"]');
 ok("a required param is marked", /tint \*/.test(await tintRow.innerText()), await tintRow.innerText());
-ok("its missing arg shows error 1118", /tint/.test(await tintRow.innerText()) && (await p.locator(".problems-pane").innerText()).includes("1118"), await p.locator(".problems-pane").innerText());
+ok("its missing arg shows error 1118", /tint/.test(await tintRow.innerText()) && (await p.locator("[data-testid=problems-panel]").innerText()).includes("1118"), await p.locator("[data-testid=problems-panel]").innerText());
 await p.screenshot({ path: `${shots}/component-args.png` });
 
 ok("no page errors", logs.length === 0, logs.join("\n"));

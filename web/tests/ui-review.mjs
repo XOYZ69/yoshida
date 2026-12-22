@@ -55,8 +55,8 @@ const rendered = () =>
 
 async function fileText(path) {
 	await p.click('button[role=tab]:has-text("Advanced")');
-	await p.click('aside.files .tabs button:has-text("Files")');
-	await p.click(`aside.files li[data-path="${path}"] .row`);
+	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
+	await p.click(`[data-testid=side-panel] li[data-path="${path}"] .row`);
 	await p.waitForSelector(".cm-content");
 	const t = await p.evaluate(() => {
 		const el = document.querySelector(".cm-content");
@@ -85,7 +85,7 @@ ok(
 	"top bar has no export or add buttons",
 	(await p
 		.locator(
-			'header.top > button:has-text("Export"), header.top > button:has-text("Design"), header.top > button:has-text("Upload image"), header.top > button:has-text("Add files")',
+			'[data-testid=top-bar] > button:has-text("Export"), [data-testid=top-bar] > button:has-text("Design"), [data-testid=top-bar] > button:has-text("Upload image"), [data-testid=top-bar] > button:has-text("Add files")',
 		)
 		.count()) === 0,
 );
@@ -129,15 +129,15 @@ await p.keyboard.press("Escape");
 // ------------------------------------------------------------ panels and tabs
 
 const leftBorder = await p
-	.locator("aside.left")
+	.locator("[data-testid=nav-panel]")
 	.evaluate((e) => getComputedStyle(e).borderRightWidth);
-const split = await p.locator(".split-l").boundingBox();
+const split = await p.locator("[data-testid=nav-splitter]").boundingBox();
 ok(
 	"one 1px line between panels (no double border)",
 	leftBorder === "0px" && Math.round(split.width) === 1,
 	`border=${leftBorder} split=${split.width}`,
 );
-const tabs = p.locator(".left .tabbar > button");
+const tabs = p.locator("[data-testid=nav-panel] .tabbar > button");
 const tabStyle = await tabs.evaluateAll((els) =>
 	els.map((e) => {
 		const s = getComputedStyle(e);
@@ -161,7 +161,7 @@ ok(
 
 // ------------------------------------------------------------ toolbar
 
-const adds = p.locator('.toolbar [aria-label="Add layer"] > button');
+const adds = p.locator('[data-testid=design-toolbar] [aria-label="Add layer"] > button');
 const addBoxes = await adds.evaluateAll((els) =>
 	els.map((e) => {
 		const r = e.getBoundingClientRect();
@@ -194,7 +194,7 @@ ok(
 			.innerText()) === "Export…",
 );
 const pickH = await p.evaluate(() =>
-	[".pick .select", ".picker", '.toolbar [aria-label="Add layer"]'].map(
+	[".pick .select", ".picker", '[data-testid=design-toolbar] [aria-label="Add layer"]'].map(
 		(s) => document.querySelector(s)?.getBoundingClientRect().height,
 	),
 );
@@ -241,7 +241,7 @@ await p.screenshot({ path: `${shots}/review-toolbar.png` });
 // ------------------------------------------------------------ list enums (board game)
 
 await openExample("board-game");
-await p.click('.left .tabs button:has-text("Card data")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Card data")');
 await settle();
 // The first list with an enum field (rules, a text-only list, comes first).
 const widths = await p
@@ -262,7 +262,7 @@ ok(
 await p.screenshot({ path: `${shots}/review-list-enums.png` });
 
 // The item field editor of a list param: enum fields use the options editor.
-await p.click('.left .tabs button:has-text("Params")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Params")');
 await p.click('.param[data-param="tiles"] .head');
 await settle();
 const kind = p.locator('.param[data-param="tiles"] .item-field[data-field="kind"]');
@@ -285,7 +285,7 @@ ok(
 		d.params.tiles.item.kind.default === "plain",
 	JSON.stringify(d.params.tiles.item.kind.options),
 );
-await p.click('.left .tabs button:has-text("Params")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Params")');
 const openTiles = async () => {
 	if (!(await p.locator('.param.open[data-param="tiles"]').count()))
 		await p.click('.param[data-param="tiles"] .head');
@@ -324,7 +324,7 @@ ok(
 		),
 	),
 );
-await p.click('.left .tabs button:has-text("Params")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Params")');
 await openTiles();
 await p.locator('.param[data-param="tiles"]').scrollIntoViewIfNeeded();
 await p.screenshot({ path: `${shots}/review-item-fields.png` });

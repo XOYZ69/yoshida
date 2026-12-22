@@ -44,8 +44,8 @@ const rendered = () =>
 
 async function fileText(path) {
 	await p.click('button[role=tab]:has-text("Advanced")');
-	await p.click('aside.files .tabs button:has-text("Files")');
-	await p.click(`aside.files li[data-path="${path}"] .row`);
+	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
+	await p.click(`[data-testid=side-panel] li[data-path="${path}"] .row`);
 	await p.waitForSelector(".cm-content");
 	await p.waitForTimeout(300);
 	const t = await p.evaluate(() => {
@@ -93,9 +93,9 @@ await row("effects").locator(".fold").click();
 await row("effect_text").locator(".row").click();
 ok(
 	"the inspector says the layer is part of a component",
-	/Part of the component/.test((await p.locator("aside.right .component-part").textContent()) ?? ""),
+	/Part of the component/.test((await p.locator("[data-testid=inspector-panel] .component-part").textContent()) ?? ""),
 );
-const size = p.locator('aside.right .cm-content[aria-label="size"]').first();
+const size = p.locator('[data-testid=inspector-panel] .cm-content[aria-label="size"]').first();
 await size.click();
 await p.keyboard.press("ControlOrMeta+a");
 await p.keyboard.type("26");
@@ -174,14 +174,14 @@ des = JSON.parse(await fileText(design));
 ok("a second undo includes the old component again", des.layers.find((l) => l.id === "effects").include === component);
 
 // --- Including a component from the Add bar.
-await p.locator(".toolbar .add-component").click();
+await p.locator("[data-testid=design-toolbar] .add-component").click();
 const entry = menuItem("Effect row");
 ok("a component already in the design is offered again, with an id_prefix", !(await entry.isDisabled()) && /id_prefix/.test((await entry.textContent()) ?? ""), (await entry.textContent()) ?? "");
 await p.keyboard.press("Escape");
 await row("effects").locator(".row").click();
 await p.keyboard.press("Delete");
 await settle();
-await p.locator(".toolbar .add-component").click();
+await p.locator("[data-testid=design-toolbar] .add-component").click();
 await menuItem("Effect row").click();
 await settle();
 await rendered();
@@ -226,8 +226,8 @@ ok("the empty dot removes the tag", des.layers.find((l) => l.id === "name")?.tag
 
 async function hasFileIn(path) {
 	await p.click('button[role=tab]:has-text("Advanced")');
-	await p.click('aside.files .tabs button:has-text("Files")');
-	const n = await p.locator(`aside.files li[data-path="${path}"]`).count();
+	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
+	const n = await p.locator(`[data-testid=side-panel] li[data-path="${path}"]`).count();
 	await p.click('button[role=tab]:has-text("Builder")');
 	return n > 0;
 }

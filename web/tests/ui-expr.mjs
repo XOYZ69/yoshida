@@ -41,7 +41,7 @@ const rendered = () =>
 	);
 const row = (id) => p.locator(`.tree .row:has(.name:text-is("${id}"))`).first();
 const field = (label) =>
-	p.locator(`aside.right .cm-content[aria-label="${label}"]`).first();
+	p.locator(`[data-testid=inspector-panel] .cm-content[aria-label="${label}"]`).first();
 
 await p.goto(base);
 await rendered();
@@ -63,7 +63,7 @@ ok(
 );
 
 // The caret is in the second argument of max.
-const crumbs = p.locator("aside.right .yx-crumbs");
+const crumbs = p.locator("[data-testid=inspector-panel] .yx-crumbs");
 ok(
 	"the breadcrumb shows the path to the caret",
 	(await crumbs.count()) === 1 &&

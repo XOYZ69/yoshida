@@ -105,12 +105,12 @@ ok("linking writes the project's files", "yoshida.json" in first && Object.keys(
 ok("the chip names the folder", /linked-test/.test(await chip()));
 
 // A change in the editor is written without pressing save.
-await p.click('.left .tabs button:has-text("Files")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Files")');
 const png = await readFile(
 	path.join(import.meta.dirname, "fixtures/editor-test/assets/images/cards/spell.png"),
 ).catch(() => Buffer.from("not really a png"));
 const chooser = p.waitForEvent("filechooser");
-await p.click('.left .bar button[aria-label="Upload files"]');
+await p.click('[data-testid=nav-panel] .bar button[aria-label="Upload files"]');
 await (await chooser).setFiles([{ name: "auto-written.png", mimeType: "image/png", buffer: png }]);
 await waitDisk((d) => "auto-written.png" in d);
 ok("an upload is written to the folder by itself", true);
@@ -181,11 +181,11 @@ ok("the folder's version can be taken", /Edited while closed/.test((await disk()
 await menu("Unlink from");
 await p.waitForFunction(() => !document.querySelector('[data-testid="folder-chip"]'));
 const before = Object.keys(await disk()).length;
-await p.click('.left .tabs button:has-text("Files")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Files")');
 const chooser2 = p.waitForEvent("filechooser");
-await p.click('.left .bar button[aria-label="Upload files"]');
+await p.click('[data-testid=nav-panel] .bar button[aria-label="Upload files"]');
 await (await chooser2).setFiles([{ name: "after-unlink.png", mimeType: "image/png", buffer: png }]);
-await p.waitForSelector('.left li[data-path$="after-unlink.png"]');
+await p.waitForSelector('[data-testid=nav-panel] li[data-path$="after-unlink.png"]');
 await p.waitForTimeout(1500);
 ok("after unlinking nothing is written to the folder", Object.keys(await disk()).length === before);
 

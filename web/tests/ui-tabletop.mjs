@@ -62,7 +62,7 @@ const rendered = () =>
 	);
 const settle = () => p.waitForTimeout(700);
 const sum = () => p.evaluate(() => window.__pictureSum());
-const insp = "aside.right";
+const insp = "[data-testid=inspector-panel]";
 const field = (label) =>
 	p.locator(`${insp} .cm-content[aria-label="${label}"]`).first();
 const row = (id) => p.locator(`.tree li[data-id="${id}"] > .row`).first();

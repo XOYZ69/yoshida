@@ -53,8 +53,8 @@ ok("loads the poker example", (await p.textContent(".pname")) === "poker", await
 
 async function fileText(path) {
 	await p.click('button[role=tab]:has-text("Advanced")');
-	await p.click('aside.files .tabs button:has-text("Files")');
-	await p.click(`aside.files li[data-path="${path}"] .row`);
+	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
+	await p.click(`[data-testid=side-panel] li[data-path="${path}"] .row`);
 	await p.waitForSelector(".cm-content");
 	const t = await p.evaluate(() => {
 		const el = document.querySelector(".cm-content");
@@ -232,7 +232,7 @@ after = JSON.parse(await fileText(design));
 ok("undo back to no group", !newGroups(after).length);
 
 // Themed selects
-await p.locator(".toolbar .picker .current").click();
+await p.locator("[data-testid=design-toolbar] .picker .current").click();
 const pickerSearch = p.locator('.pop input[aria-label="Search cards"]');
 await pickerSearch.waitFor();
 await pickerSearch.fill("7D");
@@ -250,7 +250,7 @@ ok(
 );
 
 // Param rename
-await p.click('.left .tabs button:has-text("Params")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Params")');
 await p.click('.param .head:has(.mono:text-is("rank"))');
 const nameInput = p.locator(".param.open input.mono").first();
 await nameInput.fill("value");
@@ -279,7 +279,7 @@ ok(
 );
 
 // Card list
-await p.click('.left .tabs button:has-text("Card data")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Card data")');
 const cardCount = async () =>
 	Number((await p.textContent(".cards-head .muted")).replace(/\D/g, ""));
 const c0 = await cardCount();
@@ -296,13 +296,13 @@ await idInput.press("Enter");
 await settle();
 // The list is virtualized and has 40 cards: search to bring the row in.
 // Poker cards have no name param, so the row shows the id as its name.
-const cardSearch = p.locator('.left .cards input[aria-label="Search cards"]');
+const cardSearch = p.locator('[data-testid=nav-panel] .cards input[aria-label="Search cards"]');
 await cardSearch.fill("renamed");
 await p.waitForTimeout(150);
 ok(
 	"rename card",
 	(await p
-		.locator('.left .cards [role=option] .name:text-is("renamed")')
+		.locator('[data-testid=nav-panel] .cards [role=option] .name:text-is("renamed")')
 		.count()) === 1,
 );
 await cardSearch.fill("");
@@ -317,7 +317,7 @@ await settle();
 ok("delete card", (await cardCount()) === c1);
 await cardSearch.fill("AH");
 await p.waitForTimeout(150);
-const found = await p.locator(".left .cards [role=option]").count();
+const found = await p.locator("[data-testid=nav-panel] .cards [role=option]").count();
 ok("card search filters", found === 1, `rows=${found}`);
 
 // Add an image with the project menu's Add files
@@ -338,7 +338,7 @@ ok(
 );
 
 // Upload an image from an image layer's picker
-await p.click('.toolbar button:has-text("Image")');
+await p.click('[data-testid=design-toolbar] button:has-text("Image")');
 await settle();
 await p
 	.locator('.inspector button[aria-label="Choose or upload an image"]')
@@ -391,15 +391,15 @@ ok(
 		(await p.locator(".tag").count()) === 0,
 );
 await p.click('button[role=tab]:has-text("Advanced")');
-await p.click('aside.files .tabs button:has-text("Files")');
+await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
 ok(
 	"uploaded image survives reload",
 	(await p
-		.locator('aside.files li[data-path="assets/images/logo.png"]')
+		.locator('[data-testid=side-panel] li[data-path="assets/images/logo.png"]')
 		.count()) === 1,
 );
 await p.click('button[role=tab]:has-text("Builder")');
-await p.click('.toolbar button[aria-label="Design file"]');
+await p.click('[data-testid=design-toolbar] button[aria-label="Design file"]');
 // "New design…" is a command row in the same list, not a design.
 const designsAfter = await p
 	.locator("[role=option]:not(.action)")

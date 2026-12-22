@@ -39,7 +39,7 @@ const rendered = () =>
 	);
 const row = (id) => p.locator(`.tree .row:has(.name:text-is("${id}"))`).first();
 const field = (label) =>
-	p.locator(`aside.right .cm-content[aria-label="${label}"]`).first();
+	p.locator(`[data-testid=inspector-panel] .cm-content[aria-label="${label}"]`).first();
 /** The token `text` in an expression field (a highlighted span). */
 const token = (f, text) => f.locator(`span:text-is("${text}")`).first();
 const tip = p.locator(".cm-tooltip-hover .yx-hover");
@@ -64,7 +64,7 @@ await rendered();
 
 // A param: type, card value, Ctrl+click opens it in the Params tab. The
 // first board leaves c_paper at its default; the night board sets it.
-await p.locator(".toolbar .picker .current").click();
+await p.locator("[data-testid=design-toolbar] .picker .current").click();
 const pickerSearch = p.locator('.pop input[aria-label="Search cards"]');
 await pickerSearch.waitFor();
 await pickerSearch.fill("night");
@@ -96,7 +96,7 @@ await ctrlClick(fill, "c_paper");
 ok(
 	"Ctrl+click on a param opens the Params tab",
 	await p
-		.locator('.left .tabs button:has-text("Params")')
+		.locator('[data-testid=nav-panel] .tabs button:has-text("Params")')
 		.evaluate((e) => e.classList.contains("active")),
 );
 const param = p.locator('.param[data-param="c_paper"]');
@@ -113,7 +113,7 @@ ok(
 );
 
 // A built-in function: signature and docs; Ctrl+click goes nowhere.
-await p.click('.left .tabs button:has-text("Layers")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Layers")');
 await row("panel_shadow").click();
 const shadowFill = field("fill");
 t = await hover(shadowFill, "with_alpha");
@@ -145,11 +145,11 @@ await ctrlClick(tx, "i");
 ok(
 	"Ctrl+click on a repeat name shows the repeat settings",
 	await p
-		.locator('aside.right [data-goto="repeat"]')
+		.locator('[data-testid=inspector-panel] [data-goto="repeat"]')
 		.evaluate((e) => e.classList.contains("goto-flash")),
 );
 await ctrlClick(field("translate.x"), "tile_x");
-const fn = p.locator('aside.right [data-goto="function:tile_x"]');
+const fn = p.locator('[data-testid=inspector-panel] [data-goto="function:tile_x"]');
 ok(
 	"Ctrl+click on a design function shows it in the design settings",
 	(await fn.count()) === 1 &&

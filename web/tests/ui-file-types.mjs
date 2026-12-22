@@ -66,7 +66,7 @@ async function packFixture(name) {
 
 await p.goto(base);
 await rendered();
-await p.click('.left .tabs button:has-text("Files")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Files")');
 
 // Icons per file kind (poker)
 const kinds = {
@@ -207,7 +207,7 @@ await (await chooser).setFiles({
 	buffer: await packFixture("editor-test"),
 });
 await rendered();
-await p.click('.left .tabs button:has-text("Files")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Files")');
 ok(
 	"images show a thumbnail",
 	(await row("assets/images/cards/spell.png")
@@ -320,7 +320,7 @@ const nameW = await row("assets/images/lvl/level-star-blue.png")
 	.evaluate((e) => e.getBoundingClientRect().width);
 
 // Narrowest left panel
-const sp = await p.locator(".split-l .split").boundingBox();
+const sp = await p.locator("[data-testid=nav-splitter] .split").boundingBox();
 await p.mouse.move(sp.x + sp.width / 2, sp.y + sp.height / 2);
 await p.mouse.down();
 await p.mouse.move(0, sp.y + sp.height / 2, { steps: 4 });
@@ -348,7 +348,7 @@ ok(
 	!(await row("cards").locator(".name").getAttribute("title")),
 );
 await p.screenshot({ path: `${shots}/files-narrow.png` });
-await p.dblclick(".split-l .split");
+await p.dblclick("[data-testid=nav-splitter] .split");
 
 ok("no page errors", !logs.length, logs.join("\n"));
 await b.close();

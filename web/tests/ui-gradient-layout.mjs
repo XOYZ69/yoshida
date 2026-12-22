@@ -58,7 +58,7 @@ const rendered = () =>
 	);
 const settle = () => p.waitForTimeout(700);
 const sum = () => p.evaluate(() => window.__pictureSum());
-const insp = "aside.right";
+const insp = "[data-testid=inspector-panel]";
 const field = (label) =>
 	p.locator(`${insp} .cm-content[aria-label="${label}"]`).first();
 const fieldText = async (label) => (await field(label).innerText().catch(() => "")).trim();
@@ -91,8 +91,8 @@ async function select(id) {
 /** The text of a project file, from the Advanced view. */
 async function fileText(path) {
 	await p.click('button[role=tab]:has-text("Advanced")');
-	await p.click('aside.files .tabs button:has-text("Files")');
-	await p.click(`aside.files li[data-path="${path}"] .row`);
+	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
+	await p.click(`[data-testid=side-panel] li[data-path="${path}"] .row`);
 	await p.waitForSelector(".cm-content");
 	await p.waitForTimeout(300);
 	const t = await p.evaluate(() => {

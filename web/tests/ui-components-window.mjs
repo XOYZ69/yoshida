@@ -42,8 +42,8 @@ const rendered = () =>
 	);
 async function fileText(path) {
 	await p.click('button[role=tab]:has-text("Advanced")');
-	await p.click('aside.files .tabs button:has-text("Files")');
-	await p.click(`aside.files li[data-path="${path}"] .row`);
+	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
+	await p.click(`[data-testid=side-panel] li[data-path="${path}"] .row`);
 	await p.waitForSelector(".cm-content");
 	await p.waitForTimeout(300);
 	const t = await p.evaluate(() => {
@@ -60,7 +60,7 @@ const projectFiles = () =>
 	);
 async function listFiles() {
 	await p.click('button[role=tab]:has-text("Advanced")');
-	await p.click('aside.files .tabs button:has-text("Files")');
+	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
 	const out = await projectFiles();
 	await p.click('button[role=tab]:has-text("Builder")');
 	return out;

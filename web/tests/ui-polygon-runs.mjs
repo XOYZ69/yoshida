@@ -55,22 +55,22 @@ await settle();
 ok("a new polygon has 3 outline points", (await outline()).includes(3), JSON.stringify(await outline()));
 ok("a new polygon has vertex handles", (await vertices()) === 3, String(await vertices()));
 
-await p.locator('aside.right button:has-text("+ run")').click();
+await p.locator('[data-testid=inspector-panel] button:has-text("+ run")').click();
 await rendered();
 await settle();
-ok("the run shows in the inspector", (await p.locator("aside.right .run").count()) === 1);
+ok("the run shows in the inspector", (await p.locator("[data-testid=inspector-panel] .run").count()) === 1);
 ok("the run adds 3 points to the outline", (await outline()).includes(6), JSON.stringify(await outline()));
 ok("a polygon with a run has no vertex handles", (await vertices()) === 0, String(await vertices()));
 ok("no error after adding the run", !/error/i.test(await status()), await status());
 
-const count = p.locator('aside.right .run-head input[title="Number of points"]');
+const count = p.locator('[data-testid=inspector-panel] .run-head input[title="Number of points"]');
 await count.fill("5");
 await count.press("Tab");
 await rendered();
 await settle();
 ok("the count changes the points", (await outline()).includes(8), JSON.stringify(await outline()));
 
-await p.locator('aside.right .run-head button[title="Remove run"]').click();
+await p.locator('[data-testid=inspector-panel] .run-head button[title="Remove run"]').click();
 await rendered();
 await settle();
 ok("removing the run restores the outline", (await outline()).includes(3), JSON.stringify(await outline()));
