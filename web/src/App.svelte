@@ -154,11 +154,9 @@
 		slug,
 		textOf,
 		UTC_OFFSET_LIMIT,
-		utcOffsetOf,
 		groupSets,
 		newProjectFiles,
 		withSet,
-		withUtcOffset,
 		writeCsv,
 	} from "./lib/project";
 	import {
@@ -172,7 +170,6 @@
 		reconcileQa,
 		statusOf,
 		openComments,
-		stampNow,
 		withComment,
 		withCommentEdit,
 		withMark,
@@ -186,19 +183,16 @@
 		backendById,
 		type FolderLink,
 	} from "./lib/folder/backend";
+	import type { Sigs } from "./lib/folder/sync";
 	// The desktop app's backend first: it wins wherever both are supported.
 	import "./lib/folder/native";
 	import "./lib/folder/browser";
+	import { Reviewer } from "./lib/state/reviewer.svelte";
+	import { ProjectSettings } from "./lib/state/settings.svelte";
+	import { FolderSync } from "./lib/state/folder.svelte";
+	import { History, type Snapshot } from "./lib/state/history.svelte";
+	import { layoutDefaults, PanelLayout } from "./lib/state/layout.svelte";
 	import {
-		diffCount,
-		diffFiles,
-		type FileDiff,
-		findExternalChanges,
-		planReconnect,
-		type Sigs,
-	} from "./lib/folder/sync";
-	import {
-		deleteFolder,
 		deleteProject,
 		formatAge,
 		formatSize,
@@ -209,7 +203,6 @@
 		newProjectId,
 		type ProjectMeta,
 		persistStorage,
-		saveFolder,
 		saveProject,
 		setLastProject,
 	} from "./lib/store";
@@ -322,19 +315,6 @@
 	let projectId: string | null = $state(null);
 	let myProjects = $state.raw<ProjectMeta[]>([]);
 	let files = $state.raw<Files>(new Map());
-	let dirty = $state.raw(new Set<string>());
-	/** The folder on disk this project is linked to, or null. */
-	let folder = $state.raw<FolderLink | null>(null);
-	/** Fingerprints of the folder's files after the last sync. */
-	let folderSigs: Sigs = new Map();
-	type FolderNotice =
-		| { kind: "permission" }
-		| { kind: "changed"; paths: string[]; sigs: Sigs }
-		| { kind: "conflict"; diff: FileDiff }
-		| { kind: "error"; message: string };
-	/** Something about the linked folder that needs an answer from the user. */
-	let folderNotice = $state.raw<FolderNotice | null>(null);
-	let folderWriting = $state(false);
 	let selected: string | null = $state(null);
 	let check = $state.raw<CheckResult | null>(null);
 	let setName = $state("");
@@ -530,45 +510,7 @@
 		savePref(dragKey, { mode: m });
 	}
 
-	// Panel sizes, remembered in this browser. null: share the space evenly.
-	const layoutDefaults = {
-		left: 250,
-		right: 370,
-		bottom: 160,
-		cardList: 220,
-		files: 280,
-		preview: null as number | null,
-		codeBottom: 200,
-	};
-	let sizes = $state(loadPref("yoshida.layout", layoutDefaults));
-	const saveSizes = () => savePref("yoshida.layout", sizes);
-	// Saved sizes are clamped to the window, so a panel dragged wide on a big
-	// screen (or before the window shrank) never pushes the layout off-screen.
-	let winW = $state(window.innerWidth);
-	let winH = $state(window.innerHeight);
-	const clamp = (v: number, lo: number, hi: number) =>
-		Math.max(lo, Math.min(Math.max(lo, hi), v));
-	/** Space left for the side panels: the window minus the splitter tracks and the smallest middle column. */
-	const sideRoom = $derived(winW - 10 - (mode === "build" ? 360 : 300));
-	const rightW = $derived(clamp(sizes.right, 260, sideRoom - 200));
-	const leftW = $derived(clamp(sizes.left, 200, sideRoom - rightW));
-	const previewW = $derived(
-		sizes.preview === null
-			? null
-			: clamp(sizes.preview, 260, sideRoom - 200),
-	);
-	const filesW = $derived(
-		clamp(sizes.files, 200, sideRoom - (previewW ?? 320)),
-	);
-	/** The problems panel leaves the stage (or editor) at least 240px plus the top bar. */
-	const bottomMax = $derived(Math.max(60, winH - 320));
-	const bottomH = $derived(
-		clamp(
-			mode === "build" ? sizes.bottom : sizes.codeBottom,
-			60,
-			bottomMax,
-		),
-	);
+	const panels = new PanelLayout(() => mode);
 	let appEl: HTMLDivElement | undefined = $state();
 	/** Current size of a grid area, for a splitter that starts dragging. */
 	function areaSize(sel: string, axis: "x" | "y") {
@@ -944,10 +886,8 @@
 		saveState = saved ? "saved" : id ? "unsaved" : "idle";
 		if (id) setLastProject(id);
 		files = f;
-		dirty = new Set();
-		folder = link;
-		folderSigs = sigs;
-		folderNotice = null;
+		if (link) sync.attach(link, sigs);
+		else sync.detach();
 		lastRender = null;
 		check = null;
 		setName = "";
@@ -956,8 +896,7 @@
 		locked = new Set();
 		image = null;
 		layout = [];
-		undoStack = [];
-		redoStack = [];
+		history.clear();
 		uploadFolder = "";
 		filesSelected = null;
 		filesHighlight = null;
@@ -972,7 +911,7 @@
 			fileList.find((p) => p.endsWith(".design.json")) ??
 			fileList[0] ??
 			null;
-		if (link && id) persistFolder();
+		if (link && id) sync.persist();
 		await refresh();
 	}
 
@@ -989,7 +928,7 @@
 			const p = await loadProject(id);
 			if (!p) return false;
 			await openProject(p.meta.name, p.files, null, id, true);
-			await reopenFolder(id);
+			await sync.reopen(id);
 			return true;
 		} catch (e) {
 			status = `Could not open the saved project: ${(e as Error).message}`;
@@ -1086,7 +1025,7 @@
 	// example becomes a saved project on its first change.
 	$effect(() => {
 		const f = files;
-		if (!f.size || f === savedFiles || (!projectId && !dirty.size)) return;
+		if (!f.size || f === savedFiles || (!projectId && !sync.dirty.size)) return;
 		saveState = "unsaved";
 		clearTimeout(saveTimer);
 		saveTimer = setTimeout(saveInBrowser, 600);
@@ -1116,7 +1055,7 @@
 	function onHide() {
 		if (document.visibilityState === "hidden" && saveState === "unsaved")
 			saveInBrowser();
-		if (document.visibilityState === "visible") checkFolder();
+		if (document.visibilityState === "visible") sync.check();
 	}
 
 	async function renameProject() {
@@ -1139,7 +1078,7 @@
 		// A linked project: the folder on disk is not touched, only the copy in
 		// this browser and the link to the folder go.
 		let linked: string | null = null;
-		if (meta.id === projectId && folder) linked = folder.name;
+		if (meta.id === projectId && sync.link) linked = sync.link.name;
 		else {
 			const rec = await loadFolder(meta.id).catch(() => null);
 			if (rec) {
@@ -1174,10 +1113,7 @@
 		savedFiles = null;
 		saveState = "idle";
 		files = new Map();
-		dirty = new Set();
-		folder = null;
-		folderSigs = new Map();
-		folderNotice = null;
+		sync.detach();
 		lastRender = null;
 		check = null;
 		setName = "";
@@ -1187,8 +1123,7 @@
 		locked = new Set();
 		image = null;
 		layout = [];
-		undoStack = [];
-		redoStack = [];
+		history.clear();
 		uploadFolder = "";
 		filesSelected = null;
 		filesHighlight = null;
@@ -1260,12 +1195,12 @@
 				disabled: !projectName,
 				action: addFiles,
 			},
-			folder
+			sync.link
 				? {
-						label: `Unlink from ${folder.name}`,
+						label: `Unlink from ${sync.link.name}`,
 						icon: "folder",
 						detail: "keeps the files, stops writing to them",
-						action: unlinkFolder,
+						action: sync.unlink,
 					}
 				: {
 						label: "Link to folder…",
@@ -1274,15 +1209,15 @@
 							? "edit the files on disk, saved as you work"
 							: `not available in ${hostWord()}, click to see why`,
 						disabled: !open,
-						action: linkFolder,
+						action: sync.linkTo,
 					},
-			...(folder
+			...(sync.link
 				? [
 						{
 							label: "Reload from folder",
 							icon: "folder",
 							detail: "after changes outside the editor",
-							action: reloadFromFolder,
+							action: sync.reload,
 						} satisfies MenuItem,
 					]
 				: []),
@@ -1297,7 +1232,7 @@
 				label: "Project settings…",
 				detail: "UTC offset for render time",
 				disabled: !open,
-				action: openSettings,
+				action: settings.show,
 			},
 			{
 				label: "Rename…",
@@ -1372,7 +1307,7 @@
 		const stem = slug(name);
 		const f: Files = newProjectFiles(name, stem);
 		openProject(stem, f, null, newProjectId()).then(() => {
-			dirty = new Set(f.keys());
+			sync.dirty = new Set(f.keys());
 			mode = "build";
 		});
 	}
@@ -1567,7 +1502,7 @@
 			status = "Already in the project.";
 			return [];
 		}
-		recordMany(changes.map((c) => snap(c.path)));
+		history.recordMany(changes.map((c) => snap(c.path)));
 		await writeFiles(changes);
 		const added = changes.map((c) => c.path);
 		filesHighlight = added[0];
@@ -1640,7 +1575,7 @@
 			const data = rewritten.get(from) ?? files.get(from)!;
 			changes.push({ path: to, data: edit ? edit(to, data) : data });
 		}
-		recordMany(changes.map((c) => snap(c.path)));
+		history.recordMany(changes.map((c) => snap(c.path)));
 		await writeFiles(changes);
 		const n = [...refs.values()].reduce((a, r) => a + r.files.size, 0);
 		if (selected && renames.has(selected))
@@ -1681,7 +1616,7 @@
 			)
 		)
 			changes.push({ path: join(dir, keepName), data: new Uint8Array() });
-		recordMany(changes.map((c) => snap(c.path)));
+		history.recordMany(changes.map((c) => snap(c.path)));
 		await writeFiles(changes);
 		if (selected && gone.includes(selected)) selected = null;
 		if (filesSelected && gone.includes(filesSelected)) filesSelected = null;
@@ -1690,7 +1625,7 @@
 
 	async function newFolder(parent: string, name: string) {
 		const path = join(join(parent, name), keepName);
-		recordMany([snap(path)]);
+		history.recordMany([snap(path)]);
 		await writeFiles([{ path, data: new Uint8Array() }]);
 	}
 
@@ -1698,7 +1633,7 @@
 		const data = files.get(path);
 		if (!data) return;
 		const to = freePath(files, path);
-		recordMany([snap(to)]);
+		history.recordMany([snap(to)]);
 		await writeFiles([{ path: to, data }]);
 		filesSelected = to;
 		filesHighlight = to;
@@ -1815,51 +1750,16 @@
 		fontsTarget = { ...target };
 	}
 
-	// Project settings (the manifest's utc_offset).
-	let settingsOpen = $state(false);
-	let offsetText = $state("");
-	let offsetError = $state("");
-
 	function manifestText(): string | undefined {
 		const d = files.get(MANIFEST);
 		return d ? textOf(d) : undefined;
 	}
 
-	function openSettings() {
-		offsetText = String(utcOffsetOf(manifestText()));
-		offsetError = "";
-		settingsOpen = true;
-	}
-
-	/** Writes utc_offset into yoshida.json (left out when 0). */
-	async function setUtcOffset(hours: number) {
-		const before = manifestText();
-		// No manifest and no offset: nothing to write.
-		if (before === undefined && hours === 0) return;
-		try {
-			const text = withUtcOffset(before, hours);
-			offsetError = "";
-			offsetText = hours ? String(hours) : "";
-			await updateFile(MANIFEST, text, true);
-			status = hours
-				? `UTC offset set to ${hours} hours.`
-				: "UTC offset removed (0 hours).";
-		} catch (e) {
-			offsetError = `Could not update ${MANIFEST}: ${(e as Error).message}`;
-		}
-	}
-
-	/** Returns false, with the error shown, when raw is not a usable offset. */
-	function offsetEntered(raw: string): boolean {
-		const t = raw.trim();
-		const v = t === "" ? 0 : Number(t);
-		if (!Number.isFinite(v) || Math.abs(v) > UTC_OFFSET_LIMIT) {
-			offsetError = `Enter a number from -${UTC_OFFSET_LIMIT} to ${UTC_OFFSET_LIMIT}.`;
-			return false;
-		}
-		setUtcOffset(v);
-		return true;
-	}
+	const settings = new ProjectSettings({
+		manifest: manifestText,
+		write: (path, text) => updateFile(path, text, true),
+		say: (s) => (status = s),
+	});
 
 	/**
 	 * Adds font and license files, declares font names in the design and
@@ -1890,7 +1790,7 @@
 				changes.push({ path: c.path, data: bytesOf(c.text) });
 		}
 		if (!changes.length) return;
-		recordMany(changes.map((c) => snap(c.path)));
+		history.recordMany(changes.map((c) => snap(c.path)));
 		await writeFiles(changes);
 	}
 	const thumbCache = new Map<string, Promise<string | null>>();
@@ -1961,170 +1861,25 @@
 		else importFiles(list);
 	}
 
-	// ---------------------------------------------------------------- linked folder
-	//
-	// A project can be linked to a folder on disk (lib/folder): every change
-	// is written there as it happens, and changes made outside the editor (a
-	// git pull, another editor) are noticed and offered for reload. The link
-	// is kept in this browser, so a reload only asks for access again.
-
-	/** Remembers the link and the last sync for the next visit. */
-	async function persistFolder() {
-		const link = folder;
-		const id = projectId;
-		if (!link || !id) return;
-		try {
-			await saveFolder(id, {
-				backend: link.backend,
-				ref: link.ref,
-				sigs: [...folderSigs],
-			});
-		} catch {
-			// Not stored: the link works until the page is closed.
-		}
-	}
-
-	/** Reconnects the folder a saved project was linked to, if it had one. */
-	async function reopenFolder(id: string) {
-		const rec = await loadFolder(id);
-		const backend = rec && backendById(rec.backend);
-		if (!rec || !backend || id !== projectId) return;
-		const link = backend.open(rec.ref);
-		folder = link;
-		folderSigs = new Map(rec.sigs);
-		try {
-			if ((await link.permission()) !== "granted")
-				folderNotice = { kind: "permission" };
-			else await reconcileFolder();
-		} catch (e) {
-			folderNotice = { kind: "error", message: (e as Error).message };
-		}
-	}
-
-	/**
-	 * Compares the project with the folder after a reconnect: it is left alone
-	 * when equal, written out when only the project changed, and the user
-	 * chooses when both did.
-	 */
-	async function reconcileFolder() {
-		const link = folder;
-		if (!link) return;
-		const { files: onDisk, sigs } = await link.read();
-		const plan = planReconnect(files, onDisk, sigs, folderSigs);
-		if (link !== folder) return;
-		if (plan.kind === "ask") {
-			folderNotice = { kind: "conflict", diff: plan.diff };
-			return;
-		}
-		folderSigs = plan.sigs;
-		if (plan.kind === "push") markForWrite(plan.diff);
-		persistFolder();
-	}
-
-	function markForWrite(d: { onlyMine: string[]; onlyTheirs: string[]; differ: string[] }) {
-		dirty = new Set([...dirty, ...d.onlyMine, ...d.onlyTheirs, ...d.differ]);
-	}
-
-	/** Asks for access to the folder again (needs a click). */
-	async function allowFolder() {
-		const link = folder;
-		if (!link) return;
-		try {
-			if ((await link.permission(true)) !== "granted") {
-				status = `No access to ${link.name}. Allow it, or unlink the folder.`;
-				return;
-			}
-			folderNotice = null;
-			await reconcileFolder();
-		} catch (e) {
-			folderNotice = { kind: "error", message: (e as Error).message };
-		}
-	}
-
-	/** Links the open project to a folder the user picks. */
-	async function linkFolder() {
-		const backend = activeBackend();
-		if (!files.size) return;
-		if (!backend) {
-			await confirmAction({
-				title: "This browser cannot link a folder",
-				message:
-					"Linking needs the File System Access API: Chrome, Edge and other Chromium browsers have it. Brave has it switched off: open brave://flags/#file-system-access-api, set it to Enabled and restart Brave. Firefox and Safari do not have it; use Export project file there.",
-				confirm: "OK",
-			});
-			return;
-		}
-		try {
-			const link = await backend.pick();
-			const { files: onDisk, sigs } = await link.read();
-			const diff = diffFiles(files, onDisk);
-			if (diff.differ.length) {
-				const ok = await confirmAction({
-					title: `Link to '${link.name}'?`,
-					message: `${diff.differ.length} file(s) in the folder are replaced by this project's version. ${
-						diff.onlyTheirs.length
-							? `${diff.onlyTheirs.length} file(s) that exist only in the folder are added to the project. `
-							: ""
-					}Nothing else in the folder is deleted.`,
-					confirm: "Link and overwrite",
-					danger: true,
-				});
-				if (!ok) return;
-			}
-			if (folder) await unlinkFolder();
+	const sync = new FolderSync({
+		files: () => files,
+		get projectId() {
+			return projectId;
+		},
+		ensureProjectId: () => {
 			projectId ??= newProjectId();
-			if (diff.onlyTheirs.length) {
-				const next = new Map(files);
-				for (const p of diff.onlyTheirs) {
-					const d = onDisk.get(p) as Uint8Array;
-					next.set(p, d);
-					await engine.put(p, d);
-				}
-				files = next;
+		},
+		addFiles: async (list) => {
+			const next = new Map(files);
+			for (const [p, d] of list) {
+				next.set(p, d);
+				await engine.put(p, d);
 			}
-			folder = link;
-			folderSigs = sigs;
-			folderNotice = null;
-			markForWrite({ onlyMine: diff.onlyMine, onlyTheirs: [], differ: diff.differ });
-			await saveInBrowser();
-			await persistFolder();
-			status = `Linked to ${link.name}: changes are saved there as you work.`;
-			if (diff.onlyTheirs.length) await refresh();
-		} catch (e) {
-			if ((e as Error).name !== "AbortError")
-				status = `Could not link the folder: ${(e as Error).message}`;
-		}
-	}
-
-	/** Stops writing to the folder. Its files and the project's both stay as they are. */
-	async function unlinkFolder() {
-		const link = folder;
-		if (!link) return;
-		await flushFolder();
-		folder = null;
-		folderSigs = new Map();
-		folderNotice = null;
-		if (projectId) await deleteFolder(projectId).catch(() => {});
-		status = `Unlinked from ${link.name}. The project stays in ${hostWord()}.`;
-	}
-
-	/** Replaces the project's files with what is in the folder now. */
-	async function reloadFromFolder() {
-		const link = folder;
-		if (!link) return;
-		try {
-			if ((await link.permission(true)) !== "granted") {
-				folderNotice = { kind: "permission" };
-				return;
-			}
-			const { files: f, sigs } = await link.read();
-			if (link !== folder) return;
+			files = next;
+		},
+		replaceFiles: async (f) => {
 			files = f;
-			dirty = new Set();
-			folderSigs = sigs;
-			folderNotice = null;
-			undoStack = [];
-			redoStack = [];
+			history.clear();
 			if (filesSelected && !f.has(filesSelected)) filesSelected = null;
 			await engine.setFiles(f);
 			if (!selected || !f.has(selected))
@@ -2133,140 +1888,15 @@
 					fileList[0] ??
 					null;
 			await refresh();
-			persistFolder();
-			status = `Reloaded ${f.size} file(s) from ${link.name}.`;
-		} catch (e) {
-			folderNotice = { kind: "error", message: (e as Error).message };
-		}
-	}
-
-	/** Keeps the project's version of the files the folder changed. */
-	function keepProjectVersion() {
-		const n = folderNotice;
-		if (n?.kind === "changed") {
-			folderSigs = n.sigs;
-			// Files that were added outside the editor are left alone.
-			dirty = new Set([...dirty, ...n.paths.filter((p) => files.has(p))]);
-			folderNotice = null;
-			persistFolder();
-		} else if (n?.kind === "conflict") {
-			// Files that exist only in the folder are not deleted.
-			markForWrite({ ...n.diff, onlyTheirs: [] });
-			folderNotice = null;
-			// The folder's fingerprints are taken again so that the write
-			// below is not mistaken for an outside change.
-			folder?.scan().then((s) => {
-				folderSigs = s;
-				persistFolder();
-			});
-		}
-	}
-
-	let folderTimer: ReturnType<typeof setTimeout> | undefined;
-	let folderFlush: Promise<void> = Promise.resolve();
-
-	/** Writes the changed files to the folder, one flush at a time. */
-	function flushFolder(): Promise<void> {
-		clearTimeout(folderTimer);
-		folderFlush = folderFlush.then(writeToFolder, writeToFolder);
-		return folderFlush;
-	}
-
-	async function writeToFolder() {
-		const link = folder;
-		// Writing over a folder that has changed under us would lose those
-		// changes, so it waits for the user's answer to a notice.
-		if (!link || !dirty.size || (folderNotice && folderNotice.kind !== "error"))
-			return;
-		const todo = [...dirty].map((p) => [p, files.get(p)] as const);
-		try {
-			if ((await link.permission()) !== "granted") {
-				folderNotice = { kind: "permission" };
-				return;
-			}
-			folderWriting = true;
-			const sigs = new Map(folderSigs);
-			for (const [p, d] of todo) {
-				if (d) sigs.set(p, await link.write(p, d));
-				else {
-					await link.remove(p);
-					sigs.delete(p);
-				}
-			}
-			if (link !== folder) return;
-			folderSigs = sigs;
-			// A file edited again while it was being written stays pending.
-			const rest = new Set(dirty);
-			for (const [p, d] of todo) if (files.get(p) === d) rest.delete(p);
-			dirty = rest;
-			if (folderNotice?.kind === "error") folderNotice = null;
-			persistFolder();
-		} catch (e) {
-			folderNotice = { kind: "error", message: (e as Error).message };
-		} finally {
-			folderWriting = false;
-		}
-	}
-
-	// Writes shortly after a change, so typing is not one write per key.
-	$effect(() => {
-		if (!folder || !dirty.size || (folderNotice && folderNotice.kind !== "error"))
-			return;
-		clearTimeout(folderTimer);
-		folderTimer = setTimeout(flushFolder, 500);
-		return () => clearTimeout(folderTimer);
-	});
-
-	/** Looks for changes made outside the editor. */
-	async function checkFolder() {
-		const link = folder;
-		if (
-			!link ||
-			folderNotice ||
-			folderWriting ||
-			dirty.size ||
-			document.visibilityState !== "visible"
-		)
-			return;
-		const known = folderSigs;
-		try {
-			if ((await link.permission()) !== "granted") {
-				folderNotice = { kind: "permission" };
-				return;
-			}
-			const found = await findExternalChanges(link, files, known);
-			// Edited, written or switched while scanning: the next check sees it.
-			if (!found || link !== folder || known !== folderSigs || dirty.size) return;
-			if (found.changed.length)
-				folderNotice = { kind: "changed", paths: found.changed, sigs: found.sigs };
-			else {
-				folderSigs = found.sigs;
-				persistFolder();
-			}
-		} catch {
-			// A file may be half written (a git checkout): the next check tries again.
-		}
-	}
-
-	$effect(() => {
-		if (!folder) return;
-		const t = setInterval(checkFolder, 3000);
-		return () => clearInterval(t);
-	});
-
-	const folderNoticeText = $derived.by(() => {
-		const n = folderNotice;
-		const name = folder?.name ?? "";
-		if (!n) return "";
-		if (n.kind === "permission")
-			return `The browser needs your permission to use the folder '${name}' again.`;
-		if (n.kind === "changed") {
-			const shown = n.paths.slice(0, 3).join(", ");
-			return `${n.paths.length} file(s) in '${name}' changed outside the editor (${shown}${n.paths.length > 3 ? ", …" : ""}).`;
-		}
-		if (n.kind === "conflict")
-			return `'${name}' differs from this project: ${diffCount(n.diff)} file(s). They changed while the project was closed.`;
-		return `Could not write to '${name}': ${n.message}`;
+		},
+		save: () => saveInBrowser(),
+		refresh: () => refresh(),
+		get status() {
+			return status;
+		},
+		set status(v) {
+			status = v;
+		},
 	});
 
 	// ---------------------------------------------------------------- refresh
@@ -2413,44 +2043,16 @@
 	async function updateFile(path: string, text: string, immediate = false) {
 		const data = bytesOf(text);
 		files = new Map(files).set(path, data);
-		dirty = new Set(dirty).add(path);
+		sync.touch(path);
 		await engine.put(path, data);
 		if (immediate) refresh();
 		else scheduleRefresh();
 	}
 
-	/** The files one step changed, as they were before it (null: did not exist). */
-	type Snapshot = { path: string; data: Uint8Array | null }[];
-	let undoStack = $state.raw<Snapshot[]>([]);
-	let redoStack = $state.raw<Snapshot[]>([]);
-	let lastKey = "";
-	let lastTime = 0;
-
-	/**
-	 * Remembers a file's text before a change. Changes with the same key in
-	 * quick succession (typing, scrubbing, nudging) become one undo step.
-	 */
-	function record(path: string, before: string, key = "") {
-		const now = performance.now();
-		if (key && key === lastKey && now - lastTime < 1500) {
-			lastTime = now;
-			return;
-		}
-		lastKey = key;
-		lastTime = now;
-		undoStack = [
-			...undoStack.slice(-199),
-			[{ path, data: bytesOf(before) }],
-		];
-		redoStack = [];
-	}
-
-	/** One undo step for a change that touches several files. */
-	function recordMany(before: Snapshot) {
-		lastKey = "";
-		undoStack = [...undoStack.slice(-199), before];
-		redoStack = [];
-	}
+	const history = new History({
+		current: (path) => snap(path),
+		write: (changes) => writeFiles(changes),
+	});
 
 	function currentText(path: string) {
 		const d = files.get(path);
@@ -2462,17 +2064,13 @@
 		return { path, data: files.get(path) ?? null };
 	}
 
-	function restore(s: Snapshot) {
-		writeFiles(s);
-	}
-
 	/**
 	 * Writes several files at once (null deletes) and re-checks the project.
 	 * A folder's .keep marker goes away once the folder has other files.
 	 */
 	async function writeFiles(changes: Snapshot) {
 		const next = new Map(files);
-		const d = new Set(dirty);
+		const d = new Set(sync.dirty);
 		for (const c of changes) {
 			if (c.data) next.set(c.path, c.data);
 			else next.delete(c.path);
@@ -2486,7 +2084,7 @@
 			}
 		}
 		files = next;
-		dirty = d;
+		sync.dirty = d;
 		for (const c of changes) {
 			if (c.data) await engine.put(c.path, c.data);
 			else await engine.remove(c.path);
@@ -2494,26 +2092,8 @@
 		await refresh();
 	}
 
-	function undo() {
-		const s = undoStack.at(-1);
-		if (!s) return;
-		undoStack = undoStack.slice(0, -1);
-		redoStack = [...redoStack, s.map((f) => snap(f.path))];
-		lastKey = "";
-		restore(s);
-	}
-
-	function redo() {
-		const s = redoStack.at(-1);
-		if (!s) return;
-		redoStack = redoStack.slice(0, -1);
-		undoStack = [...undoStack, s.map((f) => snap(f.path))];
-		lastKey = "";
-		restore(s);
-	}
-
 	function editText(path: string, text: string) {
-		record(path, currentText(path), `text:${path}`);
+		history.record(path, currentText(path), `text:${path}`);
 		updateFile(path, text);
 	}
 
@@ -2523,7 +2103,7 @@
 		const text = currentText(cf);
 		try {
 			const next = setCardValue(cf, text, cardIndex, param, value);
-			record(cf, text, `card:${cardIndex}:${param}`);
+			history.record(cf, text, `card:${cardIndex}:${param}`);
 			updateFile(cf, next, true);
 		} catch (e) {
 			status = `Could not update ${cf}: ${(e as Error).message}`;
@@ -2534,31 +2114,11 @@
 		const before = currentText(QA_FILE);
 		const text = writeQa(next);
 		if (text === before) return;
-		record(QA_FILE, before);
+		history.record(QA_FILE, before);
 		updateFile(QA_FILE, text, true);
 	}
 
-	// Reviewer name: kept in this browser, written next to marks and comments.
-	const reviewerKey = "yoshida.reviewer";
-	let reviewer = $state(
-		(() => {
-			try {
-				return localStorage.getItem(reviewerKey) ?? "";
-			} catch {
-				return "";
-			}
-		})(),
-	);
-	function setReviewer(name: string) {
-		reviewer = name.trim().slice(0, 60);
-		try {
-			if (reviewer) localStorage.setItem(reviewerKey, reviewer);
-			else localStorage.removeItem(reviewerKey);
-		} catch {
-			// The name just is not remembered.
-		}
-	}
-	const stamp = () => ({ ...(reviewer ? { by: reviewer } : {}), at: stampNow() });
+	const reviewer = new Reviewer();
 
 	const qaEntry = $derived(
 		currentCard ? qaDoc.cards[qaKey]?.[currentCard.id] : undefined,
@@ -2591,7 +2151,7 @@
 				c.id,
 				mark,
 				qaHashes[cardIndex],
-				stamp(),
+				reviewer.stamp(),
 				qaContent[cardIndex],
 			),
 		);
@@ -2603,7 +2163,7 @@
 		const r = withComment(qaDoc, qaKey, c.id, qaHashes[cardIndex], {
 			text,
 			content: qaContent[cardIndex],
-			...stamp(),
+			...reviewer.stamp(),
 		});
 		writeQaDoc(r.doc);
 		qaActive = r.id;
@@ -2755,7 +2315,7 @@
 				op,
 				currentSet.cards.map((c) => c.id),
 			);
-			record(cf, text);
+			history.record(cf, text);
 			cardIndex = r.index;
 			updateFile(cf, r.text, true);
 		} catch (e) {
@@ -2888,7 +2448,7 @@
 			}
 		}
 		if (!changes.length) return;
-		recordMany(changes.map((c) => snap(c.path)));
+		history.recordMany(changes.map((c) => snap(c.path)));
 		writeFiles(changes);
 	}
 
@@ -2939,10 +2499,10 @@
 		if (!changes.length) return false;
 		const only = changes.length === 1 ? changes[0] : null;
 		if (only && files.has(only.path)) {
-			record(only.path, currentText(only.path), key);
+			history.record(only.path, currentText(only.path), key);
 			updateFile(only.path, only.text, true);
 		} else {
-			recordMany(changes.map((c) => snap(c.path)));
+			history.recordMany(changes.map((c) => snap(c.path)));
 			writeFiles(changes.map((c) => ({ path: c.path, data: bytesOf(c.text) })));
 		}
 		return true;
@@ -3193,7 +2753,7 @@
 		if (!name) return;
 		track("feature", "component.new");
 		const path = componentPath(name, (p) => files.has(p));
-		recordMany([snap(path)]);
+		history.recordMany([snap(path)]);
 		await writeFiles([
 			{ path, data: bytesOf(formatJson(newComponent(name))) },
 		]);
@@ -3274,7 +2834,7 @@
 					if (!(k in out)) out[k] = v;
 				c.text = formatJson(out);
 			}
-		recordMany(changes.map((c) => snap(c.path)));
+		history.recordMany(changes.map((c) => snap(c.path)));
 		selectedLayers = [id];
 		leftTab = "layers";
 		status = `Component '${name}' saved as ${path}.`;
@@ -3357,7 +2917,7 @@
 		if (to === path) {
 			const data = files.get(path);
 			if (!data) return;
-			recordMany([snap(path)]);
+			history.recordMany([snap(path)]);
 			await writeFiles([{ path, data: named(data) }]);
 		} else {
 			if (!(await movePaths([[path, to]], (p, d) => (p === to ? named(d) : d))))
@@ -3384,7 +2944,7 @@
 		if (!ok) return;
 		const wasOpen = editingComponent === path;
 		const changes: Snapshot = [{ path, data: null }];
-		recordMany(changes.map((c) => snap(c.path)));
+		history.recordMany(changes.map((c) => snap(c.path)));
 		await writeFiles(changes);
 		if (wasOpen) {
 			setName = sets[0]?.name ?? "";
@@ -4161,7 +3721,7 @@
 			if (!changed.has(p) && files.has(p)) engine.put(p, files.get(p)!);
 		liveTouched = new Set();
 		const wrote = writeDoc(d);
-		lastKey = "";
+		history.breakRun();
 		if (!wrote) {
 			dragSprite = null;
 			if (live || previewSkipped) refresh();
@@ -4190,8 +3750,8 @@
 		}
 		if (mod && !typing && (k === "z" || k === "y")) {
 			e.preventDefault();
-			if (k === "y" || e.shiftKey) redo();
-			else undo();
+			if (k === "y" || e.shiftKey) history.redo();
+			else history.undo();
 			return;
 		}
 		if (k === "escape" && browsing && !typing) {
@@ -5526,9 +5086,9 @@
 
 <svelte:document onvisibilitychange={onHide} />
 <svelte:window
-	onfocus={checkFolder}
-	bind:innerWidth={winW}
-	bind:innerHeight={winH}
+	onfocus={sync.check}
+	bind:innerWidth={panels.winW}
+	bind:innerHeight={panels.winH}
 	onkeydown={onKey}
 	oncopy={(e) => onCopy(e)}
 	oncut={(e) => onCopy(e, true)}
@@ -5658,14 +5218,14 @@
 		</div>
 		<div class="btn-group history" role="group" aria-label="History">
 			<button
-				onclick={undo}
-				disabled={!undoStack.length}
+				onclick={() => history.undo()}
+				disabled={!history.canUndo}
 				aria-label="Undo"
 				title="Undo (Ctrl+Z)"><Icon name="undo" /></button
 			>
 			<button
-				onclick={redo}
-				disabled={!redoStack.length}
+				onclick={() => history.redo()}
+				disabled={!history.canRedo}
 				aria-label="Redo"
 				title="Redo (Ctrl+Shift+Z)"><Icon name="redo" /></button
 			>
@@ -5676,8 +5236,8 @@
 {#snippet filesPanel()}
 	<FileBrowser
 		{files}
-		{dirty}
-		saveTarget={folder?.name ?? null}
+		dirty={sync.dirty}
+		saveTarget={sync.link?.name ?? null}
 		uses={fileUses}
 		usedBy={fileUsedBy}
 		problems={fileProblems}
@@ -5843,7 +5403,7 @@
 				index={cardIndex}
 				height={Math.max(
 					60,
-					Math.min(sizes.cardList, currentSet.cards.length * 34 + 8),
+					Math.min(panels.sizes.cardList, currentSet.cards.length * 34 + 8),
 				)}
 				onpick={(i) => {
 					cardIndex = i;
@@ -5856,13 +5416,13 @@
 					<Splitter
 						axis="y"
 						label="Card list height"
-						size={() => sizes.cardList}
+						size={() => panels.sizes.cardList}
 						min={80}
 						max={2000}
-						onresize={(px) => (sizes.cardList = px)}
+						onresize={(px) => (panels.sizes.cardList = px)}
 						onreset={() =>
-							(sizes.cardList = layoutDefaults.cardList)}
-						ondone={saveSizes}
+							(panels.sizes.cardList = layoutDefaults.cardList)}
+						ondone={panels.save}
 					/>
 				</div>
 			{/if}
@@ -5965,11 +5525,11 @@
 	<div
 		bind:this={appEl}
 		class="app"
-		style:--left-w="{leftW}px"
-		style:--right-w="{rightW}px"
-		style:--bottom-h="{bottomH}px"
-		style:--files-w="{filesW}px"
-		style:--preview-w={previewW ? `${previewW}px` : "minmax(320px, 1fr)"}
+		style:--left-w="{panels.leftW}px"
+		style:--right-w="{panels.rightW}px"
+		style:--bottom-h="{panels.bottomH}px"
+		style:--files-w="{panels.filesW}px"
+		style:--preview-w={panels.previewW ? `${panels.previewW}px` : "minmax(320px, 1fr)"}
 		class:build={mode === "build"}
 		class:dropping
 		ondragover={onDragOver}
@@ -5979,23 +5539,23 @@
 		ondrop={onDrop}
 		role="application"
 	>
-		{#if folderNotice}
+		{#if sync.notice}
 			<div class="folder-toast" role="alert" data-testid="folder-notice">
 				<Icon name="alert" />
-				<span class="msg">{folderNoticeText}</span>
+				<span class="msg">{sync.noticeText}</span>
 				<span class="actions">
-					{#if folderNotice.kind === "permission"}
-						<button onclick={allowFolder}>Allow access</button>
-					{:else if folderNotice.kind === "changed"}
-						<button onclick={reloadFromFolder}>Reload from folder</button>
-						<button onclick={keepProjectVersion}>Keep project version</button>
-					{:else if folderNotice.kind === "conflict"}
-						<button onclick={reloadFromFolder}>Use folder version</button>
-						<button onclick={keepProjectVersion}>Use project version</button>
+					{#if sync.notice.kind === "permission"}
+						<button onclick={sync.allow}>Allow access</button>
+					{:else if sync.notice.kind === "changed"}
+						<button onclick={sync.reload}>Reload from folder</button>
+						<button onclick={sync.keepProjectVersion}>Keep project version</button>
+					{:else if sync.notice.kind === "conflict"}
+						<button onclick={sync.reload}>Use folder version</button>
+						<button onclick={sync.keepProjectVersion}>Use project version</button>
 					{:else}
-						<button onclick={flushFolder}>Try again</button>
+						<button onclick={sync.flush}>Try again</button>
 					{/if}
-					<button onclick={unlinkFolder}>Unlink</button>
+					<button onclick={sync.unlink}>Unlink</button>
 				</span>
 			</div>
 		{/if}
@@ -6029,8 +5589,8 @@
 			</button>
 			<span
 				class="saved {saveState}"
-				title={folder
-					? `Linked to the folder '${folder.name}': changes are written to the files in it. The browser does not reveal where that folder is (a network drive works too), so check the folder itself. A copy is also kept in ${hostWord()}. Nothing is sent to a server.`
+				title={sync.link
+					? `Linked to the folder '${sync.link.name}': changes are written to the files in it. The browser does not reveal where that folder is (a network drive works too), so check the folder itself. A copy is also kept in ${hostWord()}. Nothing is sent to a server.`
 					: `Projects are saved in ${hostWord()} only; their content is never sent to a server. Use Export project file in the project menu to keep a copy elsewhere.`}
 			>
 				{#if saveState === "saved"}<Icon name="check" />{:else if saveState === "unsaved"}<span class="dot" aria-hidden="true"></span>{:else if saveState === "error"}<Icon name="alert" />{/if}
@@ -6038,8 +5598,8 @@
 					>{saveState === "saving"
 						? "Saving…"
 						: saveState === "saved"
-							? folder
-								? `Saved to folder ${folder.name}`
+							? sync.link
+								? `Saved to folder ${sync.link.name}`
 								: `Saved in ${hostWord()}`
 							: saveState === "unsaved"
 								? "Unsaved"
@@ -6096,18 +5656,18 @@
 					</label>
 				{/if}
 			</span>
-			{#if folder}
+			{#if sync.link}
 				<span
 					class="folder-chip"
-					class:warn={!!folderNotice}
+					class:warn={!!sync.notice}
 					data-testid="folder-chip"
-					title="Linked to the folder {folder.name}: changes are written there as you make them, and changes made outside the editor are offered for reload"
+					title="Linked to the folder {sync.link.name}: changes are written there as you make them, and changes made outside the editor are offered for reload"
 				>
-					<Icon name={folderNotice ? "alert" : "folder"} />
+					<Icon name={sync.notice ? "alert" : "folder"} />
 					<span class="text"
-						>{folder.name} · {folderNotice
+						>{sync.link.name} · {sync.notice
 							? "needs attention"
-							: folderWriting || dirty.size
+							: sync.writing || sync.dirty.size
 								? "writing…"
 								: "in sync"}</span
 					>
@@ -6221,10 +5781,10 @@
 					label="Left panel width"
 					size={() => areaSize(".left", "x")}
 					min={200}
-					max={sideRoom - rightW}
-					onresize={(px) => (sizes.left = px)}
-					onreset={() => (sizes.left = layoutDefaults.left)}
-					ondone={saveSizes}
+					max={panels.sideRoom - panels.rightW}
+					onresize={(px) => (panels.sizes.left = px)}
+					onreset={() => (panels.sizes.left = layoutDefaults.left)}
+					ondone={panels.save}
 				/>
 			</div>
 
@@ -6359,10 +5919,10 @@
 					label="Right panel width"
 					size={() => areaSize(".right", "x")}
 					min={260}
-					max={sideRoom - leftW}
-					onresize={(px) => (sizes.right = px)}
-					onreset={() => (sizes.right = layoutDefaults.right)}
-					ondone={saveSizes}
+					max={panels.sideRoom - panels.leftW}
+					onresize={(px) => (panels.sizes.right = px)}
+					onreset={() => (panels.sizes.right = layoutDefaults.right)}
+					ondone={panels.save}
 				/>
 			</div>
 			<aside class="right">
@@ -6450,10 +6010,10 @@
 					label="Files panel width"
 					size={() => areaSize(".files", "x")}
 					min={200}
-					max={sideRoom - (previewW ?? 320)}
-					onresize={(px) => (sizes.files = px)}
-					onreset={() => (sizes.files = layoutDefaults.files)}
-					ondone={saveSizes}
+					max={panels.sideRoom - (panels.previewW ?? 320)}
+					onresize={(px) => (panels.sizes.files = px)}
+					onreset={() => (panels.sizes.files = layoutDefaults.files)}
+					ondone={panels.save}
 				/>
 			</div>
 			<main class="editor-pane">
@@ -6512,10 +6072,10 @@
 					label="Preview width"
 					size={() => areaSize(".preview-pane", "x")}
 					min={260}
-					max={sideRoom - filesW}
-					onresize={(px) => (sizes.preview = px)}
-					onreset={() => (sizes.preview = null)}
-					ondone={saveSizes}
+					max={panels.sideRoom - panels.filesW}
+					onresize={(px) => (panels.sizes.preview = px)}
+					onreset={() => (panels.sizes.preview = null)}
+					ondone={panels.save}
 				/>
 			</div>
 			<section class="preview-pane">
@@ -6550,16 +6110,16 @@
 				label="Problems panel height"
 				size={() => areaSize(".problems-pane", "y")}
 				min={60}
-				max={bottomMax}
+				max={panels.bottomMax}
 				onresize={(px) =>
 					mode === "build"
-						? (sizes.bottom = px)
-						: (sizes.codeBottom = px)}
+						? (panels.sizes.bottom = px)
+						: (panels.sizes.codeBottom = px)}
 				onreset={() =>
 					mode === "build"
-						? (sizes.bottom = layoutDefaults.bottom)
-						: (sizes.codeBottom = layoutDefaults.codeBottom)}
-				ondone={saveSizes}
+						? (panels.sizes.bottom = layoutDefaults.bottom)
+						: (panels.sizes.codeBottom = layoutDefaults.codeBottom)}
+				ondone={panels.save}
 			/>
 		</div>
 		<footer class="problems-pane">
@@ -6595,13 +6155,13 @@
 	/>
 {/if}
 
-{#if settingsOpen}
+{#if settings.open}
 	<Window
 		key="project-settings"
 		title="Project settings"
 		width={380}
 		fit
-		onclose={() => (settingsOpen = false)}
+		onclose={() => (settings.open = false)}
 	>
 		<div class="settings">
 			<label class="offset">
@@ -6611,11 +6171,11 @@
 					step="0.25"
 					min={-UTC_OFFSET_LIMIT}
 					max={UTC_OFFSET_LIMIT}
-					value={offsetText}
+					value={settings.offsetText}
 					onchange={(e) => {
 						// A bad entry leaves the field showing the stored offset, next to its error.
-						if (!offsetEntered(e.currentTarget.value))
-							e.currentTarget.value = offsetText;
+						if (!settings.offsetEntered(e.currentTarget.value))
+							e.currentTarget.value = settings.offsetText;
 					}}
 				/>
 			</label>
@@ -6625,17 +6185,17 @@
 			</p>
 			<button
 				type="button"
-				onclick={() => setUtcOffset(-new Date().getTimezoneOffset() / 60 || 0)}
+				onclick={() => settings.setUtcOffset(-new Date().getTimezoneOffset() / 60 || 0)}
 			>Use my browser's offset</button>
-			{#if offsetError}<p class="err" role="alert">{offsetError}</p>{/if}
+			{#if settings.offsetError}<p class="err" role="alert">{settings.offsetError}</p>{/if}
 			<label class="offset">
 				<span>Your name for reviews</span>
 				<input
 					type="text"
 					maxlength="60"
 					placeholder="Optional, e.g. a username"
-					value={reviewer}
-					onchange={(e) => setReviewer(e.currentTarget.value)}
+					value={reviewer.name}
+					onchange={(e) => reviewer.set(e.currentTarget.value)}
 				/>
 			</label>
 			<p class="note">
