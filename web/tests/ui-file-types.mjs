@@ -259,14 +259,25 @@ await (await uploadSvg).setFiles({
 await p.waitForSelector('.ftree li[data-path="mark.svg"] img.thumb', {
 	timeout: 5000,
 });
+// The image is lazy: it loads once its row is in view, so wait for that.
+await row("mark.svg").scrollIntoViewIfNeeded();
 ok(
 	"an SVG shows a thumbnail",
-	await row("mark.svg")
-		.locator("img.thumb[data-type=image]")
-		.evaluate(async (e) => {
-			await e.decode().catch(() => {});
-			return e.complete && e.naturalWidth > 0;
-		}),
+	await p
+		.waitForFunction(
+			() => {
+				const e = document.querySelector(
+					'.ftree li[data-path="mark.svg"] img.thumb[data-type=image]',
+				);
+				return e?.complete && e.naturalWidth > 0;
+			},
+			null,
+			{ timeout: 5000 },
+		)
+		.then(
+			() => true,
+			() => false,
+		),
 );
 await row("mark.svg").locator(".row").click();
 await p.waitForSelector(".file-info img.file-preview.vector");
