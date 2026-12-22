@@ -8,6 +8,7 @@ export class History {
 	#undo = $state.raw<Snapshot[]>([]);
 	#redo = $state.raw<Snapshot[]>([]);
 	#lastKey = "";
+	#lastPath = "";
 	#lastTime = 0;
 	#current: (path: string) => Snapshot[number];
 	#write: (changes: Snapshot) => void;
@@ -31,15 +32,22 @@ export class History {
 
 	/**
 	 * Remembers a file's text before a change. Changes with the same key in
-	 * quick succession (typing, scrubbing, nudging) become one undo step.
+	 * quick succession (typing, scrubbing, nudging) become one undo step, as
+	 * long as they change the same file: the step keeps only that file.
 	 */
 	record(path: string, before: string, key = "") {
 		const now = performance.now();
-		if (key && key === this.#lastKey && now - this.#lastTime < 1500) {
+		if (
+			key &&
+			key === this.#lastKey &&
+			path === this.#lastPath &&
+			now - this.#lastTime < 1500
+		) {
 			this.#lastTime = now;
 			return;
 		}
 		this.#lastKey = key;
+		this.#lastPath = path;
 		this.#lastTime = now;
 		this.#undo = [...this.#undo.slice(-199), [{ path, data: bytesOf(before) }]];
 		this.#redo = [];
