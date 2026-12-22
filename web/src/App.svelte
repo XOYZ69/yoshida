@@ -18,7 +18,6 @@
 		track,
 		trackOnce,
 	} from "./lib/telemetry/state.svelte";
-	import type { ServerTelemetry } from "./lib/telemetry/core";
 	import Logo from "./lib/ui/Logo.svelte";
 	import ThemeToggle from "./lib/ui/ThemeToggle.svelte";
 	import {
@@ -189,6 +188,10 @@
 	import "./lib/folder/browser";
 	import { Reviewer } from "./lib/state/reviewer.svelte";
 	import { ProjectSettings } from "./lib/state/settings.svelte";
+	import {
+		createExporter,
+		type ServerInfo,
+	} from "./lib/state/exporter.svelte";
 	import { FolderSync } from "./lib/state/folder.svelte";
 	import { History, type Snapshot } from "./lib/state/history.svelte";
 	import { layoutDefaults, PanelLayout } from "./lib/state/layout.svelte";
@@ -326,14 +329,6 @@
 	let jump: { line: number; col: number; nonce: number } | null =
 		$state(null);
 	let sidePanel: "card" | "files" = $state("card");
-	type ServerInfo = {
-		render: boolean;
-		max_cards: number;
-		max_body_mb?: number;
-		version?: string;
-		limits?: CoreLimits;
-		telemetry?: ServerTelemetry;
-	};
 	let server = $state<ServerInfo | null>(null);
 	let useServer = $state(false);
 	let busy = $state("");
@@ -3898,1179 +3893,63 @@
 		sidePanel = "files";
 	}
 
-	// ---------------------------------------------------------------- export
-
-	/** Time per card of the last export in this browser, for the next estimate. */
-	let perCardMs = 0;
-
-	/**
-	 * Expected time to render one card at full size here: the last export, or
-	 * the preview scaled up to the full pixel count (render time is roughly
-	 * proportional to the pixels).
-	 */
-	function fullCardEstimate(): number | null {
-		if (perCardMs) return perCardMs;
-		if (!renderMs) return null;
-		return (renderMs / Math.max(renderScale * renderScale, 1 / 4096)) * 1.2;
-	}
-	/** ZIP and PDF exports go to the server (the switch next to the export buttons). */
-	const onServer = $derived(useServer && !!server?.render);
-	const errorCount = (ds: Diagnostic[]) =>
-		ds.filter((d) => d.severity === "error").length;
-
-	async function exportPng() {
-		if (!currentSet || !currentCard) return;
-		track("export", "png");
-		const card = currentCard;
-		const run = new Run(`Exporting ${card.id}.png`, []);
-		const clock = renderClock();
-		busy = "Rendering PNG…";
-		try {
-			run.log(`Rendering card '${card.id}' at full size in ${hostWord()}`);
-			// One call with no progress inside: the bar stays indeterminate and
-			// the estimate is shown as text only.
-			run.estimate(fullCardEstimate());
-			const t0 = Date.now();
-			const r = await engine.render({
-				set: setName,
-				card: cardIndex,
-				...clock,
-				preview: false,
-				format: "png",
-			});
-			perCardMs = Date.now() - t0;
-			if (r.bin.length) download(`${card.id}.png`, r.bin, "image/png");
-			lastRender = { ...r, bin: new Uint8Array() };
-			const errs = errorCount(r.diagnostics);
-			if (errs) {
-				status = `Exported with ${errs} error(s); see the problems.`;
-				run.log(`${errs} error(s); see the problems panel`, "error");
-			} else status = `Exported ${card.id}.png.`;
-			if (r.bin.length)
-				run.finish(
-					`Saved ${card.id}.png (${formatBytes(r.bin.length)})`,
-				);
-			else run.fail("Nothing was drawn; see the problems panel.");
-		} catch (e) {
-			run.fail(`Could not render: ${(e as Error).message}`);
-		} finally {
-			busy = "";
-		}
-	}
-
-	async function exportZip() {
-		if (!currentSet) return;
-		track("export", "zip");
-		if (onServer) return exportOnServer("png");
-		const set = currentSet;
-		const name = setName;
-		const n = set.cards.length;
-		const clock = renderClock();
-		// Weights: rendering is nearly all of the time; the zip is stored, not compressed.
-		const run = new Run(
-			`Exporting ${n} card${n === 1 ? "" : "s"} as a ZIP`,
-			[
-				["Render the cards", 94],
-				["Pack the zip", 4],
-				["Save", 2],
-			],
-		);
-		let stop = false;
-		run.onCancel(() => (stop = true));
-		busy = "Exporting…";
-		try {
-			run.step(0, `0 / ${n}`);
-			run.log(
-				`Rendering ${n} card(s) of '${set.design_name}' in ${hostWord()}`,
-			);
-			const zip: Record<string, Uint8Array> = {};
-			const diagnostics: Diagnostic[] = [];
-			const t0 = Date.now();
-			run.perUnit(fullCardEstimate());
-			for (let i = 0; i < n; i++) {
-				run.count(i, n);
-				const r = await engine.render({
-					set: name,
-					card: i,
-					...clock,
-					preview: false,
-					format: "png",
-				});
-				if (stop) {
-					status = "Export cancelled.";
-					return;
-				}
-				diagnostics.push(...r.diagnostics);
-				if (r.bin.length) zip[`${name}/${set.cards[i].id}.png`] = r.bin;
-				run.count(i + 1, n);
-				run.detail(0, `${i + 1} / ${n}`);
-			}
-			perCardMs = (Date.now() - t0) / Math.max(1, n);
-			run.log(
-				`Rendered ${n} card(s) in ${formatMs(Date.now() - t0)} (${(perCardMs / 1000).toFixed(2)} s per card)`,
-			);
-			run.step(1);
-			// Let the bar show the step before the (blocking) packing.
-			await new Promise((r) => setTimeout(r, 0));
-			const bytes = zipSync(zip, { level: 0 });
-			const fileName = `${projectName}-${name}.zip`;
-			run.step(2, formatBytes(bytes.length));
-			download(fileName, bytes, "application/zip");
-			const errs = errorCount(diagnostics);
-			status =
-				`Exported ${Object.keys(zip).length} card(s)` +
-				(errs ? ` with ${errs} error(s)` : "");
-			if (errs) {
-				showDiagnostics(diagnostics);
-				run.log(`${errs} error(s); see the problems panel`, "error");
-			}
-			run.finish(`Saved ${fileName} (${formatBytes(bytes.length)})`);
-		} catch (e) {
-			run.fail(`Could not export: ${(e as Error).message}`);
-		} finally {
-			busy = "";
-		}
-	}
-
-	/** Shows diagnostics found outside the preview render in the problems panel. */
-	function showDiagnostics(diagnostics: Diagnostic[]) {
-		lastRender = {
-			width: 0,
-			height: 0,
-			missing_urls: [],
-			bin: new Uint8Array(),
-			diagnostics,
-		};
-	}
-
-	/**
-	 * Every card in one PDF, the pages drawn as vectors (sharp at any zoom,
-	 * small files); with `canvas.bleed`, with crop marks. The export dialog
-	 * offers pages as images instead.
-	 */
-	async function exportPdf() {
-		if (!currentSet) return;
-		track("export", "pdf");
-		if (onServer) return exportOnServer("pdf");
-		await sampleIdle;
-		const n = currentSet.cards.length;
-		const clock = renderClock();
-		const run = new Run(
-			`Exporting ${n} page${n === 1 ? "" : "s"} as a PDF`,
-			[
-				["Render the pages", 97],
-				["Save", 3],
-			],
-			"pages",
-		);
-		busy = "Rendering PDF…";
-		try {
-			const bleed = hasBleed(doc?.canvas);
-			run.step(0, `0 / ${n}`);
-			// Pages are rendered one by one, and each one reports back.
-			const per = fullCardEstimate();
-			run.perUnit(per);
-			run.count(0, n);
-			run.log(
-				`Rendering ${n} page(s) in ${hostWord()}${bleed ? " with crop marks" : ""}` +
-					(per ? `; about ${formatMs(per * n)} expected` : ""),
-			);
-			const t0 = Date.now();
-			const r = await engine.pdf(
-				setName,
-				clock,
-				bleed,
-				n,
-				(done) => {
-					run.count(done, n);
-					run.detail(0, `${done} / ${n}`);
-				},
-				{},
-			);
-			perCardMs = (Date.now() - t0) / Math.max(1, n);
-			run.log(
-				`Rendered ${r.pages} page(s) in ${formatMs(Date.now() - t0)} (${(perCardMs / 1000).toFixed(2)} s per page)`,
-			);
-			const fileName = `${projectName}-${setName}.pdf`;
-			run.step(1, formatBytes(r.bin.length));
-			if (r.bin.length) download(fileName, r.bin, "application/pdf");
-			const errs = errorCount(r.diagnostics);
-			status =
-				`Exported ${r.pages} page(s)` +
-				(bleed ? " with crop marks" : "") +
-				(errs ? ` with ${errs} error(s)` : "");
-			if (errs) {
-				showDiagnostics(r.diagnostics);
-				run.log(`${errs} error(s); see the problems panel`, "error");
-			}
-			if (r.bin.length)
-				run.finish(`Saved ${fileName} (${formatBytes(r.bin.length)})`);
-			else run.fail("No page was drawn; see the problems panel.");
-		} catch (e) {
-			run.fail(`Could not export: ${(e as Error).message}`);
-		} finally {
-			busy = "";
-		}
-	}
-
-	/** Evaluates every card (without drawing) to find errors that depend on card data. */
-	async function checkAllCards() {
-		if (!currentSet) return;
-		const n = currentSet.cards.length;
-		const run = new Run(`Checking ${n} card${n === 1 ? "" : "s"}`, []);
-		const doneTitle = `Checked ${n} card${n === 1 ? "" : "s"}`;
-		busy = "Checking every card…";
-		try {
-			run.log(`Evaluating every card of '${currentSet.design_name}'`);
-			const r = await engine.checkCards(setName, renderClock());
-			const errs = errorCount(r.diagnostics);
-			const warns = r.diagnostics.filter(
-				(d) => d.severity === "warning",
-			).length;
-			const hints = r.diagnostics.filter(
-				(d) => d.severity === "hint",
-			).length;
-			const plural = (k: number, word: string) =>
-				`${k} ${word}${k === 1 ? "" : "s"}`;
-			status = `Checked ${n} card(s): ${errs} error(s), ${warns} warning(s)`;
-			showDiagnostics(r.diagnostics);
-			run.finish(
-				status,
-				`Checked ${plural(n, "card")}: ${plural(errs, "error")}, ${plural(warns, "warning")}, ${plural(hints, "hint")}.`,
-			);
-			if (run.live && progress.task) progress.task.title = doneTitle;
-		} catch (e) {
-			run.fail(`Could not check the cards: ${(e as Error).message}`);
-		} finally {
-			busy = "";
-		}
-	}
-
-	function b64(data: Uint8Array) {
-		let s = "";
-		for (let i = 0; i < data.length; i += 0x8000)
-			s += String.fromCharCode(...data.subarray(i, i + 0x8000));
-		return btoa(s);
-	}
-
-	const serverStages: Record<string, string> = {
-		receiving: "receiving the project",
-		loading: "loading the project",
-		rendering: "rendering the cards",
-		packing: "packing the result",
-		finished: "finished",
-		failed: "stopped with an error",
-	};
-
-	/**
-	 * Posts one render request (`body`, for a set of `n` cards) to the
-	 * server and follows its progress on `run`: `at` are the run's upload,
-	 * render and download steps. `ctl.abort` cancels it.
-	 */
-	function postRender(
-		run: Run,
-		body: string,
-		n: number,
-		at: [number, number, number],
-		ctl: { abort?: () => void },
-	): Promise<{ status: number; blob: Blob }> {
-		const [upStep, renderStep, downStep] = at;
-		const url = new URL("api/render", document.baseURI).href;
-		const job = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) =>
-			b.toString(16).padStart(2, "0"),
-		).join("");
-		const xhr = new XMLHttpRequest();
-		let poll: ReturnType<typeof setInterval> | undefined;
-		const stopPoll = () => clearInterval(poll);
-		ctl.abort = () => {
-			stopPoll();
-			xhr.abort();
-		};
-		run.step(upStep, formatBytes(body.length));
-		run.log(`Uploading ${formatBytes(body.length)} to ${url} (job ${job})`);
-		const t0 = Date.now();
-		let tRender = 0;
-		let lastStage = "";
-		/** The upload is complete: the server works now (upload events, or the server's own stage, say so). */
-		const uploaded = () => {
-			if (tRender) return;
-			tRender = Date.now();
-			run.log(`Uploaded in ${formatMs(tRender - t0)}`);
-			run.step(renderStep, `0 / ${n}`);
-			run.log(`The server is rendering ${n} card(s)`);
-		};
-		const startPoll = () => {
-			poll = setInterval(async () => {
-				try {
-					const res = await fetch(`api/render/progress?job=${job}`, {
-						cache: "no-store",
-					});
-					if (!res.ok) return;
-					const p = await res.json();
-					if (!p.found || !run.live || xhr.readyState >= 2) return;
-					if (p.stage !== "receiving") uploaded();
-					if (p.stage !== lastStage) {
-						lastStage = p.stage;
-						run.log(`Server: ${serverStages[p.stage] ?? p.stage}`);
-					}
-					if (p.total) {
-						run.count(p.done, p.total);
-						run.detail(renderStep, `${p.done} / ${p.total}`);
-					}
-				} catch {
-					// Progress is optional (older servers do not report it).
-				}
-			}, 400);
-		};
-		return new Promise<{ status: number; blob: Blob }>((resolve, reject) => {
-			xhr.open("POST", "api/render");
-			xhr.responseType = "blob";
-			xhr.setRequestHeader("content-type", "application/json");
-			xhr.setRequestHeader("x-yoshida-job", job);
-			xhr.upload.onprogress = (e) => {
-				if (!e.lengthComputable) return;
-				run.fraction(e.loaded / e.total);
-				run.detail(
-					upStep,
-					`${formatBytes(e.loaded)} of ${formatBytes(e.total)}`,
-				);
-			};
-			xhr.upload.onload = uploaded;
-			xhr.onreadystatechange = () => {
-				if (xhr.readyState !== XMLHttpRequest.HEADERS_RECEIVED) return;
-				stopPoll();
-				if (tRender)
-					run.log(
-						`Server answered ${xhr.status} after ${formatMs(Date.now() - tRender)} of rendering`,
-					);
-				if (xhr.status === 200) run.step(downStep);
-			};
-			xhr.onprogress = (e) => {
-				if (xhr.status !== 200) return;
-				if (e.lengthComputable) {
-					run.fraction(e.loaded / e.total);
-					run.detail(
-						downStep,
-						`${formatBytes(e.loaded)} of ${formatBytes(e.total)}`,
-					);
-				}
-			};
-			xhr.onload = () => resolve({ status: xhr.status, blob: xhr.response });
-			xhr.onerror = () =>
-				reject(new Error(`could not reach the server at ${url}`));
-			xhr.onabort = () => reject(new DOMException("cancelled", "AbortError"));
-			xhr.send(body);
-			startPoll();
-		}).finally(stopPoll);
-	}
-
-	/** The message (and problems) of a server answer that is not 200. */
-	async function serverFailure(res: { status: number; blob: Blob }) {
-		const text = await res.blob.text();
-		let err: { error?: string; diagnostics?: Diagnostic[] };
-		try {
-			err = JSON.parse(text);
-		} catch {
-			err = { error: text.slice(0, 200) || `HTTP ${res.status}` };
-		}
-		if (err.diagnostics) showDiagnostics(err.diagnostics);
-		return (
-			`The server could not render: ${err.error ?? res.status}` +
-			(err.diagnostics?.length
-				? ` (${err.diagnostics.length} problem(s), see the problems panel)`
-				: "")
-		);
-	}
-
-	/** The project's files as the JSON of a render request's "files". */
-	const filesJson = () =>
-		JSON.stringify(Object.fromEntries([...files].map(([p, d]) => [p, b64(d)])));
-
-	/**
-	 * A render request for the project (`fj`: its files from `filesJson`);
-	 * null (and the run failed) when it is too big for the server.
-	 */
-	function serverBody(run: Run, req: object, fj = filesJson()): string | null {
-		const body = `{"files":${fj},${JSON.stringify(req).slice(1)}`;
-		const limit = (server?.max_body_mb ?? 0) * 1024 * 1024;
-		if (limit && body.length > limit) {
-			run.fail(
-				`The upload would be ${formatBytes(body.length)}; this server accepts up to ${server?.max_body_mb} MB (its --max-body-mb setting).`,
-			);
-			status = `Render refused: the project is too big for ${isDesktop() ? "the built-in renderer" : "this server"}.`;
-			return null;
-		}
-		return body;
-	}
-
-	/**
-	 * Renders the whole set on the yoshida server this editor is served from:
-	 * uploads the project, follows the server's progress, downloads the result.
-	 */
-	async function exportOnServer(format: "png" | "pdf") {
-		if (!currentSet) return;
-		const set = currentSet;
-		const name = setName;
-		const n = set.cards.length;
-		const clock = renderClock();
-		const what = format === "pdf" ? "PDF" : "ZIP";
-		// Weights: a rough share of the time on a local network; the bar moves
-		// with the bytes sent, the cards the server reports and the bytes received.
-		const run = new Run(
-			`Rendering ${n} card${n === 1 ? "" : "s"} with ${rendererWord()} (${what})`,
-			[
-				["Pack the project", 3],
-				[isDesktop() ? "Hand the project over" : "Upload to the server", 10],
-				[isDesktop() ? "Render" : "Render on the server", 77],
-				["Download the result", 8],
-				["Save", 2],
-			],
-		);
-		const ctl: { abort?: () => void } = {};
-		run.onCancel(() => ctl.abort?.());
-		busy = isDesktop() ? "Rendering…" : "Rendering on the server…";
-		try {
-			run.step(0);
-			const raw = [...files.values()].reduce((a, d) => a + d.length, 0);
-			run.log(
-				`Packing ${files.size} file(s) (${formatBytes(raw)}) of '${projectName}'`,
-			);
-			// Let the overlay draw before the (blocking) encoding.
-			await new Promise((r) => setTimeout(r, 30));
-			// The quick PDF has vector pages, like the one made in this browser.
-			const body = serverBody(run, {
-				set: name,
-				...clock,
-				format,
-				...(format === "pdf" ? { vector: true } : {}),
-			});
-			if (!body) return;
-			const t0 = Date.now();
-			const res = await postRender(run, body, n, [1, 2, 3], ctl);
-			if (res.status !== 200) {
-				const msg = await serverFailure(res);
-				status = msg;
-				run.fail(msg);
-				return;
-			}
-			const ext = format === "pdf" ? "pdf" : "zip";
-			const fileName = `${projectName}-${name}.${ext}`;
-			run.step(4, formatBytes(res.blob.size));
-			download(
-				fileName,
-				res.blob,
-				format === "pdf" ? "application/pdf" : "application/zip",
-			);
-			status = `Rendered ${n} card(s) ${isDesktop() ? "with the built-in renderer" : "on the server"} in ${formatMs(Date.now() - t0)}; saved ${fileName}.`;
-			run.finish(`Saved ${fileName} (${formatBytes(res.blob.size)})`);
-		} catch (e) {
-			if ((e as Error).name === "AbortError")
-				status = "Render cancelled.";
-			else {
-				status = `Render failed: ${(e as Error).message}`;
-				run.fail(status);
-			}
-		} finally {
-			busy = "";
-		}
-	}
-
-	// ------------------------------------------------------- export dialog
-
-	const EXPORT_PREF = "yoshida.export";
-	let exportOpen = $state(false);
-	let exportButton: HTMLButtonElement | undefined = $state();
-	let exportSettings = $state(cleanSettings(loadPref(EXPORT_PREF, {})));
-	/** Whether this browser can write WebP, and lossless WebP; null until checked. */
-	let webpOk = $state<boolean | null>(null);
-	let webpLosslessOk = $state<boolean | null>(null);
-	/** Each design's canvas (size, dpi and bleed), measured when the dialog opens. */
-	let exportCanvases = $state<Record<string, CanvasInfo>>({});
-	let exportMeasuring = $state(false);
-	const planSets = $derived<PlanSet[]>(
-		sets.map((x) => ({
-			name: x.name,
-			label: x.design_name,
-			ok: x.ok,
-			cards: x.cards.map((c) => c.id),
-			canvas: exportCanvases[x.name] ?? null,
-			sheet: x.sheet ?? null,
-			back: x.back ?? null,
-		})),
-	);
-
-	/**
-	 * Measures the canvas of every design that can be exported: its size and
-	 * dpi can be expressions, so the core evaluates them, at a tiny scale and
-	 * without drawing a layer. The shown design is measured on the shown card.
-	 */
-	async function measureCanvases() {
-		const clock = renderClock();
-		const k = 1 / 64;
-		const out: Record<string, CanvasInfo> = {};
-		exportMeasuring = true;
-		try {
-			for (const x of sets) {
-				if (!x.ok || !x.cards.length) continue;
-				try {
-					const r = await engine.render({
-						set: x.name,
-						card: x.name === setName ? cardIndex : 0,
-						...clock,
-						preview: true,
-						format: "rgba",
-						scale: k,
-						only: [],
-					});
-					if (r.canvas_width && r.canvas_height)
-						out[x.name] = withCardSizes(
-							{
-								w: r.canvas_width,
-								h: r.canvas_height,
-								dpi: (r.dpi ?? 0) / k,
-								bleed: (r.bleed ?? 0) / k,
-							},
-							x.cards,
-						);
-				} catch {
-					// Not measured: the dialog shows its size as unknown.
-				}
-			}
-		} finally {
-			exportCanvases = out;
-			exportMeasuring = false;
-		}
-	}
-
-	function openExport() {
-		// Until the measurement is back, the shown design's canvas comes from
-		// its last render and its literal dpi and bleed.
-		const dpi = getPath(doc ?? undefined, ["canvas", "dpi"]);
-		const literal = dpi === undefined ? 0 : literalNumber(dpi);
-		const bleed = getPath(doc ?? undefined, ["canvas", "bleed"]);
-		if (
-			lastRender?.canvas_width &&
-			lastRender.canvas_height &&
-			literal !== undefined &&
-			!exportCanvases[setName]
-		)
-			exportCanvases = {
-				...exportCanvases,
-				[setName]: {
-					w: lastRender.canvas_width,
-					h: lastRender.canvas_height,
-					dpi: literal,
-					bleed: (bleed === undefined ? 0 : literalNumber(bleed)) ?? 0,
-				},
-			};
-		exportOpen = true;
-		measureCanvases();
-		if (webpOk === null) canEncodeWebp().then((ok) => (webpOk = ok));
-		if (webpLosslessOk === null)
-			canEncodeLosslessWebp().then((ok) => (webpLosslessOk = ok));
-	}
-
-	function closeExport() {
-		exportOpen = false;
-		requestAnimationFrame(() => exportButton?.focus());
-	}
-
-
-	/** The last estimate's renders; exports wait for them (the PDF builder is shared). */
-	let sampleIdle: Promise<unknown> = Promise.resolve();
-
-	/**
-	 * One card in each requested format with the dialog's settings, for the
-	 * size estimate. Runs one at a time and after a running export is done.
-	 */
-	function sampleExport(r: SampleRequest): Promise<SampleSet> {
-		const run = sampleIdle.then(() => renderSample(r));
-		sampleIdle = run.catch(() => {});
-		return run;
-	}
-
-	async function renderSample(r: SampleRequest): Promise<SampleSet> {
-		if (busy) throw new Error("an export is running");
-		const clock = renderClock();
-		const st = r.settings;
-		const base = { set: r.set, ...clock, scale: r.scale };
-		const out: SampleSet = {};
-		const info = sets.find((x) => x.name === r.set);
-		const want = (f: ExportFormat) => r.formats.includes(f);
-		const mean = (v: number[]) =>
-			Math.round(v.reduce((a, b) => a + b, 0) / Math.max(1, v.length));
-		/** A PNG of each card: the mean size and the pixels. */
-		const png = async (
-			depth: 8 | 16,
-			compression: ExportSettings["pngCompression"],
-		) => {
-			const bytes: number[] = [];
-			let w = 0;
-			let h = 0;
-			for (const card of r.cards) {
-				const x = await engine.render({
-					...base,
-					card,
-					preview: false,
-					format: depth === 16 ? "png16" : "png",
-					compression,
-				});
-				if (!x.bin.length) return undefined;
-				bytes.push(x.bin.length);
-				w = x.width;
-				h = x.height;
-			}
-			return { bytes: mean(bytes), w, h };
-		};
-		if (want("png")) out.png = await png(st.pngDepth, st.pngCompression);
-		if (want("sheet")) {
-			// The cards on one sheet: it compresses a little better than the cards alone.
-			const n = r.cards.length;
-			await engine.sheetBegin(n, 1);
-			for (const card of r.cards)
-				await engine.sheetCard({ ...base, card });
-			const x = await engine.sheetFinish(sheetFile(st));
-			if (x.bin.length)
-				out.sheet = { bytes: x.bin.length, w: x.width, h: x.height };
-		}
-		if (want("jpeg")) {
-			const bytes: number[] = [];
-			let w = 0;
-			let h = 0;
-			for (const card of r.cards) {
-				const x = await engine.render({
-					...base,
-					card,
-					preview: false,
-					...jpegArgs(st),
-				});
-				if (!x.bin.length) break;
-				bytes.push(x.bin.length);
-				w = x.width;
-				h = x.height;
-			}
-			if (bytes.length === r.cards.length)
-				out.jpeg = { bytes: mean(bytes), w, h };
-		}
-		if (want("webp")) {
-			const bytes: number[] = [];
-			let w = 0;
-			let h = 0;
-			for (const card of r.cards) {
-				const x = await engine.encode({ ...base, card, preview: false }, [
-					webpEncoding(st),
-				]);
-				w = x.width;
-				h = x.height;
-				bytes.push(x.files[0]?.length ?? 0);
-			}
-			if (bytes.every((n) => n > 0)) out.webp = { bytes: mean(bytes), w, h };
-		}
-		if (want("svg")) {
-			const bytes: number[] = [];
-			for (const card of r.cards) {
-				const x = await engine.svg({ ...base, card });
-				if (x.bin.length) bytes.push(x.bin.length);
-			}
-			if (bytes.length === r.cards.length)
-				out.svg = { bytes: mean(bytes), w: r.size.w, h: r.size.h };
-		}
-		if (want("pdf") && info) {
-			const marks = cropMarksFor(info, st.cropMarks);
-			const pdf = async (cards: number[]) => {
-				await engine.pdfBegin();
-				for (const card of cards)
-					await engine.pdfPage({
-						set: r.set,
-						card,
-						...clock,
-						crop_marks: marks,
-						scale: r.scale,
-						...(st.pdfVector ? { vector: true } : {}),
-					});
-				return (await engine.pdfFinish()).bin.length;
-			};
-			// One page, and all the sample cards: what each page adds is the difference.
-			const first = await pdf(r.cards.slice(0, 1));
-			const all = r.cards.length > 1 ? await pdf(r.cards) : undefined;
-			if (first)
-				out.pdf = {
-					bytes: first,
-					w: r.size.w,
-					h: r.size.h,
-					...(all ? { more: all, pages: r.cards.length } : {}),
-					...(st.pdfVector ? {} : { pixels: true }),
-				};
-		}
-		return out;
-	}
-
-	type LossySettings = Pick<
-		ExportSettings,
-		| "jpegQuality"
-		| "jpegBackground"
-		| "webpQuality"
-		| "webpBackground"
-		| "sheetFormat"
-		| "sheetQuality"
-		| "sheetBackground"
-	>;
-
-	/** The render arguments of a JPEG card from the core's encoder, as `--jpg` writes it. */
-	const jpegArgs = (st: LossySettings) => {
-		const o = imageOptions(st, "jpeg");
-		return {
-			format: "jpg" as const,
-			quality: o.quality,
-			background: o.background,
-		};
-	};
-
-	/**
-	 * A WebP card from the browser's encoder: its quality 1 (the dialog's 100)
-	 * is lossless where the browser writes lossless WebP (Chromium does).
-	 */
-	const webpEncoding = (st: LossySettings) => {
-		const o = imageOptions(st, "webp");
-		return {
-			type: "image/webp" as const,
-			quality: o.quality / 100,
-			...(o.background ? { background: o.background } : {}),
-		};
-	};
-
-	/** The file type of the sheets with its quality and background. */
-	const sheetFile = (st: LossySettings) =>
-		lossyFields(imageOptions(st, "sheet"));
-
-	/** Crop marks for a set's PDF: the dialog's choice, or on when the design has a bleed. */
-	function cropMarksFor(set: SetInfo, mode: ExportSettings["cropMarks"]) {
-		if (mode !== "auto") return mode === "on";
-		const d = files.get(set.design);
-		return designHasBleed(d ? new TextDecoder().decode(d) : undefined);
-	}
-
-	const mimeOf: Record<string, string> = {
-		png: "image/png",
-		jpg: "image/jpeg",
-		webp: "image/webp",
-		svg: "image/svg+xml",
-		pdf: "application/pdf",
-	};
-
-	/**
-	 * Exports with the dialog's settings: card images, PDFs and sheets,
-	 * rendered in this browser or (whole designs, every format but the print
-	 * layout) on the server; one file downloads as it is, more go into one
-	 * ZIP.
-	 */
-	async function exportWith(st: ExportSettings) {
-		exportSettings = st;
-		savePref(EXPORT_PREF, st);
-		closeExport();
-		await sampleIdle;
-		const plan = planExport(st, projectName, planSets, setName, cardIndex);
-		if (!plan.files) return;
-		for (const f of st.formats) track("export", f);
-		const clock = renderClock();
-		// With a target dpi, each design renders at the scale that gives it
-		// that dpi. The dialog measures the canvases when it opens; an export
-		// started before that is done waits for it.
-		if (
-			st.resolution === "dpi" &&
-			plan.targets.some((t) => !exportCanvases[t.set])
-		)
-			await measureCanvases();
-		const scales = new Map(
-			designOutputs(plan, planSets, st).map((o) => [o.set, o.scale]),
-		);
-		const scaleOf = (set: string) => scales.get(set) ?? st.scale;
-		const oneScale = new Set(scales.values()).size === 1;
-		// Whole designs go to the server as one request per set and format.
-		const viaServer = onServer && st.scope !== "card";
-		const remote: ExportFormat[] = viaServer
-			? (["png", "jpeg", "webp", "svg", "pdf", "sheet"] as const).filter(
-					// The print layout is made in this browser only.
-					(f) =>
-						st.formats.includes(f) &&
-						!(f === "pdf" && st.pdfLayout === "print"),
-				)
-			: [];
-		const local = (f: ExportFormat) =>
-			plan.imageFormats.includes(f) && !remote.includes(f);
-		const localPng = local("png");
-		// JPEG from the core's encoder (the same file as `--jpg`), WebP from
-		// the browser's: the core has no WebP encoder in the browser.
-		const localJpeg = local("jpeg");
-		const localWebp = local("webp");
-		const localSvg = local("svg");
-		const localPdf = plan.pdf && !remote.includes("pdf");
-		const localSheet = plan.sheet && !remote.includes("sheet");
-		const passes =
-			(localPng ? 1 : 0) +
-			(localJpeg ? 1 : 0) +
-			(localWebp ? 1 : 0) +
-			(localSvg ? 1 : 0) +
-			(localPdf ? 1 : 0) +
-			(localSheet ? 1 : 0);
-		const units = plan.cards * passes;
-		const steps: [string, number][] = [
-			...(remote.length
-				? ([
-						["Pack the project", 3],
-						[isDesktop() ? "Hand the project over" : "Upload to the server", 10],
-						[isDesktop() ? "Render" : "Render on the server", passes ? 50 : 77],
-						["Download the result", 8],
-					] as [string, number][])
-				: []),
-			...(passes
-				? ([[`Render in ${hostWord()}`, remote.length ? 27 : 94]] as [
-						string,
-						number,
-					][])
-				: []),
-			["Pack the zip", plan.zip ? 4 : 0.5],
-			["Save", 2],
-		];
-		const at = { local: remote.length ? 4 : 0, pack: steps.length - 2 };
-		const run = new Run(
-			plan.zip
-				? `Exporting ${plan.files} files into ${plan.fileName}`
-				: `Exporting ${plan.fileName}`,
-			steps,
-			// Each card is rendered once per pass (PNG, JPEG, WebP, SVG, PDF, sheet).
-			passes > 1 ? "renders" : "cards",
-		);
-		let stop = false;
-		const ctl: { abort?: () => void } = {};
-		run.onCancel(() => {
-			stop = true;
-			ctl.abort?.();
-		});
-		const cancelled = () => {
-			status = "Export cancelled.";
-		};
-		busy = "Exporting…";
-		const out: Record<string, Uint8Array> = {};
-		const diagnostics: Diagnostic[] = [];
-		const t0 = Date.now();
-		try {
-			if (plan.skipped.length)
-				run.log(`Skipped (they have errors): ${plan.skipped.join(", ")}`);
-			if (remote.length) {
-				run.step(0);
-				run.log(`Packing ${files.size} file(s) of '${projectName}'`);
-				await new Promise((r) => setTimeout(r, 30));
-				const fj = filesJson();
-				for (const [ti, t] of plan.targets.entries()) {
-					const info = sets.find((x) => x.name === t.set);
-					if (!info) continue;
-					for (const f of remote) {
-						if (stop) return cancelled();
-						if (f === "sheet" && plan.noSheet.includes(t.set)) continue;
-						const req = {
-							set: t.set,
-							...clock,
-							format:
-								f === "png" && st.pngDepth === 16 ? "png16" : f,
-							// JPEG and WebP: "jpg" or "webp" with "quality" and "background".
-							...(f === "jpeg" || f === "webp"
-								? lossyFields(imageOptions(st, f))
-								: f === "sheet"
-									? sheetFile(st)
-									: {}),
-							scale: scaleOf(t.set),
-							...(f === "png" ? { compression: st.pngCompression } : {}),
-							...(f === "sheet"
-								? {
-										sheet: {
-											cols: st.sheetCols,
-											rows: st.sheetRows,
-											last: st.sheetLast,
-										},
-										...(st.sheetLast === "back" && st.sheetBack
-											? { back: st.sheetBack }
-											: {}),
-									}
-								: {}),
-							...(f === "pdf"
-								? {
-										crop_marks: cropMarksFor(info, st.cropMarks),
-										vector: st.pdfVector,
-									}
-								: {}),
-						};
-						run.log(
-							`Design ${ti + 1} of ${plan.targets.length}: '${info.design_name}' as ${formatLabels[f]} at ${formatScale(scaleOf(t.set))} on the server`,
-						);
-						const body = serverBody(run, req, fj);
-						if (!body) return;
-						const res = await postRender(
-							run,
-							body,
-							t.cards.length,
-							[1, 2, 3],
-							ctl,
-						);
-						if (res.status !== 200) {
-							const msg = await serverFailure(res);
-							status = msg;
-							run.fail(msg);
-							return;
-						}
-						const bytes = new Uint8Array(await res.blob.arrayBuffer());
-						if (f === "pdf") out[pdfPath(t.set)] = bytes;
-						else if (f === "sheet")
-							// <set>.png (.jpg, .webp), or <set>-1.png and so on: the names of the ZIP.
-							for (const [name, data] of Object.entries(unzipSync(bytes)))
-								out[name.slice(name.lastIndexOf("/") + 1)] = data;
-						else
-							for (const [name, data] of Object.entries(unzipSync(bytes))) {
-								// Entries are <set>/<card id>.<ext> or <card id>.<ext>.
-								const base = name.slice(name.lastIndexOf("/") + 1);
-								if (base) out[`${t.set}/${base}`] = data;
-							}
-					}
-				}
-			}
-			if (passes) {
-				run.step(at.local, `0 / ${units}`);
-				run.log(
-					oneScale
-						? `Rendering ${plan.cards} card(s) at ${formatScale(scaleOf(plan.targets[0].set))} in ${hostWord()}`
-						: `Rendering ${plan.cards} card(s) in ${hostWord()}, each design at the scale for ${st.dpi} dpi`,
-				);
-				// Time grows with the pixels: the scale squared, per card.
-				const area =
-					plan.targets.reduce(
-						(a, t) => a + t.cards.length * scaleOf(t.set) ** 2,
-						0,
-					) / Math.max(1, plan.cards);
-				const per = fullCardEstimate();
-				run.perUnit(per ? per * area : null);
-				let done = 0;
-				const tick = () => {
-					done++;
-					run.count(done, units);
-					run.detail(at.local, `${done} / ${units}`);
-				};
-				run.count(0, units);
-				for (const t of plan.targets) {
-					const info = sets.find((x) => x.name === t.set);
-					if (!info) continue;
-					const scale = scaleOf(t.set);
-					if (!oneScale)
-						run.log(`'${info.design_name}' at ${formatScale(scale)}`);
-					const base = { set: t.set, ...clock, preview: false, scale };
-					for (const i of t.cards) {
-						const id = info.cards[i].id;
-						if (localPng) {
-							const r = await engine.render({
-								...base,
-								card: i,
-								format: st.pngDepth === 16 ? "png16" : "png",
-								compression: st.pngCompression,
-							});
-							if (stop) return cancelled();
-							diagnostics.push(...r.diagnostics);
-							if (r.bin.length) out[imagePath(t.set, id, "png")] = r.bin;
-							tick();
-						}
-						if (localJpeg) {
-							const r = await engine.render({
-								...base,
-								card: i,
-								...jpegArgs(st),
-							});
-							if (stop) return cancelled();
-							diagnostics.push(...r.diagnostics);
-							if (r.bin.length) out[imagePath(t.set, id, "jpeg")] = r.bin;
-							tick();
-						}
-						if (localWebp) {
-							const r = await engine.encode({ ...base, card: i }, [
-								webpEncoding(st),
-							]);
-							if (stop) return cancelled();
-							diagnostics.push(...r.diagnostics);
-							const data = r.files[0];
-							if (data?.length) out[imagePath(t.set, id, "webp")] = data;
-							tick();
-						}
-						if (localSvg) {
-							const r = await engine.svg({
-								set: t.set,
-								card: i,
-								...clock,
-								scale,
-							});
-							if (stop) return cancelled();
-							diagnostics.push(...r.diagnostics);
-							if (r.bin.length) out[imagePath(t.set, id, "svg")] = r.bin;
-							tick();
-						}
-					}
-					if (localPdf && !plan.noPdf.includes(t.set)) {
-						const marks = cropMarksFor(info, st.cropMarks);
-						const print = st.pdfLayout === "print";
-						await engine.pdfBegin(print ? printRequest(st, marks) : undefined);
-						const back = print
-							? sets.find((x) => x.name === st.printBack && x.ok && x.cards.length)
-							: undefined;
-						if (back) {
-							const r = await engine.pdfBack({
-								set: back.name,
-								card: 0,
-								...clock,
-								scale,
-								...(st.pdfVector ? { vector: true } : {}),
-							});
-							diagnostics.push(...r.diagnostics);
-						}
-						let misfits = 0;
-						for (const i of t.cards) {
-							const r = await engine.pdfPage({
-								set: t.set,
-								card: i,
-								...clock,
-								crop_marks: marks,
-								scale,
-								...(st.pdfVector ? { vector: true } : {}),
-							});
-							if (stop) {
-								await engine.pdfFinish();
-								return cancelled();
-							}
-							diagnostics.push(...r.diagnostics);
-							if (r.fits === false) misfits++;
-							tick();
-						}
-						const r = await engine.pdfFinish();
-						if (r.bin.length) out[pdfPath(t.set)] = r.bin;
-						if (print && r.cols)
-							run.log(
-								`Print layout of '${info.design_name}': ${r.cols} × ${r.rows} cards a page, ${r.pages} page(s)${back ? `, backs from '${back.design_name}' for flip on ${st.duplex} edge` : ""}`,
-							);
-						if (misfits)
-							run.log(
-								`${misfits} card(s) of '${info.design_name}' are not the size of the first one: centred on their place and cut to it`,
-							);
-					}
-					if (localSheet && plan.noSheet.includes(t.set)) {
-						// The back of the other sets' sheets: no sheets of its own.
-						for (const _ of t.cards) tick();
-					} else if (localSheet) {
-						// Each sheet takes its fronts in order, then the kept last
-						// cell (core/sheetplan.zig): the back, a card of the set, or
-						// nothing for blank.
-						const last = st.sheetLast;
-						const layout = planSheets(
-							t.cards,
-							info.cards.map((c) => c.id),
-							st.sheetCols,
-							st.sheetRows,
-							last,
-						);
-						const back =
-							last === "back"
-								? resolveBack(st.sheetBack, planSets)
-								: null;
-						const many = layout.sheets.length > 1;
-						const lastNote =
-							last === "none"
-								? ""
-								: `, last cell ${last === "back" ? `back ${st.sheetBack}` : last}`;
-						for (const [k, fronts] of layout.sheets.entries()) {
-							await engine.sheetBegin(st.sheetCols, st.sheetRows);
-							for (const i of fronts) {
-								const r = await engine.sheetCard({
-									set: t.set,
-									card: i,
-									...clock,
-									scale,
-								});
-								if (stop) {
-									await engine.sheetFinish();
-									return cancelled();
-								}
-								diagnostics.push(...r.diagnostics);
-								tick();
-							}
-							const extra = back
-								? back
-								: layout.reserved >= 0
-									? { set: t.set, card: layout.reserved }
-									: null;
-							if (extra) {
-								const r = await engine.sheetCard({
-									...extra,
-									...clock,
-									scale,
-									slot: layout.lastSlot,
-								});
-								diagnostics.push(...r.diagnostics);
-							}
-							const r = await engine.sheetFinish(sheetFile(st));
-							if (!r.bin.length) continue;
-							out[sheetPath(t.set, k + 1, many, st.sheetFormat)] = r.bin;
-							run.log(
-								`Sheet ${k + 1} of '${info.design_name}': ${r.cards} card(s)${lastNote}, ${r.width} × ${r.height} px`,
-							);
-						}
-						// The reserved card is not drawn as a front.
-						if (layout.reserved >= 0 && t.cards.includes(layout.reserved))
-							tick();
-					}
-				}
-				if (area === 1 && localPng && passes === 1)
-					perCardMs = (Date.now() - t0) / Math.max(1, plan.cards);
-				run.log(`Rendered in ${formatMs(Date.now() - t0)}`);
-			}
-			// Problems in a design come back with every card; keep one of each.
-			const seen = new Set<string>();
-			const problems = diagnostics.filter((d) => {
-				const key = JSON.stringify(d);
-				if (seen.has(key)) return false;
-				seen.add(key);
-				return true;
-			});
-			const names = Object.keys(out);
-			if (!names.length) {
-				if (problems.length) showDiagnostics(problems);
-				run.fail("Nothing was drawn; see the problems panel.");
-				return;
-			}
-			run.step(at.pack);
-			await new Promise((r) => setTimeout(r, 0));
-			let fileName = plan.fileName;
-			let bytes: Uint8Array;
-			if (plan.zip) bytes = zipSync(out, { level: 0 });
-			else {
-				bytes = out[names[0]];
-				fileName = plan.fileName;
-			}
-			run.step(at.pack + 1, formatBytes(bytes.length));
-			const ext = fileName.slice(fileName.lastIndexOf(".") + 1);
-			download(fileName, bytes, mimeOf[ext] ?? "application/zip");
-			const errs = errorCount(problems);
-			status =
-				`Exported ${names.length} file(s)` +
-				(errs ? ` with ${errs} error(s)` : "") +
-				(plan.skipped.length
-					? `; skipped ${plan.skipped.length} design(s) with errors`
-					: "");
-			if (errs) {
-				showDiagnostics(problems);
-				run.log(`${errs} error(s); see the problems panel`, "error");
-			}
-			run.finish(`Saved ${fileName} (${formatBytes(bytes.length)})`);
-		} catch (e) {
-			if ((e as Error).name === "AbortError") cancelled();
-			else run.fail(`Could not export: ${(e as Error).message}`);
-		} finally {
-			busy = "";
-		}
-	}
+	const exporter = createExporter({
+		engine,
+		get cardIndex() {
+			return cardIndex;
+		},
+		get currentSet() {
+			return currentSet;
+		},
+		get currentCard() {
+			return currentCard;
+		},
+		get doc() {
+			return doc;
+		},
+		get files() {
+			return files;
+		},
+		get projectName() {
+			return projectName;
+		},
+		get renderMs() {
+			return renderMs;
+		},
+		get renderScale() {
+			return renderScale;
+		},
+		get server() {
+			return server;
+		},
+		get setName() {
+			return setName;
+		},
+		get sets() {
+			return sets;
+		},
+		get useServer() {
+			return useServer;
+		},
+		get busy() {
+			return busy;
+		},
+		set busy(v) {
+			busy = v;
+		},
+		get status() {
+			return status;
+		},
+		set status(v) {
+			status = v;
+		},
+		get lastRender() {
+			return lastRender;
+		},
+		set lastRender(v) {
+			lastRender = v;
+		},
+	});
 
 	const typeLabels: Record<LayerType, string> = {
 		rect: "Rect",
@@ -5615,30 +4494,30 @@
 						><Icon name="download" /> Export</span
 					>
 					<button
-						onclick={exportPng}
+						onclick={exporter.exportPng}
 						title="Export the card shown ({currentCard?.id ??
 							'none'}) as a PNG image, rendered in {hostWord()}"
 						disabled={!!busy || !currentSet?.ok || !currentCard || !!editingComponent}>PNG</button
 					>
 					<button
-						onclick={exportZip}
+						onclick={exporter.exportZip}
 						disabled={!!busy || !currentSet?.ok || !!editingComponent}
 						title="Export all {currentSet?.cards.length ??
-							0} cards of this design as PNG images in one ZIP{onServer
+							0} cards of this design as PNG images in one ZIP{exporter.onServer
 							? ', rendered on the server'
 							: ''}">ZIP</button
 					>
 					<button
-						onclick={exportPdf}
+						onclick={exporter.exportPdf}
 						disabled={!!busy || !currentSet?.ok || !!editingComponent}
 						title="Export all {currentSet?.cards.length ??
-							0} cards of this design in one PDF, one vector page per card, sharp at any zoom (with crop marks when the design has a bleed){onServer
+							0} cards of this design in one PDF, one vector page per card, sharp at any zoom (with crop marks when the design has a bleed){exporter.onServer
 							? ', rendered on the server'
 							: ''}">PDF</button
 					>
 					<button
-						bind:this={exportButton}
-						onclick={openExport}
+						bind:this={exporter.button}
+						onclick={exporter.openExport}
 						disabled={!!busy || !sets.length || !!editingComponent}
 						aria-haspopup="dialog"
 						title="More formats and options: JPEG, WebP, SVG, vector PDF, 16-bit PNG, a higher resolution, crop marks, or every design at once"
@@ -6129,7 +5008,7 @@
 				crumbs={crumbsOf}
 				focus={mode === "build" ? focus : null}
 				onclearfocus={() => (problemFocus = null)}
-				oncheckall={checkAllCards}
+				oncheckall={exporter.checkAllCards}
 				checkDisabled={!!busy || !currentSet?.ok || !!editingComponent}
 				cardCount={currentSet?.cards.length ?? 0}
 			/>
@@ -6137,21 +5016,21 @@
 	</div>
 {/if}
 
-{#if exportOpen}
+{#if exporter.open}
 	<ExportDialog
-		initial={exportSettings}
+		initial={exporter.settings}
 		project={projectName}
-		sets={planSets}
+		sets={exporter.planSets}
 		current={setName}
 		card={cardIndex}
-		webp={webpOk}
-		webpLossless={webpLosslessOk}
+		webp={exporter.webpOk}
+		webpLossless={exporter.webpLosslessOk}
 		canServer={!!server?.render}
-		measuring={exportMeasuring}
-		sample={sampleExport}
+		measuring={exporter.measuring}
+		sample={exporter.sampleExport}
 		bind:useServer
-		onexport={exportWith}
-		onclose={closeExport}
+		onexport={exporter.exportWith}
+		onclose={exporter.closeExport}
 	/>
 {/if}
 
