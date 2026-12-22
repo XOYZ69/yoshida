@@ -1,5 +1,7 @@
 // The editor's place (stage, set, card, layer) as a URL hash and back:
-// #/design/<set>/<card>?layer=<layer>. Every part is percent-encoded, so
+// #/design/<set>/<card>?layer=<layer>. A component shown inside a host
+// design adds the host's set: #/design/component:<path>/<card>?host=<set>,
+// where the card is one of the host's. Every part is percent-encoded, so
 // names and ids may hold any character. A missing part is left out; a card
 // without a set keeps an empty set segment (#/data//BAS-092).
 
@@ -19,6 +21,8 @@ export type Place = {
 	/** A card id, unique within its set. */
 	card?: string;
 	layer?: string;
+	/** The set a component (set "component:<path>") is shown in; the card is then the host's. */
+	host?: string;
 };
 
 const fallback = (): Place => ({ stage: "design" });
@@ -31,7 +35,10 @@ export function placeToHash(place: Place): string {
 	let hash = `#/${place.stage}`;
 	if (place.set || place.card) hash += `/${encode(place.set ?? "")}`;
 	if (place.card) hash += `/${encode(place.card)}`;
-	if (place.layer) hash += `?layer=${encode(place.layer)}`;
+	const query: string[] = [];
+	if (place.host) query.push(`host=${encode(place.host)}`);
+	if (place.layer) query.push(`layer=${encode(place.layer)}`);
+	if (query.length) hash += `?${query.join("&")}`;
 	return hash;
 }
 
@@ -49,6 +56,8 @@ export function hashToPlace(hash: string): Place {
 		for (const pair of (m[3] ?? "").split("&"))
 			if (pair.startsWith("layer=") && pair.length > 6)
 				place.layer = decodeURIComponent(pair.slice(6));
+			else if (pair.startsWith("host=") && pair.length > 5)
+				place.host = decodeURIComponent(pair.slice(5));
 	} catch {
 		return fallback();
 	}

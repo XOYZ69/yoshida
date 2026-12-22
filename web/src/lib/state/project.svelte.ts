@@ -29,6 +29,13 @@ export class Project {
 	setName = $state("");
 	cardIndex = $state(0);
 	selectedLayers = $state<string[]>([]);
+	/**
+	 * A component (set "component:<path>") shown inside a design that
+	 * includes it: that design's set, else "" (the component on its own).
+	 */
+	host = $state("");
+	/** The card of the host set the component is shown with. */
+	hostCard = $state(0);
 	/** The line in the status bar. */
 	status = $state("Starting…");
 	#extraSets: () => SetInfo[];
@@ -46,6 +53,16 @@ export class Project {
 	);
 	currentCard = $derived.by<CardInfo | undefined>(
 		() => this.currentSet?.cards[this.cardIndex],
+	);
+	/** The host set of the component being edited, if it is shown in one. */
+	hostSet = $derived.by<SetInfo | undefined>(() =>
+		this.host && this.setName.startsWith("component:")
+			? this.sets.find((s) => s.name === this.host)
+			: undefined,
+	);
+	/** The host card the component is shown with. */
+	hostCardInfo = $derived.by<CardInfo | undefined>(
+		() => this.hostSet?.cards[this.hostCard],
 	);
 
 	/** Shows a message in the status bar. Every state module reports this way. */
@@ -84,5 +101,7 @@ export class Project {
 		this.edited = false;
 		this.check = null;
 		this.place = { set: "", card: 0, layers: [] };
+		this.host = "";
+		this.hostCard = 0;
 	}
 }

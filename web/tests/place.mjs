@@ -9,7 +9,7 @@ const ok = (name, cond, extra = "") => {
 	console.log(`${cond ? "PASS" : "FAIL"} ${name} ${extra}`);
 };
 const same = (a, b) =>
-	["stage", "set", "card", "layer"].every((k) => a[k] === b[k]);
+	["stage", "set", "card", "layer", "host"].every((k) => a[k] === b[k]);
 const round = (p) => {
 	const hash = placeToHash(p);
 	const back = hashToPlace(hash);
@@ -38,6 +38,23 @@ ok(
 	"the form of the design doc",
 	placeToHash({ stage: "design", set: "s", card: "c", layer: "l" }) ===
 		"#/design/s/c?layer=l",
+);
+round({
+	stage: "design",
+	set: "component:components/tag row.component.json",
+	card: "BAS-092",
+	host: "base & project",
+	layer: "tag_disc",
+});
+ok(
+	"a component in a host",
+	placeToHash({
+		stage: "design",
+		set: "component:c.json",
+		card: "1",
+		host: "h",
+		layer: "l",
+	}) === "#/design/component%3Ac.json/1?host=h&layer=l",
 );
 ok("the # is optional", hashToPlace("/data/s").set === "s");
 ok(

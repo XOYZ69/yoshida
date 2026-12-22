@@ -53,11 +53,14 @@ export class Address {
 	get place(): Place {
 		const p = this.#project;
 		const layers = p.selectedLayers;
+		// A component shown in a host: the card is the host's.
+		const host = p.hostSet;
 		return {
 			stage: p.stage,
 			set: p.setName || undefined,
-			card: p.currentCard?.id,
+			card: host ? p.hostCardInfo?.id : p.currentCard?.id,
 			layer: layers.length === 1 ? layers[0] : undefined,
+			host: host?.name,
 		};
 	}
 
@@ -66,7 +69,8 @@ export class Address {
 		const key = {
 			project: this.#project.id ?? this.#project.name,
 			stage: place.stage,
-			set: place.set ?? "",
+			// Another host is another entry too.
+			set: `${place.set ?? ""}\u0000${place.host ?? ""}`,
 		};
 		if (!this.ready) return;
 		const hash = placeToHash(place);
