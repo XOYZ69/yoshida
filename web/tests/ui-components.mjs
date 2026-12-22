@@ -16,6 +16,25 @@ await mkdir(shots, { recursive: true });
 const b = await chromium.launch();
 const ctx = await b.newContext({ viewport: { width: 1500, height: 950 } });
 const p = await ctx.newPage();
+
+// The builder keeps a Files or Card tab picked in the Advanced view; these
+// checks peek at files there and go back to the builder tab they came from.
+let navBack = -1;
+async function toAdvanced() {
+	const i = await p
+		.locator("[data-testid=nav-panel] .tabs button")
+		.evaluateAll((bs) => bs.findIndex((b) => b.classList.contains("active")));
+	if (i >= 0) navBack = i;
+	await p.click('button[role=tab]:has-text("Advanced")');
+}
+async function toBuilder() {
+	await p.click('button[role=tab]:has-text("Builder")');
+	if (navBack >= 0)
+		await p
+			.locator("[data-testid=nav-panel] .tabs button")
+			.nth(navBack)
+			.click();
+}
 const logs = [];
 let failed = 0;
 p.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
@@ -43,7 +62,7 @@ const rendered = () =>
 	);
 
 async function fileText(path) {
-	await p.click('button[role=tab]:has-text("Advanced")');
+	await toAdvanced();
 	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
 	await p.click(`[data-testid=side-panel] li[data-path="${path}"] .row`);
 	await p.waitForSelector(".cm-content");
@@ -53,7 +72,7 @@ async function fileText(path) {
 		const v = el.cmView?.view ?? el.cmTile?.view;
 		return v ? v.state.doc.toString() : el.innerText;
 	});
-	await p.click('button[role=tab]:has-text("Builder")');
+	await toBuilder();
 	return t;
 }
 const hasFile = (path) =>
@@ -350,12 +369,12 @@ ok(
 );
 
 async function hasFileIn(path) {
-	await p.click('button[role=tab]:has-text("Advanced")');
+	await toAdvanced();
 	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
 	const n = await p
 		.locator(`[data-testid=side-panel] li[data-path="${path}"]`)
 		.count();
-	await p.click('button[role=tab]:has-text("Builder")');
+	await toBuilder();
 	return n > 0;
 }
 void hasFile;
