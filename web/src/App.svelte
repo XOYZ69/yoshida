@@ -192,6 +192,7 @@
 		createExporter,
 		type ServerInfo,
 	} from "./lib/state/exporter.svelte";
+	import { Autosave } from "./lib/state/autosave.svelte";
 	import { FolderSync } from "./lib/state/folder.svelte";
 	import { History, type Snapshot } from "./lib/state/history.svelte";
 	import { layoutDefaults, PanelLayout } from "./lib/state/layout.svelte";
@@ -200,13 +201,10 @@
 		formatAge,
 		formatSize,
 		lastProject,
-		listProjects,
 		loadFolder,
 		loadProject,
 		newProjectId,
 		type ProjectMeta,
-		persistStorage,
-		saveProject,
 		setLastProject,
 	} from "./lib/store";
 	import CardBrowser from "./lib/ui/CardBrowser.svelte";
@@ -316,7 +314,6 @@
 	let projectName = $state("");
 	/** Id of the project in this browser's storage; null for an unchanged example. */
 	let projectId: string | null = $state(null);
-	let myProjects = $state.raw<ProjectMeta[]>([]);
 	let files = $state.raw<Files>(new Map());
 	let selected: string | null = $state(null);
 	let check = $state.raw<CheckResult | null>(null);
@@ -842,7 +839,7 @@
 		}
 		// Without a yoshida server there is nothing to send to: no notice, no requests.
 		initTelemetry(server?.telemetry);
-		myProjects = await listProjects();
+		await autosave.list();
 		const last = lastProject();
 		if (last && (await openSaved(last))) return;
 		const first = examples.find((e) => e.name === "poker") ?? examples[0];
@@ -865,8 +862,7 @@
 		loading = { name, step: 0, label: loadSteps[0] };
 		projectName = name;
 		projectId = id;
-		savedFiles = saved ? f : null;
-		saveState = saved ? "saved" : id ? "unsaved" : "idle";
+		autosave.opened(f, saved, id);
 		if (id) setLastProject(id);
 		files = f;
 		if (link) sync.attach(link, sigs);
@@ -998,46 +994,28 @@
 
 	// ---------------------------------------------------------------- saving in the browser
 
-	/** The files object last written to this browser's storage. */
-	let savedFiles: Files | null = null;
-	let saveState: "idle" | "unsaved" | "saving" | "saved" | "error" =
-		$state("idle");
-	let saveTimer: ReturnType<typeof setTimeout> | undefined;
-
-	// Every change is saved in this browser shortly after it happens. An
-	// example becomes a saved project on its first change.
-	$effect(() => {
-		const f = files;
-		if (!f.size || f === savedFiles || (!projectId && !sync.dirty.size)) return;
-		saveState = "unsaved";
-		clearTimeout(saveTimer);
-		saveTimer = setTimeout(saveInBrowser, 600);
+	const autosave: Autosave = new Autosave({
+		get files() {
+			return files;
+		},
+		get projectName() {
+			return projectName;
+		},
+		get projectId() {
+			return projectId;
+		},
+		set projectId(v) {
+			projectId = v;
+		},
+		get changed() {
+			return !!sync.dirty.size;
+		},
+		say: (s) => (status = s),
 	});
 
-	async function saveInBrowser() {
-		clearTimeout(saveTimer);
-		if (!files.size || files === savedFiles) return;
-		projectId ??= newProjectId();
-		const f = files;
-		const id = projectId;
-		saveState = "saving";
-		try {
-			await saveProject(id, projectName, f);
-			if (id !== projectId) return;
-			savedFiles = f;
-			setLastProject(id);
-			saveState = files === f ? "saved" : "unsaved";
-			myProjects = await listProjects();
-			persistStorage();
-		} catch (e) {
-			saveState = "error";
-			status = `Could not save in ${hostWord()}: ${(e as Error).message}. Export the project as a .yoshida file to keep it.`;
-		}
-	}
-
 	function onHide() {
-		if (document.visibilityState === "hidden" && saveState === "unsaved")
-			saveInBrowser();
+		if (document.visibilityState === "hidden" && autosave.state === "unsaved")
+			autosave.save();
 		if (document.visibilityState === "visible") sync.check();
 	}
 
@@ -1052,9 +1030,9 @@
 		)?.trim();
 		if (!name || name === projectName) return;
 		projectName = name;
-		savedFiles = null;
+		autosave.forget();
 		projectId ??= newProjectId();
-		await saveInBrowser();
+		await autosave.save();
 	}
 
 	async function forgetProject(meta: ProjectMeta) {
@@ -1082,7 +1060,7 @@
 		});
 		if (!ok) return;
 		await deleteProject(meta.id);
-		myProjects = await listProjects();
+		await autosave.list();
 		if (meta.id === projectId) {
 			await closeProject();
 			status = `Deleted '${meta.name}' from ${hostWord()}. Open a project to continue.`;
@@ -1093,8 +1071,7 @@
 	async function closeProject() {
 		projectName = "";
 		projectId = null;
-		savedFiles = null;
-		saveState = "idle";
+		autosave.closed();
 		files = new Map();
 		sync.detach();
 		lastRender = null;
@@ -1117,7 +1094,7 @@
 
 	function projectMenu(e: MouseEvent) {
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		const current = myProjects.find((p) => p.id === projectId);
+		const current = autosave.projects.find((p) => p.id === projectId);
 		const open = !!files.size;
 		const items: MenuItem[] = [
 			{ heading: "Start" },
@@ -1232,13 +1209,13 @@
 				action: () => forgetProject(current),
 			});
 		items.push({ separator: true }, { heading: `Saved in ${hostWord()}` });
-		if (!myProjects.length)
+		if (!autosave.projects.length)
 			items.push({
 				label: "Nothing yet: changes are saved here automatically",
 				disabled: true,
 				action: () => {},
 			});
-		for (const p of myProjects)
+		for (const p of autosave.projects)
 			items.push({
 				label: p.name,
 				icon: p.id === projectId ? "check" : undefined,
@@ -1844,7 +1821,7 @@
 		else importFiles(list);
 	}
 
-	const sync = new FolderSync({
+	const sync: FolderSync = new FolderSync({
 		files: () => files,
 		get projectId() {
 			return projectId;
@@ -1872,7 +1849,7 @@
 					null;
 			await refresh();
 		},
-		save: () => saveInBrowser(),
+		save: () => autosave.save(),
 		refresh: () => refresh(),
 		get status() {
 			return status;
@@ -4345,22 +4322,22 @@
 				>
 			</button>
 			<span
-				class="saved {saveState}"
+				class="saved {autosave.state}"
 				title={sync.link
 					? `Linked to the folder '${sync.link.name}': changes are written to the files in it. The browser does not reveal where that folder is (a network drive works too), so check the folder itself. A copy is also kept in ${hostWord()}. Nothing is sent to a server.`
 					: `Projects are saved in ${hostWord()} only; their content is never sent to a server. Use Export project file in the project menu to keep a copy elsewhere.`}
 			>
-				{#if saveState === "saved"}<Icon name="check" />{:else if saveState === "unsaved"}<span class="dot" aria-hidden="true"></span>{:else if saveState === "error"}<Icon name="alert" />{/if}
+				{#if autosave.state === "saved"}<Icon name="check" />{:else if autosave.state === "unsaved"}<span class="dot" aria-hidden="true"></span>{:else if autosave.state === "error"}<Icon name="alert" />{/if}
 				<span class="text"
-					>{saveState === "saving"
+					>{autosave.state === "saving"
 						? "Saving…"
-						: saveState === "saved"
+						: autosave.state === "saved"
 							? sync.link
 								? `Saved to folder ${sync.link.name}`
 								: `Saved in ${hostWord()}`
-							: saveState === "unsaved"
+							: autosave.state === "unsaved"
 								? "Unsaved"
-								: saveState === "error"
+								: autosave.state === "error"
 									? "Not saved"
 									: "Example (saved once you change it)"}</span
 				>
