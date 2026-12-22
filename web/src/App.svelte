@@ -186,7 +186,7 @@
 	// The desktop app's backend first: it wins wherever both are supported.
 	import "./lib/folder/native";
 	import "./lib/folder/browser";
-	import { Reviewer } from "./lib/state/reviewer.svelte";
+	import { Review } from "./lib/state/review.svelte";
 	import { ProjectSettings } from "./lib/state/settings.svelte";
 	import {
 		createExporter,
@@ -628,41 +628,29 @@
 	);
 	const currentCard = $derived(currentSet?.cards[cardIndex]);
 
-	// Card review (qa.json): the status of each card of the current set. An
-	// approval is stale once the card or the design inputs hash differently.
-	// Reviews follow renamed and moved cards (`reconcileQa`); the file is
-	// brought up to date with the next review that is recorded.
-	const qaSets = $derived(
-		sets.map((s) => {
-			const inputs = designFingerprint(files, s.design);
-			return {
-				key: s.cards_file ?? s.name,
-				cards: s.cards.map((c) => ({
-					id: c.id,
-					hash: cardHash(c, inputs),
-					content: contentHash(c, inputs),
-				})),
-			};
-		}),
-	);
-	const qaDoc = $derived(
-		reconcileQa(
-			parseQa(files.has(QA_FILE) ? textOf(files.get(QA_FILE)!) : undefined),
-			qaSets,
-		),
-	);
-	const qaKey = $derived(currentSet?.cards_file ?? currentSet?.name ?? "");
-	const qaHashes = $derived(
-		qaSets.find((s) => s.key === qaKey)?.cards.map((c) => c.hash) ?? [],
-	);
-	const qaContent = $derived(
-		qaSets.find((s) => s.key === qaKey)?.cards.map((c) => c.content) ?? [],
-	);
-	const qaStatuses = $derived(
-		(currentSet?.cards ?? []).map((c, i) =>
-			statusOf(qaDoc.cards[qaKey]?.[c.id], qaHashes[i]),
-		),
-	);
+	const review = new Review({
+		get files() {
+			return files;
+		},
+		get sets() {
+			return sets;
+		},
+		get currentSet() {
+			return currentSet;
+		},
+		get currentCard() {
+			return currentCard;
+		},
+		get setName() {
+			return setName;
+		},
+		get cardIndex() {
+			return cardIndex;
+		},
+		write: (next) => writeQaDoc(next),
+		say: (s) => (status = s),
+	});
+
 	// Keys of each list param (for `list.Key` suggestions): the current card's
 	// first, then the other cards', then the default's.
 	const listKeys = $derived.by(() => {
@@ -2113,116 +2101,6 @@
 		updateFile(QA_FILE, text, true);
 	}
 
-	const reviewer = new Reviewer();
-
-	const qaEntry = $derived(
-		currentCard ? qaDoc.cards[qaKey]?.[currentCard.id] : undefined,
-	);
-	/** The comment shown highlighted, and the one waiting for a click on the card to be pinned. */
-	let qaActive = $state<string | null>(null);
-	let pinTarget = $state<string | null>(null);
-	let qaComposer = $state<HTMLInputElement>();
-	let qaOverviewOpen = $state(false);
-	let qaKeysOpen = $state(false);
-	// The comments belong to a card: another card starts clean.
-	$effect(() => {
-		void currentCard?.id;
-		void setName;
-		qaActive = null;
-		pinTarget = null;
-	});
-
-	function reviewCard(mark: QaMark | null) {
-		const c = currentCard;
-		if (!c) return;
-		if (mark === "approved" && openComments(qaEntry).length) {
-			status = "Resolve the open comments before approving.";
-			return;
-		}
-		writeQaDoc(
-			withMark(
-				qaDoc,
-				qaKey,
-				c.id,
-				mark,
-				qaHashes[cardIndex],
-				reviewer.stamp(),
-				qaContent[cardIndex],
-			),
-		);
-	}
-
-	function addComment(text: string) {
-		const c = currentCard;
-		if (!c) return;
-		const r = withComment(qaDoc, qaKey, c.id, qaHashes[cardIndex], {
-			text,
-			content: qaContent[cardIndex],
-			...reviewer.stamp(),
-		});
-		writeQaDoc(r.doc);
-		qaActive = r.id;
-	}
-
-	function editComment(
-		id: string,
-		patch: Partial<Pick<QaComment, "text" | "resolved" | "x" | "y">>,
-	) {
-		if (currentCard)
-			writeQaDoc(withCommentEdit(qaDoc, qaKey, currentCard.id, id, patch));
-	}
-
-	function removeComment(id: string) {
-		if (currentCard)
-			writeQaDoc(withoutComment(qaDoc, qaKey, currentCard.id, id));
-		if (qaActive === id) qaActive = null;
-		if (pinTarget === id) pinTarget = null;
-	}
-
-	function placePin(x: number, y: number) {
-		if (!pinTarget) return;
-		editComment(pinTarget, { x: Math.round(x), y: Math.round(y) });
-		qaActive = pinTarget;
-		pinTarget = null;
-	}
-
-	const qaPins = $derived(
-		(qaEntry?.comments ?? []).flatMap((c, i) =>
-			c.x === undefined || c.y === undefined
-				? []
-				: [
-						{
-							id: c.id,
-							n: i + 1,
-							x: c.x,
-							y: c.y,
-							resolved: !!c.resolved,
-							active: qaActive === c.id,
-						},
-					],
-		),
-	);
-
-	/** Every card with a mark or comments, for the overview. */
-	const qaRows = $derived(
-		sets.flatMap((s, si) =>
-			s.cards.flatMap((c, i) => {
-				const e = qaDoc.cards[qaSets[si]?.key]?.[c.id];
-				if (!e) return [];
-				return [
-					{
-						set: s.name,
-						setLabel: s.design_name,
-						index: i,
-						id: c.id,
-						status: statusOf(e, qaSets[si].cards[i].hash),
-						entry: e,
-					},
-				];
-			}),
-		),
-	);
-
 	/** The card last looked at in each set, so switching designs comes back to it. */
 	const lastCard = new Map<string, number>();
 
@@ -2256,7 +2134,7 @@
 			s.cards.map((c, i) => ({
 				set: s.name,
 				i,
-				st: statusOf(qaDoc.cards[qaSets[si]?.key]?.[c.id], qaSets[si].cards[i].hash),
+				st: statusOf(review.doc.cards[review.sets[si]?.key]?.[c.id], review.sets[si].cards[i].hash),
 			})),
 		);
 		const at = flat.findIndex((x) => x.set === setName && x.i === cardIndex);
@@ -2273,28 +2151,28 @@
 	/** The review keys; true when the key was one of them. */
 	function reviewKey(e: KeyboardEvent): boolean {
 		const k = e.key;
-		if (k === "?" || (k === "/" && e.shiftKey)) qaKeysOpen = !qaKeysOpen;
-		else if (k === "Escape" && (pinTarget || qaKeysOpen || qaOverviewOpen)) {
-			pinTarget = null;
-			qaKeysOpen = false;
-			qaOverviewOpen = false;
+		if (k === "?" || (k === "/" && e.shiftKey)) review.keysOpen = !review.keysOpen;
+		else if (k === "Escape" && (review.pinTarget || review.keysOpen || review.overviewOpen)) {
+			review.pinTarget = null;
+			review.keysOpen = false;
+			review.overviewOpen = false;
 		} else if (!currentCard || editingComponent) return false;
 		else if (k === "j") stepCard(1);
 		else if (k === "k") stepCard(-1);
 		else if (k === "]") stepSet(1);
 		else if (k === "[") stepSet(-1);
-		else if (k === "a") reviewCard("approved");
-		else if (k === "n") reviewCard("needs-changes");
-		else if (k === "x") reviewCard(null);
+		else if (k === "a") review.mark("approved");
+		else if (k === "n") review.mark("needs-changes");
+		else if (k === "x") review.mark(null);
 		else if (k === "u") nextToReview();
-		else if (k === "o") qaOverviewOpen = !qaOverviewOpen;
-		else if (k === "c") queueMicrotask(() => qaComposer?.focus());
+		else if (k === "o") review.overviewOpen = !review.overviewOpen;
+		else if (k === "c") queueMicrotask(() => review.composer?.focus());
 		else if (k === "p") {
 			const target =
-				qaActive ??
-				[...(qaEntry?.comments ?? [])].reverse().find((c) => !c.resolved)?.id ??
+				review.active ??
+				[...(review.entry?.comments ?? [])].reverse().find((c) => !c.resolved)?.id ??
 				null;
-			pinTarget = pinTarget || !target ? null : target;
+			review.pinTarget = review.pinTarget || !target ? null : target;
 		} else return false;
 		return true;
 	}
@@ -4066,7 +3944,7 @@
 		<CardPicker
 			cards={currentSet?.cards ?? []}
 			params={currentSet?.params ?? []}
-			qa={qaStatuses}
+			qa={review.statuses}
 			onbrowse={() => (browsing = true)}
 			index={cardIndex}
 			disabled={!currentSet?.cards.length || !!editingComponent}
@@ -4278,7 +4156,7 @@
 			<CardList
 				cards={currentSet.cards}
 				params={currentSet.params}
-				qa={qaStatuses}
+				qa={review.statuses}
 				index={cardIndex}
 				height={Math.max(
 					60,
@@ -4376,22 +4254,22 @@
 			{/if}
 			{#if currentCard && !editingComponent}
 				<QaControl
-					status={qaStatuses[cardIndex] ?? "unreviewed"}
-					entry={qaEntry}
-					onmark={reviewCard}
-					oncomment={addComment}
-					onedit={editComment}
-					onremove={removeComment}
-					{pinTarget}
+					status={review.statuses[cardIndex] ?? "unreviewed"}
+					entry={review.entry}
+					onmark={review.mark}
+					oncomment={review.add}
+					onedit={review.edit}
+					onremove={review.remove}
+					pinTarget={review.pinTarget}
 					onpin={(id) => {
-						pinTarget = id;
-						if (id) qaActive = id;
+						review.pinTarget = id;
+						if (id) review.active = id;
 					}}
-					active={qaActive}
-					onactive={(id) => (qaActive = id)}
-					onkeys={() => (qaKeysOpen = true)}
-					onoverview={() => (qaOverviewOpen = true)}
-					bind:composer={qaComposer}
+					active={review.active}
+					onactive={(id) => (review.active = id)}
+					onkeys={() => (review.keysOpen = true)}
+					onoverview={() => (review.overviewOpen = true)}
+					bind:composer={review.composer}
 				/>
 			{/if}
 		</div>
@@ -4727,10 +4605,10 @@
 					ongesture={onGesture}
 					pick={pickOnCanvas}
 					oncontext={layerMenu}
-					pins={qaPins}
-					pinning={!!pinTarget}
-					onpin={placePin}
-					onpinselect={(id) => (qaActive = id)}
+					pins={review.pins}
+					pinning={!!review.pinTarget}
+					onpin={review.placePin}
+					onpinselect={(id) => (review.active = id)}
 				/>
 				{#if loading}
 					<div class="loading" role="status" aria-live="polite">
@@ -4973,10 +4851,10 @@
 					interactive={false}
 					onselect={() => {}}
 					ongesture={() => {}}
-					pins={qaPins}
-					pinning={!!pinTarget}
-					onpin={placePin}
-					onpinselect={(id) => (qaActive = id)}
+					pins={review.pins}
+					pinning={!!review.pinTarget}
+					onpin={review.placePin}
+					onpinselect={(id) => (review.active = id)}
 				/>
 				<div class="status">{busy || status}</div>
 			</section>
@@ -5073,8 +4951,8 @@
 					type="text"
 					maxlength="60"
 					placeholder="Optional, e.g. a username"
-					value={reviewer.name}
-					onchange={(e) => reviewer.set(e.currentTarget.value)}
+					value={review.reviewer.name}
+					onchange={(e) => review.reviewer.set(e.currentTarget.value)}
 				/>
 			</label>
 			<p class="note">
@@ -5085,13 +4963,13 @@
 	</Window>
 {/if}
 
-{#if qaKeysOpen}
+{#if review.keysOpen}
 	<Window
 		key="qa-keys"
 		title="Card review keys"
 		width={380}
 		fit
-		onclose={() => (qaKeysOpen = false)}
+		onclose={() => (review.keysOpen = false)}
 	>
 		<div class="qa-keys">
 			<p class="note">Work when the focus is not in a text field.</p>
@@ -5114,24 +4992,24 @@
 	</Window>
 {/if}
 
-{#if qaOverviewOpen}
+{#if review.overviewOpen}
 	<Window
 		key="qa-overview"
 		title="Card review overview"
 		width={620}
 		height={440}
-		onclose={() => (qaOverviewOpen = false)}
+		onclose={() => (review.overviewOpen = false)}
 	>
 		<div class="qa-overview">
-			{#if !qaRows.length}
+			{#if !review.rows.length}
 				<p class="note">Nothing reviewed yet. Approve a card or write a comment on it.</p>
 			{/if}
-			{#each qaRows as r (r.set + "/" + r.id)}
+			{#each review.rows as r (r.set + "/" + r.id)}
 				<button
 					class="row"
 					onclick={() => {
 						goToCard(r.set, r.index);
-						qaOverviewOpen = false;
+						review.overviewOpen = false;
 					}}
 				>
 					<span class="head"
