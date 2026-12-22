@@ -57,7 +57,8 @@ export class History {
 		this.#lastKey = "";
 	}
 
-	clear() {
+	/** Another project, or its files were replaced: nothing to undo. */
+	reset() {
 		this.#undo = [];
 		this.#redo = [];
 	}

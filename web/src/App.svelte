@@ -98,6 +98,7 @@
 	import {
 		type CheckResult,
 		type ComponentPreview,
+		type ComponentSummary,
 		componentSetName,
 		type CoreLimits,
 		type Diagnostic,
@@ -186,6 +187,7 @@
 	// The desktop app's backend first: it wins wherever both are supported.
 	import "./lib/folder/native";
 	import "./lib/folder/browser";
+	import { Project } from "./lib/state/project.svelte";
 	import { Review } from "./lib/state/review.svelte";
 	import { ProjectSettings } from "./lib/state/settings.svelte";
 	import {
@@ -297,7 +299,8 @@
 	// "dev" for a preview build, known once the engine has loaded.
 	let channel = $state("");
 
-	let status = $state("Starting…");
+	/** The open project and the place in it (see lib/state/project). */
+	const project = new Project(() => componentSets);
 	/**
 	 * A project being opened: its name and the step it is in. Shown over the
 	 * preview until the first card is drawn (see refresh).
@@ -311,14 +314,7 @@
 	}
 	let fatal = $state("");
 	let examples: Example[] = $state([]);
-	let projectName = $state("");
-	/** Id of the project in this browser's storage; null for an unchanged example. */
-	let projectId: string | null = $state(null);
-	let files = $state.raw<Files>(new Map());
 	let selected: string | null = $state(null);
-	let check = $state.raw<CheckResult | null>(null);
-	let setName = $state("");
-	let cardIndex = $state(0);
 	let lastRender = $state.raw<RenderResult | null>(null);
 	let renderMs = $state(0);
 	/** Proxy scale of the render that took `renderMs`. */
@@ -333,7 +329,6 @@
 	// Builder state
 	let mode: "build" | "code" = $state("build");
 	let leftTab: "layers" | "params" | "card" | "files" = $state("layers");
-	let selectedLayers: string[] = $state([]);
 	// Go to definition from an expression field (Ctrl/Cmd+click, F12): which
 	// param, inspector part or layer to bring into view; `n` makes each request new.
 	let paramFocus: { name: string; n: number } | null = $state(null);
@@ -347,15 +342,15 @@
 			leftTab = "params";
 			paramFocus = { name: t.name, n };
 		} else if (t.kind === "layer") {
-			selectedLayers = [t.id];
+			project.selectedLayers = [t.id];
 			leftTab = "layers";
 			layerReveal = { id: t.id, n };
 		} else if (t.kind === "repeat") {
-			selectedLayers = [t.layer];
+			project.selectedLayers = [t.layer];
 			inspectorFocus = { key: "repeat", n };
 			if (leftTab === "layers") layerReveal = { id: t.layer, n };
 		} else {
-			selectedLayers = [];
+			project.selectedLayers = [];
 			inspectorFocus = { key: `${t.kind}:${t.name}`, n };
 		}
 	}
@@ -366,7 +361,7 @@
 		card: () => {
 			const s = currentSet;
 			const c = currentCard;
-			return s && c ? `${c.id} (${cardIndex + 1}/${s.cards.length})` : null;
+			return s && c ? `${c.id} (${project.cardIndex + 1}/${s.cards.length})` : null;
 		},
 		eval: (path, src) =>
 			currentSet
@@ -374,7 +369,7 @@
 						currentSet.name,
 						path,
 						src,
-						cardIndex,
+						project.cardIndex,
 						renderClock(),
 						previewArgs().component_preview,
 					)
@@ -410,7 +405,7 @@
 	}
 	setContext(LIVE_CONTEXT, live);
 	const selectedLayer = $derived(
-		selectedLayers.length === 1 ? selectedLayers[0] : null,
+		project.selectedLayers.length === 1 ? project.selectedLayers[0] : null,
 	);
 	let locked = $state.raw(new Set<string>());
 	let image = $state.raw<ImageData | null>(null);
@@ -479,7 +474,7 @@
 			if (running) scheduleRefresh();
 			else
 				renderPreview().catch((e) => {
-					status = `Error: ${(e as Error).message}`;
+					project.status = `Error: ${(e as Error).message}`;
 				});
 		}, 250);
 	});
@@ -513,7 +508,7 @@
 	}
 
 	const fileList = $derived(
-		[...files.keys()].filter((p) => !isKeep(p)).sort(),
+		[...project.files.keys()].filter((p) => !isKeep(p)).sort(),
 	);
 	const imageFiles = $derived(fileList.filter(isImage));
 	const fontFiles = $derived(
@@ -523,7 +518,7 @@
 	let fontFaces = $state<Record<string, string | null>>({});
 	$effect(() => {
 		for (const p of fontFiles) {
-			const data = files.get(p);
+			const data = project.files.get(p);
 			if (!data) continue;
 			previewFace(data).then((name) => {
 				if (fontFaces[p] !== name) fontFaces = { ...fontFaces, [p]: name };
@@ -534,8 +529,8 @@
 	const fontLicenses = $derived(
 		Object.fromEntries(
 			fontFiles.map((p) => {
-				const lp = findLicense(files, p);
-				const kind = lp ? licenseKind(textOf(files.get(lp)!)) : "";
+				const lp = findLicense(project.files, p);
+				const kind = lp ? licenseKind(textOf(project.files.get(lp)!)) : "";
 				const tags: Record<string, string> = {
 					OFL: "OFL",
 					APACHE2: "Apache",
@@ -547,29 +542,29 @@
 			}),
 		),
 	);
-	const sets = $derived(check?.project.sets ?? []);
+	const sets = $derived(project.sets);
 	const readText: ReadText = (p) => {
-		const d = files.get(p);
+		const d = project.files.get(p);
 		return d ? textOf(d) : undefined;
 	};
 
 	// Components on their own: the set "component:<path>" shows a component
 	// file alone, on an empty card (see editingComponent).
-	const componentInfos = $derived(check?.components ?? []);
+	const componentInfos: ComponentSummary[] = $derived(project.check?.components ?? []);
 	/** The project's components, sorted by name, with their users. */
 	const componentRows = $derived(
 		componentSummaries(fileList, readText, componentInfos),
 	);
 	/** The component being edited on its own, or null for a design. */
 	const editingComponent = $derived(
-		setName.startsWith("component:") ? setName.slice("component:".length) : null,
+		project.setName.startsWith("component:") ? project.setName.slice("component:".length) : null,
 	);
 	// Preview size and values of each component, per project, in this browser.
 	const previewKey = "yoshida.componentPreview";
 	let previewPrefs = $state<Record<string, ComponentPreview>>(
 		loadPref(previewKey, {} as Record<string, ComponentPreview>),
 	);
-	const previewSlot = (path: string) => `${projectId ?? projectName}|${path}`;
+	const previewSlot = (path: string) => `${project.id ?? project.name}|${path}`;
 	/** The canvas of the first design that includes the component, else 750 × 1050. */
 	function hostCanvas(path: string): { width: number; height: number } {
 		for (const s of sets) {
@@ -599,7 +594,7 @@
 	/** The request field that shows the component being edited (nothing for a design). */
 	const previewArgs = (): { component_preview?: ComponentPreview } =>
 		editingComponent ? { component_preview: previewOf(editingComponent) } : {};
-	const componentSets = $derived(
+	const componentSets: SetInfo[] = $derived(
 		componentInfos.map(
 			(c): SetInfo => ({
 				name: componentSetName(c.path),
@@ -619,33 +614,12 @@
 			}),
 		),
 	);
-	const currentSet = $derived(
-		sets.find((s) => s.name === setName) ??
-			componentSets.find((s) => s.name === setName),
-	);
-	const currentCard = $derived(currentSet?.cards[cardIndex]);
+	const currentSet = $derived(project.currentSet);
+	const currentCard = $derived(project.currentCard);
 
 	const review = new Review({
-		get files() {
-			return files;
-		},
-		get sets() {
-			return sets;
-		},
-		get currentSet() {
-			return currentSet;
-		},
-		get currentCard() {
-			return currentCard;
-		},
-		get setName() {
-			return setName;
-		},
-		get cardIndex() {
-			return cardIndex;
-		},
+		project,
 		write: (next) => writeQaDoc(next),
-		say: (s) => (status = s),
 	});
 
 	// Keys of each list param (for `list.Key` suggestions): the current card's
@@ -670,7 +644,7 @@
 	// current card reports on top of it.
 	// Error codes that showed up, counted once per session and code (advanced telemetry).
 	$effect(() => {
-		for (const d of check?.diagnostics ?? [])
+		for (const d of project.check?.diagnostics ?? [])
 			if (d.severity === "error")
 				trackOnce("error", String(d.code).padStart(4, "0"));
 	});
@@ -679,7 +653,7 @@
 		const seen = new Set<string>();
 		const out: Diagnostic[] = [];
 		for (const d of [
-			...(check?.diagnostics ?? []),
+			...(project.check?.diagnostics ?? []),
 			...(lastRender?.diagnostics ?? []),
 		]) {
 			const key = diagnosticKey(d);
@@ -706,12 +680,12 @@
 	);
 	const selectedText = $derived(
 		selected && isText(selected)
-			? textOf(files.get(selected) ?? new Uint8Array())
+			? textOf(project.files.get(selected) ?? new Uint8Array())
 			: "",
 	);
 	const imageUrl = $derived.by(() => {
 		if (!selected || !isPicture(selected)) return "";
-		const data = files.get(selected);
+		const data = project.files.get(selected);
 		return data ? pictureUrl(selected, data) : "";
 	});
 	$effect(() => {
@@ -726,8 +700,8 @@
 			null,
 	);
 	const designText = $derived(
-		designPath && files.has(designPath)
-			? textOf(files.get(designPath)!)
+		designPath && project.files.has(designPath)
+			? textOf(project.files.get(designPath)!)
 			: "",
 	);
 	const rawParsed = $derived.by((): { doc: Obj | null; error: string } => {
@@ -800,9 +774,9 @@
 	});
 
 	$effect(() => {
-		if (!doc || !selectedLayers.length) return;
-		const keep = selectedLayers.filter((id) => findLayer(doc, id));
-		if (keep.length !== selectedLayers.length) selectedLayers = keep;
+		if (!doc || !project.selectedLayers.length) return;
+		const keep = project.selectedLayers.filter((id) => findLayer(doc, id));
+		if (keep.length !== project.selectedLayers.length) project.selectedLayers = keep;
 	});
 
 	onMount(async () => {
@@ -844,7 +818,7 @@
 		if (last && (await openSaved(last))) return;
 		const first = examples.find((e) => e.name === "poker") ?? examples[0];
 		if (first) await openExample(first.name);
-		else status = "Open a project folder to start.";
+		else project.status = "Open a project folder to start.";
 	});
 
 	/**
@@ -860,28 +834,9 @@
 		sigs: Sigs = new Map(),
 	) {
 		await leaveProject();
-		exporter.reset();
 		loading = { name, step: 0, label: loadSteps[0] };
-		projectName = name;
-		projectId = id;
-		autosave.opened(f, saved, id);
+		switchProject(name, f, id, saved, link, sigs);
 		if (id) setLastProject(id);
-		files = f;
-		if (link) sync.attach(link, sigs);
-		else sync.detach();
-		lastRender = null;
-		check = null;
-		setName = "";
-		cardIndex = 0;
-		selectedLayers = [];
-		locked = new Set();
-		image = null;
-		layout = [];
-		history.clear();
-		uploadFolder = "";
-		filesSelected = null;
-		filesHighlight = null;
-		browsing = false;
 		try {
 			await engine.setFiles(f);
 		} catch (e) {
@@ -900,7 +855,7 @@
 		const ex = examples.find((e) => e.name === name);
 		if (!ex) return;
 		track("feature", "example.open");
-		status = `Loading ${ex.title}…`;
+		project.status = `Loading ${ex.title}…`;
 		await openProject(ex.name, await loadExample(ex));
 	}
 
@@ -912,7 +867,7 @@
 			await sync.reopen(id);
 			return true;
 		} catch (e) {
-			status = `Could not open the saved project: ${(e as Error).message}`;
+			project.status = `Could not open the saved project: ${(e as Error).message}`;
 			return false;
 		}
 	}
@@ -943,7 +898,7 @@
 				await openProject(link.name, f, link, newProjectId(), false, sigs);
 			} catch (e) {
 				if ((e as Error).name !== "AbortError")
-					status = `Could not open the folder: ${(e as Error).message}`;
+					project.status = `Could not open the folder: ${(e as Error).message}`;
 			}
 			return;
 		}
@@ -982,38 +937,21 @@
 				newProjectId(),
 			);
 		} catch (e) {
-			status = `Could not open ${file.name}: ${(e as Error).message}`;
+			project.status = `Could not open ${file.name}: ${(e as Error).message}`;
 		}
 	}
 
 	/** The whole project, images and fonts included, as one .yoshida file. */
 	function exportProject() {
 		track("feature", "project.export");
-		const fileName = `${slug(projectName)}${PROJECT_EXT}`;
-		download(fileName, projectZip(projectName, files), PROJECT_MIME);
-		status = `Exported ${files.size} file(s) as ${fileName}.`;
+		const fileName = `${slug(project.name)}${PROJECT_EXT}`;
+		download(fileName, projectZip(project.name, project.files), PROJECT_MIME);
+		project.status = `Exported ${project.files.size} file(s) as ${fileName}.`;
 	}
 
 	// ---------------------------------------------------------------- saving in the browser
 
-	const autosave: Autosave = new Autosave({
-		get files() {
-			return files;
-		},
-		get projectName() {
-			return projectName;
-		},
-		get projectId() {
-			return projectId;
-		},
-		set projectId(v) {
-			projectId = v;
-		},
-		get changed() {
-			return !!sync.dirty.size;
-		},
-		say: (s) => (status = s),
-	});
+	const autosave = new Autosave(project);
 
 	function onHide() {
 		if (document.visibilityState === "hidden" && autosave.state === "unsaved")
@@ -1025,15 +963,15 @@
 		const name = (
 			await askText({
 				title: "Rename project",
-				value: projectName,
+				value: project.name,
 				confirm: "Rename",
 				validate: needName,
 			})
 		)?.trim();
-		if (!name || name === projectName) return;
-		projectName = name;
+		if (!name || name === project.name) return;
+		project.name = name;
 		autosave.forget();
-		projectId ??= newProjectId();
+		project.id ??= newProjectId();
 		await autosave.save();
 	}
 
@@ -1041,7 +979,7 @@
 		// A linked project: the folder on disk is not touched, only the copy in
 		// this browser and the link to the folder go.
 		let linked: string | null = null;
-		if (meta.id === projectId && sync.link) linked = sync.link.name;
+		if (meta.id === project.id && sync.link) linked = sync.link.name;
 		else {
 			const rec = await loadFolder(meta.id).catch(() => null);
 			if (rec) {
@@ -1061,18 +999,57 @@
 			danger: true,
 		});
 		if (!ok) return;
-		if (meta.id === projectId) {
+		if (meta.id === project.id) {
 			// A save still waiting would bring the deleted copy back.
 			await sync.flush();
-			autosave.closed();
-			sync.detach();
+			autosave.stop();
+			sync.reset();
 		}
 		await deleteProject(meta.id);
 		await autosave.list();
-		if (meta.id === projectId) {
+		if (meta.id === project.id) {
 			await closeProject();
-			status = `Deleted '${meta.name}' from ${hostWord()}. Open a project to continue.`;
+			project.status = `Deleted '${meta.name}' from ${hostWord()}. Open a project to continue.`;
 		}
+	}
+
+	/**
+	 * Puts every state module back for another project (or none), in one
+	 * place. `files`: only the files were replaced (the linked folder was
+	 * reloaded), so the place in the project stays.
+	 */
+	function resetState(scope: "project" | "files") {
+		history.reset();
+		if (scope === "files") {
+			if (filesSelected && !project.files.has(filesSelected))
+				filesSelected = null;
+			return;
+		}
+		exporter.reset();
+		review.reset();
+		lastRender = null;
+		locked = new Set();
+		image = null;
+		layout = [];
+		uploadFolder = "";
+		filesSelected = null;
+		filesHighlight = null;
+		browsing = false;
+	}
+
+	/** Shows another project's files (or none) and starts it with a clean state. */
+	function switchProject(
+		name: string,
+		f: Files,
+		id: string | null,
+		saved: boolean,
+		link: FolderLink | null,
+		sigs: Sigs = new Map(),
+	) {
+		project.reset(name, f, id);
+		autosave.reset(saved);
+		sync.reset(link, sigs);
+		resetState("project");
 	}
 
 	/** Writes what is still waiting, before another project takes its place. */
@@ -1084,34 +1061,16 @@
 	/** Leaves the open project: the editor goes back to "No project". */
 	async function closeProject() {
 		await leaveProject();
-		exporter.reset();
-		projectName = "";
-		projectId = null;
-		autosave.closed();
-		files = new Map();
-		sync.detach();
-		lastRender = null;
-		check = null;
-		setName = "";
-		cardIndex = 0;
+		switchProject("", new Map(), null, false, null);
 		selected = null;
-		selectedLayers = [];
-		locked = new Set();
-		image = null;
-		layout = [];
-		history.clear();
-		uploadFolder = "";
-		filesSelected = null;
-		filesHighlight = null;
-		browsing = false;
-		await engine.setFiles(files);
+		await engine.setFiles(project.files);
 		await refresh();
 	}
 
 	function projectMenu(e: MouseEvent) {
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		const current = autosave.projects.find((p) => p.id === projectId);
-		const open = !!files.size;
+		const current = autosave.projects.find((p) => p.id === project.id);
+		const open = !!project.files.size;
 		const items: MenuItem[] = [
 			{ heading: "Start" },
 			{ label: "New project…", icon: "plus", action: newProject },
@@ -1145,21 +1104,21 @@
 				label: "New design…",
 				icon: "design",
 				detail: "with its own card file",
-				disabled: !projectName,
+				disabled: !project.name,
 				action: newDesign,
 			},
 			{
 				label: "Add set…",
 				icon: "table",
 				detail: "a card file for a design, in the manifest",
-				disabled: !projectName,
+				disabled: !project.name,
 				action: () => addSet(),
 			},
 			{
 				label: "Fonts…",
 				icon: "text",
 				detail: "preview, upload, Google Fonts",
-				disabled: !projectName || !doc,
+				disabled: !project.name || !doc,
 				action: () => openFonts(),
 			},
 			{
@@ -1168,7 +1127,7 @@
 				detail: uploadFolder
 					? `to ${uploadFolder}/`
 					: "images, fonts, data",
-				disabled: !projectName,
+				disabled: !project.name,
 				action: addFiles,
 			},
 			sync.link
@@ -1234,16 +1193,16 @@
 		for (const p of autosave.projects)
 			items.push({
 				label: p.name,
-				icon: p.id === projectId ? "check" : undefined,
+				icon: p.id === project.id ? "check" : undefined,
 				detail: `${formatAge(p.updated)} · ${formatSize(p.size)}`,
 				action: () =>
-					p.id === projectId ? undefined : openSaved(p.id),
+					p.id === project.id ? undefined : openSaved(p.id),
 			});
 		items.push({ separator: true }, { heading: "Examples" });
 		for (const ex of examples)
 			items.push({
 				label: ex.title,
-				icon: !projectId && ex.name === projectName ? "check" : undefined,
+				icon: !project.id && ex.name === project.name ? "check" : undefined,
 				detail: "opens a fresh copy",
 				action: () => openExample(ex.name),
 			});
@@ -1306,7 +1265,7 @@
 		)?.trim();
 		if (!name) return;
 		let stem = slug(name);
-		for (let n = 2; files.has(`designs/${stem}.design.json`); n++)
+		for (let n = 2; project.files.has(`designs/${stem}.design.json`); n++)
 			stem = `${slug(name)}-${n}`;
 		const design = `designs/${stem}.design.json`;
 		await updateFile(design, blankDesign(name));
@@ -1314,8 +1273,8 @@
 		await refresh();
 		const s = sets.find((x) => x.design === design);
 		if (s) {
-			setName = s.name;
-			cardIndex = 0;
+			project.setName = s.name;
+			project.cardIndex = 0;
 			await renderPreview();
 		}
 		mode = "build";
@@ -1360,7 +1319,7 @@
 			openMenu(pos.x, pos.y, items);
 			return;
 		}
-		if (!files.has(design)) return;
+		if (!project.files.has(design)) return;
 		const label = named.get(design) ?? baseOf(design);
 		const name = (
 			await askText({
@@ -1375,7 +1334,7 @@
 		)?.trim();
 		if (!name) return;
 		let stem = slug(name);
-		for (let n = 2; files.has(`cards/${stem}.cards.json`); n++)
+		for (let n = 2; project.files.has(`cards/${stem}.cards.json`); n++)
 			stem = `${slug(name)}-${n}`;
 		const cards = `cards/${stem}.cards.json`;
 		const params = sets.find((x) => x.design === design)?.params ?? [];
@@ -1389,14 +1348,14 @@
 					true,
 				);
 			} catch (e) {
-				status = `Could not update ${MANIFEST}: ${(e as Error).message}`;
+				project.status = `Could not update ${MANIFEST}: ${(e as Error).message}`;
 			}
 		}
 		await refresh();
 		const s = sets.find((x) => x.cards_file === cards);
 		if (s) {
-			setName = s.name;
-			cardIndex = 0;
+			project.setName = s.name;
+			project.cardIndex = 0;
 			await renderPreview();
 		}
 	}
@@ -1414,7 +1373,7 @@
 		const base = baseOf(design).replace(/\.design\.json$/i, "");
 		const first = /^[a-z0-9_-]+$/i.test(base) ? base : slug(base);
 		let stem = first;
-		for (let n = 2; files.has(`cards/${stem}.cards.json`); n++)
+		for (let n = 2; project.files.has(`cards/${stem}.cards.json`); n++)
 			stem = `${first}-${n}`;
 		return stem;
 	}
@@ -1439,11 +1398,11 @@
 		await refresh();
 		const s = sets.find((x) => x.cards_file === cards);
 		if (s) {
-			setName = s.name;
-			cardIndex = 0;
+			project.setName = s.name;
+			project.cardIndex = 0;
 			await renderPreview();
 		}
-		status = `Created ${cards} with one sample card.`;
+		project.status = `Created ${cards} with one sample card.`;
 	}
 
 	/**
@@ -1456,7 +1415,7 @@
 		folder: string | null = null,
 	): Promise<string[]> {
 		const changes: Snapshot = [];
-		const taken = new Map(files);
+		const taken = new Map(project.files);
 		for (const f of Array.from(list)) {
 			const data = new Uint8Array(await f.arrayBuffer());
 			const want =
@@ -1475,14 +1434,14 @@
 			changes.push({ path, data });
 		}
 		if (!changes.length) {
-			status = "Already in the project.";
+			project.status = "Already in the project.";
 			return [];
 		}
 		history.recordMany(changes.map((c) => snap(c.path)));
 		await writeFiles(changes);
 		const added = changes.map((c) => c.path);
 		filesHighlight = added[0];
-		status = `Added ${added.join(", ")}${leftTab !== "files" && mode === "build" ? " (see the Files tab)" : ""}`;
+		project.status = `Added ${added.join(", ")}${leftTab !== "files" && mode === "build" ? " (see the Files tab)" : ""}`;
 		return added;
 	}
 
@@ -1492,7 +1451,7 @@
 	let uploadFolder = $state("");
 	let filesSelected: string | null = $state(null);
 	let filesHighlight: string | null = $state(null);
-	const fileUsedBy = $derived(usedBy(files));
+	const fileUsedBy = $derived(usedBy(project.files));
 	const fileUses = $derived(
 		new Map([...fileUsedBy].map(([p, by]) => [p, by.length])),
 	);
@@ -1514,16 +1473,16 @@
 	): Promise<boolean> {
 		const renames = new Map<string, string>();
 		for (const [from, to] of moves) {
-			for (const p of pathsUnder(files, from))
+			for (const p of pathsUnder(project.files, from))
 				renames.set(p, to + p.slice(from.length));
 		}
 		if (!renames.size) return false;
 		for (const [from, to] of renames)
-			if (files.has(to) && !renames.has(to)) {
-				status = `Not moved: '${to}' already exists.`;
+			if (project.files.has(to) && !renames.has(to)) {
+				project.status = `Not moved: '${to}' already exists.`;
 				return false;
 			}
-		const refs = findRefs(files, [...renames.keys()]);
+		const refs = findRefs(project.files, [...renames.keys()]);
 		const templates = [
 			...new Set(
 				[...refs.values()].flatMap((r) =>
@@ -1542,13 +1501,13 @@
 			});
 			if (!ok) return false;
 		}
-		const rewritten = rewriteRefs(files, renames);
+		const rewritten = rewriteRefs(project.files, renames);
 		const changes: Snapshot = [];
 		for (const [path, data] of rewritten)
 			if (!renames.has(path)) changes.push({ path, data });
 		for (const [from, to] of renames) {
 			changes.push({ path: from, data: null });
-			const data = rewritten.get(from) ?? files.get(from)!;
+			const data = rewritten.get(from) ?? project.files.get(from)!;
 			changes.push({ path: to, data: edit ? edit(to, data) : data });
 		}
 		history.recordMany(changes.map((c) => snap(c.path)));
@@ -1559,20 +1518,20 @@
 		if (filesSelected && renames.has(filesSelected))
 			filesSelected = renames.get(filesSelected)!;
 		filesHighlight = [...renames.values()][0];
-		status = `Moved ${renames.size} file${renames.size === 1 ? "" : "s"}${n ? `; updated references in ${new Set([...refs.values()].flatMap((r) => [...r.files.keys()])).size} file(s)` : ""}.`;
+		project.status = `Moved ${renames.size} file${renames.size === 1 ? "" : "s"}${n ? `; updated references in ${new Set([...refs.values()].flatMap((r) => [...r.files.keys()])).size} file(s)` : ""}.`;
 		return true;
 	}
 
 	async function deletePath(path: string) {
-		const gone = pathsUnder(files, path);
+		const gone = pathsUnder(project.files, path);
 		if (!gone.length) return;
-		const refs = findRefs(files, gone);
+		const refs = findRefs(project.files, gone);
 		const users = [
 			...new Set([...refs.values()].flatMap((r) => [...r.files.keys()])),
 		].filter((f) => !gone.includes(f));
 		const ok = await confirmAction({
 			title:
-				gone.length === 1 && files.has(path)
+				gone.length === 1 && project.files.has(path)
 					? `Delete '${path}'?`
 					: `Delete folder '${path}' (${gone.filter((p) => !isKeep(p)).length} files)?`,
 			message: users.length
@@ -1587,7 +1546,7 @@
 		const dir = dirOf(path);
 		if (
 			dir &&
-			![...files.keys()].some(
+			![...project.files.keys()].some(
 				(p) => p.startsWith(`${dir}/`) && !gone.includes(p),
 			)
 		)
@@ -1596,7 +1555,7 @@
 		await writeFiles(changes);
 		if (selected && gone.includes(selected)) selected = null;
 		if (filesSelected && gone.includes(filesSelected)) filesSelected = null;
-		status = `Deleted ${gone.length === 1 ? path : `${gone.length} files`}.`;
+		project.status = `Deleted ${gone.length === 1 ? path : `${gone.length} files`}.`;
 	}
 
 	async function newFolder(parent: string, name: string) {
@@ -1606,9 +1565,9 @@
 	}
 
 	async function duplicateFile(path: string) {
-		const data = files.get(path);
+		const data = project.files.get(path);
 		if (!data) return;
-		const to = freePath(files, path);
+		const to = freePath(project.files, path);
 		history.recordMany([snap(to)]);
 		await writeFiles([{ path: to, data }]);
 		filesSelected = to;
@@ -1617,7 +1576,7 @@
 
 	function copyPath(path: string) {
 		navigator.clipboard?.writeText(path).catch(() => {});
-		status = `Copied '${path}'. Paste it into an image or font field.`;
+		project.status = `Copied '${path}'. Paste it into an image or font field.`;
 	}
 
 	/** Opening a file from the browser: text files go to the Advanced view in builder mode only on request. */
@@ -1629,7 +1588,7 @@
 	const filesPreviewUrl = $derived.by(() => {
 		const p = filesSelected;
 		if (!p || !isPicture(p)) return "";
-		const d = files.get(p);
+		const d = project.files.get(p);
 		return d ? pictureUrl(p, d) : "";
 	});
 	$effect(() => {
@@ -1646,7 +1605,7 @@
 	/** What the selected file is, e.g. "Card data, 40 cards"; images show their pixel size instead. */
 	const filesSelectedKind = $derived.by(() => {
 		const p = filesSelected;
-		const d = p ? files.get(p) : undefined;
+		const d = p ? project.files.get(p) : undefined;
 		if (!p || !d) return "";
 		// An SVG has no pixel size of its own; it is drawn at the size it is used at.
 		if (filesPreviewUrl && !isSvg(p)) {
@@ -1727,14 +1686,13 @@
 	}
 
 	function manifestText(): string | undefined {
-		const d = files.get(MANIFEST);
+		const d = project.files.get(MANIFEST);
 		return d ? textOf(d) : undefined;
 	}
 
 	const settings = new ProjectSettings({
-		manifest: manifestText,
+		project,
 		write: (path, text) => updateFile(path, text, true),
-		say: (s) => (status = s),
 	});
 
 	/**
@@ -1774,18 +1732,18 @@
 
 	/** A small render of card `i` of the current set, cached until a file changes. */
 	function cardThumb(i: number): Promise<string | null> {
-		if (thumbFiles !== files) {
+		if (thumbFiles !== project.files) {
 			for (const p of thumbCache.values())
 				p.then((u) => u && URL.revokeObjectURL(u));
 			thumbCache.clear();
-			thumbFiles = files;
+			thumbFiles = project.files;
 		}
-		const key = `${setName}\u0000${i}`;
+		const key = `${project.setName}\u0000${i}`;
 		let p = thumbCache.get(key);
 		if (!p) {
 			p = engine
 				.render({
-					set: setName,
+					set: project.setName,
 					card: i,
 					...renderClock(),
 					preview: true,
@@ -1838,25 +1796,18 @@
 	}
 
 	const sync: FolderSync = new FolderSync({
-		files: () => files,
-		get projectId() {
-			return projectId;
-		},
-		ensureProjectId: () => {
-			projectId ??= newProjectId();
-		},
+		project,
 		addFiles: async (list) => {
-			const next = new Map(files);
+			const next = new Map(project.files);
 			for (const [p, d] of list) {
 				next.set(p, d);
 				await engine.put(p, d);
 			}
-			files = next;
+			project.edit(next);
 		},
 		replaceFiles: async (f) => {
-			files = f;
-			history.clear();
-			if (filesSelected && !f.has(filesSelected)) filesSelected = null;
+			project.files = f;
+			resetState("files");
 			await engine.setFiles(f);
 			if (!selected || !f.has(selected))
 				selected =
@@ -1867,12 +1818,6 @@
 		},
 		save: () => autosave.save(),
 		refresh: () => refresh(),
-		get status() {
-			return status;
-		},
-		set status(v) {
-			status = v;
-		},
 	});
 
 	// ---------------------------------------------------------------- refresh
@@ -1895,24 +1840,24 @@
 		running = true;
 		try {
 			loadStep(1);
-			check = await engine.check();
+			project.check = await engine.check();
 			loadStep(2);
-			const s = check.project.sets;
-			const comp = setName.startsWith("component:")
-				? (check.components ?? []).some(
-						(c) => componentSetName(c.path) === setName,
+			const s = project.check.project.sets;
+			const comp = project.setName.startsWith("component:")
+				? (project.check.components ?? []).some(
+						(c) => componentSetName(c.path) === project.setName,
 					)
 				: false;
-			if (!comp && !s.find((x) => x.name === setName)) {
-				setName = s[0]?.name ?? "";
-				cardIndex = 0;
+			if (!comp && !s.find((x) => x.name === project.setName)) {
+				project.setName = s[0]?.name ?? "";
+				project.cardIndex = 0;
 			}
-			const cs = s.find((x) => x.name === setName);
-			if (cs && cardIndex >= cs.cards.length)
-				cardIndex = Math.max(0, cs.cards.length - 1);
+			const cs = s.find((x) => x.name === project.setName);
+			if (cs && project.cardIndex >= cs.cards.length)
+				project.cardIndex = Math.max(0, cs.cards.length - 1);
 			await renderPreview();
 		} catch (e) {
-			status = `Error: ${(e as Error).message}`;
+			project.status = `Error: ${(e as Error).message}`;
 		} finally {
 			running = false;
 			if (again) {
@@ -1957,7 +1902,7 @@
 		if (!currentSet?.cards.length) {
 			lastRender = null;
 			stale = !!image;
-			status = sets.length
+			project.status = sets.length
 				? "This set has no cards."
 				: "No designs found.";
 			return;
@@ -1971,20 +1916,20 @@
 				// including it has, and no design includes it.
 				image = null;
 				stale = false;
-				status =
+				project.status =
 					"This component uses names of the design that includes it, and no design includes it. Add params to edit it on its own.";
 				return;
 			}
 			stale = !!image;
-			status = "Fix the errors to see the preview.";
+			project.status = "Fix the errors to see the preview.";
 			return;
 		}
 		const t0 = performance.now();
 		const scale = wantedScale;
 		requestedScale = scale;
 		const r = await engine.render({
-			set: setName,
-			card: cardIndex,
+			set: project.setName,
+			card: project.cardIndex,
 			...renderClock(),
 			preview: true,
 			format: "rgba",
@@ -2004,13 +1949,13 @@
 		if (r.width) {
 			const size = showPicture(r, scale);
 			dragSprite = null;
-			status =
+			project.status =
 				`${size.w} × ${size.h} px` +
 				(scale < 1 ? ` (preview at ${r.width} × ${r.height})` : "") +
 				`, rendered in ${renderMs} ms`;
 		} else {
 			stale = !!image;
-			status = "Nothing could be drawn; see the problems below.";
+			project.status = "Nothing could be drawn; see the problems below.";
 		}
 	}
 
@@ -2018,7 +1963,7 @@
 
 	async function updateFile(path: string, text: string, immediate = false) {
 		const data = bytesOf(text);
-		files = new Map(files).set(path, data);
+		project.edit(new Map(project.files).set(path, data));
 		sync.touch(path);
 		await engine.put(path, data);
 		if (immediate) refresh();
@@ -2031,13 +1976,13 @@
 	});
 
 	function currentText(path: string) {
-		const d = files.get(path);
+		const d = project.files.get(path);
 		return d ? textOf(d) : "";
 	}
 
 	/** The current state of a file, for an undo step. */
 	function snap(path: string) {
-		return { path, data: files.get(path) ?? null };
+		return { path, data: project.files.get(path) ?? null };
 	}
 
 	/**
@@ -2045,7 +1990,7 @@
 	 * A folder's .keep marker goes away once the folder has other files.
 	 */
 	async function writeFiles(changes: Snapshot) {
-		const next = new Map(files);
+		const next = new Map(project.files);
 		const d = new Set(sync.dirty);
 		for (const c of changes) {
 			if (c.data) next.set(c.path, c.data);
@@ -2059,7 +2004,7 @@
 				d.add(keep);
 			}
 		}
-		files = next;
+		project.edit(next);
 		sync.dirty = d;
 		for (const c of changes) {
 			if (c.data) await engine.put(c.path, c.data);
@@ -2078,11 +2023,11 @@
 		if (!cf) return;
 		const text = currentText(cf);
 		try {
-			const next = setCardValue(cf, text, cardIndex, param, value);
-			history.record(cf, text, `card:${cardIndex}:${param}`);
+			const next = setCardValue(cf, text, project.cardIndex, param, value);
+			history.record(cf, text, `card:${project.cardIndex}:${param}`);
 			updateFile(cf, next, true);
 		} catch (e) {
-			status = `Could not update ${cf}: ${(e as Error).message}`;
+			project.status = `Could not update ${cf}: ${(e as Error).message}`;
 		}
 	}
 
@@ -2098,13 +2043,13 @@
 	const lastCard = new Map<string, number>();
 
 	function goToCard(set: string, index: number | null) {
-		if (set !== setName) lastCard.set(setName, cardIndex);
+		if (set !== project.setName) lastCard.set(project.setName, project.cardIndex);
 		index ??= lastCard.get(set) ?? 0;
-		if (set !== setName) {
-			setName = set;
-			selectedLayers = [];
+		if (set !== project.setName) {
+			project.setName = set;
+			project.selectedLayers = [];
 		}
-		cardIndex = index;
+		project.cardIndex = index;
 		cardIdError = "";
 		renderPreview();
 	}
@@ -2112,12 +2057,12 @@
 	function stepCard(by: number) {
 		const n = currentSet?.cards.length ?? 0;
 		if (!n) return;
-		goToCard(setName, Math.min(n - 1, Math.max(0, cardIndex + by)));
+		goToCard(project.setName, Math.min(n - 1, Math.max(0, project.cardIndex + by)));
 	}
 
 	function stepSet(by: number) {
 		if (sets.length < 2) return;
-		const i = sets.findIndex((s) => s.name === setName);
+		const i = sets.findIndex((s) => s.name === project.setName);
 		goToCard(sets[(i + by + sets.length) % sets.length].name, null);
 	}
 
@@ -2130,7 +2075,7 @@
 				st: statusOf(review.doc.cards[review.sets[si]?.key]?.[c.id], review.sets[si].cards[i].hash),
 			})),
 		);
-		const at = flat.findIndex((x) => x.set === setName && x.i === cardIndex);
+		const at = flat.findIndex((x) => x.set === project.setName && x.i === project.cardIndex);
 		for (let k = 1; k <= flat.length; k++) {
 			const x = flat[(at + k) % flat.length];
 			if (needsReview(x.st)) {
@@ -2138,7 +2083,7 @@
 				return;
 			}
 		}
-		status = "No card needs review.";
+		project.status = "No card needs review.";
 	}
 
 	/** The review keys; true when the key was one of them. */
@@ -2182,10 +2127,10 @@
 				currentSet.cards.map((c) => c.id),
 			);
 			history.record(cf, text);
-			cardIndex = r.index;
+			project.cardIndex = r.index;
 			updateFile(cf, r.text, true);
 		} catch (e) {
-			status = `Could not update ${cf}: ${(e as Error).message}`;
+			project.status = `Could not update ${cf}: ${(e as Error).message}`;
 		}
 	}
 
@@ -2205,7 +2150,7 @@
 			return cardIdError;
 		}
 		cardIdError = "";
-		editCards({ op: "rename", index: cardIndex, id });
+		editCards({ op: "rename", index: project.cardIndex, id });
 	}
 
 	/**
@@ -2301,7 +2246,7 @@
 			if (
 				s.design !== designPath ||
 				!s.cards_file ||
-				!files.has(s.cards_file)
+				!project.files.has(s.cards_file)
 			)
 				continue;
 			const text = currentText(s.cards_file);
@@ -2364,7 +2309,7 @@
 		const changes = docChanges(next, named);
 		if (!changes.length) return false;
 		const only = changes.length === 1 ? changes[0] : null;
-		if (only && files.has(only.path)) {
+		if (only && project.files.has(only.path)) {
 			history.record(only.path, currentText(only.path), key);
 			updateFile(only.path, only.text, true);
 		} else {
@@ -2394,7 +2339,7 @@
 		editDoc((d) => renameLayer(d, from, to));
 		if (locked.has(from))
 			locked = new Set([...locked].map((x) => (x === from ? to : x)));
-		selectedLayers = [to];
+		project.selectedLayers = [to];
 		return "";
 	}
 
@@ -2410,7 +2355,7 @@
 			imageParams,
 		});
 		editDoc((d) => insertLayer(d, layer, selectedLayer));
-		selectedLayers = [String(layer.id)];
+		project.selectedLayers = [String(layer.id)];
 		leftTab = "layers";
 	}
 
@@ -2432,7 +2377,7 @@
 		}
 		const layer = newContainer(doc, type, label);
 		editDoc((d) => insertLayer(d, layer, selectedLayer));
-		selectedLayers = [String(layer.id)];
+		project.selectedLayers = [String(layer.id)];
 		leftTab = "layers";
 	}
 
@@ -2459,7 +2404,7 @@
 				if (!ancestorsOf(d, id).some((a) => ids.includes(a)))
 					deleteLayer(d, id);
 		});
-		selectedLayers = selectedLayers.filter((x) => !gone.has(x));
+		project.selectedLayers = project.selectedLayers.filter((x) => !gone.has(x));
 	}
 
 	function descendantsOf(id: string): string[] {
@@ -2470,21 +2415,21 @@
 	// ---------------------------------------------------------------- groups
 
 	function groupSelected() {
-		if (!doc || !selectedLayers.length) return;
+		if (!doc || !project.selectedLayers.length) return;
 		let g: string | null = null;
-		editDoc((d) => (g = groupLayers(d, selectedLayers)));
-		if (g) selectedLayers = [g];
+		editDoc((d) => (g = groupLayers(d, project.selectedLayers)));
+		if (g) project.selectedLayers = [g];
 	}
 
 	function ungroupSelected() {
 		if (!doc) return;
-		const groups = selectedLayers.filter((id) =>
+		const groups = project.selectedLayers.filter((id) =>
 			isGroup(findLayer(doc!, id)),
 		);
 		if (!groups.length) return;
 		let kids: string[] = [];
 		editDoc((d) => (kids = groups.flatMap((g) => ungroupLayer(d, g))));
-		selectedLayers = kids;
+		project.selectedLayers = kids;
 	}
 
 	/** Drag and drop in the layer list; `ids` keep their stacking order. */
@@ -2523,7 +2468,7 @@
 		const chain = [...ancestorsOf(doc, id).reverse(), id];
 		if (locked.has(chain[0])) return null;
 		if (deep) return id;
-		for (const s of selectedLayers) {
+		for (const s of project.selectedLayers) {
 			if (chain.includes(s)) return s;
 			const p = parentOf(doc, s);
 			const k = p ? chain.indexOf(p) : -1;
@@ -2580,8 +2525,8 @@
 				}
 			});
 			if (host) {
-				setName = host.name;
-				cardIndex = 0;
+				project.setName = host.name;
+				project.cardIndex = 0;
 				leftTab = "layers";
 				await renderPreview();
 				await tick();
@@ -2590,16 +2535,16 @@
 							(l) => includeOf(l) === path && Array.isArray(l.layers),
 						)
 					: undefined;
-				selectedLayers = g ? [String(g.id)] : [];
-				status =
+				project.selectedLayers = g ? [String(g.id)] : [];
+				project.status =
 					"This component uses names of the design that includes it; add params to edit it on its own.";
 				return;
 			}
 		}
 		track("feature", "component.edit");
-		setName = componentSetName(path);
-		cardIndex = 0;
-		selectedLayers = [];
+		project.setName = componentSetName(path);
+		project.cardIndex = 0;
+		project.selectedLayers = [];
 		leftTab = "layers";
 		await renderPreview();
 	}
@@ -2618,13 +2563,13 @@
 		)?.trim();
 		if (!name) return;
 		track("feature", "component.new");
-		const path = componentPath(name, (p) => files.has(p));
+		const path = componentPath(name, (p) => project.files.has(p));
 		history.recordMany([snap(path)]);
 		await writeFiles([
 			{ path, data: bytesOf(formatJson(newComponent(name))) },
 		]);
 		await openComponent(path);
-		status = `Component '${name}' saved as ${path}.`;
+		project.status = `Component '${name}' saved as ${path}.`;
 	}
 
 	/** Loop index names of the repeated groups around a layer, and of its own repeat. */
@@ -2673,7 +2618,7 @@
 		if (!answer || !doc) return;
 		const name = answer.value.trim();
 		track("feature", "component.extract");
-		const path = componentPath(name, (p) => files.has(p));
+		const path = componentPath(name, (p) => project.files.has(p));
 		const picked = plan.filter((_, i) => answer.checked[i]);
 		const layers = g.layers ?? [];
 		const needs = sharedNeeds(layers as Json[], next, usesName);
@@ -2701,9 +2646,9 @@
 				c.text = formatJson(out);
 			}
 		history.recordMany(changes.map((c) => snap(c.path)));
-		selectedLayers = [id];
+		project.selectedLayers = [id];
 		leftTab = "layers";
-		status = `Component '${name}' saved as ${path}.`;
+		project.status = `Component '${name}' saved as ${path}.`;
 		await writeFiles(
 			changes.map((c) => ({ path: c.path, data: bytesOf(c.text) })),
 		);
@@ -2745,12 +2690,12 @@
 			if (prefix) layer.id_prefix = prefix;
 			editDoc((d) => insertLayer(d, layer, selectedLayer));
 		}
-		selectedLayers = [id];
+		project.selectedLayers = [id];
 		leftTab = "layers";
 		mode = "build";
 		if (required) inspectorFocus = { key: "args", n: ++gotoCount };
 		if (prefix)
-			status = `Included ${componentLabel(path)} again, with id_prefix '${prefix}'.`;
+			project.status = `Included ${componentLabel(path)} again, with id_prefix '${prefix}'.`;
 	}
 
 	/** Renames a component (its `name`) and moves its file to match, as one undo step. */
@@ -2777,11 +2722,11 @@
 				return data;
 			}
 		};
-		const wanted = componentPath(name, (p) => p !== path && files.has(p));
+		const wanted = componentPath(name, (p) => p !== path && project.files.has(p));
 		const to = join(dirOf(path), baseOf(wanted));
 		const wasOpen = editingComponent === path;
 		if (to === path) {
-			const data = files.get(path);
+			const data = project.files.get(path);
 			if (!data) return;
 			history.recordMany([snap(path)]);
 			await writeFiles([{ path, data: named(data) }]);
@@ -2789,11 +2734,11 @@
 			if (!(await movePaths([[path, to]], (p, d) => (p === to ? named(d) : d))))
 				return;
 			if (wasOpen) {
-				setName = componentSetName(to);
+				project.setName = componentSetName(to);
 				await renderPreview();
 			}
 		}
-		status = `Component renamed to '${name}'${to === path ? "" : ` (${to})`}.`;
+		project.status = `Component renamed to '${name}'${to === path ? "" : ` (${to})`}.`;
 	}
 
 	/** Deletes a component file, after saying which files include it. */
@@ -2813,10 +2758,10 @@
 		history.recordMany(changes.map((c) => snap(c.path)));
 		await writeFiles(changes);
 		if (wasOpen) {
-			setName = sets[0]?.name ?? "";
+			project.setName = sets[0]?.name ?? "";
 			await renderPreview();
 		}
-		status = `Deleted ${path}.`;
+		project.status = `Deleted ${path}.`;
 	}
 
 	/** Shows a file in the Files tab. */
@@ -2926,8 +2871,8 @@
 	/** Right-click menu for the layer list and the canvas. */
 	function layerMenu(e: MouseEvent, id: string | null) {
 		if (!doc) return;
-		const ids = id && !selectedLayers.includes(id) ? [id] : selectedLayers;
-		if (id && !selectedLayers.includes(id)) selectedLayers = [id];
+		const ids = id && !project.selectedLayers.includes(id) ? [id] : project.selectedLayers;
+		if (id && !project.selectedLayers.includes(id)) project.selectedLayers = [id];
 		const one = ids.length === 1 ? ids[0] : null;
 		const l = one ? findLayer(doc, one) : undefined;
 		const anyGroup = ids.some((x) => isGroup(findLayer(doc!, x)));
@@ -2977,7 +2922,7 @@
 					icon: "select-all",
 					shortcut: "Ctrl+A",
 					action: () =>
-						(selectedLayers = layersOf(doc!)
+						(project.selectedLayers = layersOf(doc!)
 							.filter((x) => !parentOf(doc!, String(x.id)))
 							.map((x) => String(x.id))),
 				},
@@ -3005,7 +2950,7 @@
 				icon: "plus",
 				detail: "layer, group or divider",
 				action: () => {
-					selectedLayers = [one];
+					project.selectedLayers = [one];
 					layerMenu(
 						{
 							clientX: e.clientX + 8,
@@ -3174,17 +3119,17 @@
 		navigator.clipboard
 			?.writeText(JSON.stringify({ yoshida_layers: clipboard }, null, 2))
 			.catch(() => {});
-		status = `Copied ${clipboard.length} layer(s).`;
+		project.status = `Copied ${clipboard.length} layer(s).`;
 	}
 
 	function pasteFromMemory() {
 		if (!clipboard.length) return;
-		const above = selectedLayers.length
-			? inStackOrder(selectedLayers).at(-1)!
+		const above = project.selectedLayers.length
+			? inStackOrder(project.selectedLayers).at(-1)!
 			: null;
 		let made: string[] = [];
 		editDoc((d) => (made = pasteLayers(d, clipboard, above)));
-		selectedLayers = made;
+		project.selectedLayers = made;
 	}
 
 	/** Layers in design order (bottom first), so copies keep their stacking. */
@@ -3201,10 +3146,10 @@
 		// group is a plain group with its own copy of the layers.
 		const layers = order.map((id) => detached(findLayer(doc!, id)!));
 		if (order.some((id) => includeOf(findLayer(doc!, id))))
-			status = "The copy is a plain group: a design can include a component once.";
+			project.status = "The copy is a plain group: a design can include a component once.";
 		let made: string[] = [];
 		editDoc((d) => (made = pasteLayers(d, layers, order.at(-1)!)));
-		selectedLayers = made;
+		project.selectedLayers = made;
 	}
 
 	// Copy and paste use the system clipboard (JSON, so layers can move
@@ -3230,17 +3175,17 @@
 	}
 
 	function onCopy(e: ClipboardEvent, cut = false) {
-		if (!canUseClipboard(e) || !selectedLayers.length) return;
+		if (!canUseClipboard(e) || !project.selectedLayers.length) return;
 		e.preventDefault();
-		clipboard = inStackOrder(selectedLayers).map((id) =>
+		clipboard = inStackOrder(project.selectedLayers).map((id) =>
 			detached(findLayer(doc!, id)!),
 		);
 		e.clipboardData?.setData(
 			"text/plain",
 			JSON.stringify({ yoshida_layers: clipboard }, null, 2),
 		);
-		status = `${cut ? "Cut" : "Copied"} ${clipboard.length} layer(s).`;
-		if (cut) removeLayers([...selectedLayers]);
+		project.status = `${cut ? "Cut" : "Copied"} ${clipboard.length} layer(s).`;
+		if (cut) removeLayers([...project.selectedLayers]);
 	}
 
 	function onPaste(e: ClipboardEvent) {
@@ -3259,22 +3204,22 @@
 		}
 		if (!layers.length) return;
 		e.preventDefault();
-		const above = selectedLayers.length
-			? inStackOrder(selectedLayers).at(-1)!
+		const above = project.selectedLayers.length
+			? inStackOrder(project.selectedLayers).at(-1)!
 			: null;
 		let made: string[] = [];
 		editDoc((d) => (made = pasteLayers(d, layers, above)));
-		selectedLayers = made;
+		project.selectedLayers = made;
 		leftTab = "layers";
 	}
 
 	function align(m: AlignMode) {
-		editDoc((d) => alignLayers(d, selectedLayers, m, layout, canvasSize));
+		editDoc((d) => alignLayers(d, project.selectedLayers, m, layout, canvasSize));
 	}
 
 	function distribute(axis: "x" | "y") {
 		editDoc((d) =>
-			distributeLayers(d, selectedLayers, axis, layout, canvasSize),
+			distributeLayers(d, project.selectedLayers, axis, layout, canvasSize),
 		);
 	}
 
@@ -3340,7 +3285,7 @@
 		}
 		// A file an earlier step changed and this one does not.
 		for (const p of liveTouched)
-			if (!now.has(p) && files.has(p)) await engine.put(p, files.get(p)!);
+			if (!now.has(p) && project.files.has(p)) await engine.put(p, project.files.get(p)!);
 	}
 
 	function applyGesture(d: Obj, g: Gesture) {
@@ -3418,8 +3363,8 @@
 		const token = {};
 		spriteToken = token;
 		const args = {
-			set: setName,
-			card: cardIndex,
+			set: project.setName,
+			card: project.cardIndex,
 			...renderClock(),
 			preview: true,
 			format: "rgba" as const,
@@ -3505,8 +3450,8 @@
 				if (liveToken !== token) break;
 				const scale = wantedScale;
 				const r = await engine.render({
-					set: setName,
-					card: cardIndex,
+					set: project.setName,
+					card: project.cardIndex,
 					...renderClock(),
 					preview: true,
 					format: "rgba",
@@ -3519,7 +3464,7 @@
 			}
 		} catch (err) {
 			// The last picture stays; the release renders again.
-			status = `Live preview failed: ${err instanceof Error ? err.message : err}`;
+			project.status = `Live preview failed: ${err instanceof Error ? err.message : err}`;
 		} finally {
 			liveRunning = false;
 			// A newer gesture may have asked for a render while this one ran.
@@ -3584,7 +3529,7 @@
 		// A live preview left changed files in the worker: put back the ones
 		// that stay as they were.
 		for (const p of liveTouched)
-			if (!changed.has(p) && files.has(p)) engine.put(p, files.get(p)!);
+			if (!changed.has(p) && project.files.has(p)) engine.put(p, project.files.get(p)!);
 		liveTouched = new Set();
 		const wrote = writeDoc(d);
 		history.breakRun();
@@ -3629,15 +3574,15 @@
 			return;
 		}
 		if (mode !== "build" || typing || !doc) return;
-		if (k === "escape") selectedLayers = [];
+		if (k === "escape") project.selectedLayers = [];
 		if (mod && k === "a") {
 			e.preventDefault();
-			selectedLayers = childrenOf(doc)
+			project.selectedLayers = childrenOf(doc)
 				.map((l) => String(l.id))
 				.filter((id) => !locked.has(id));
 			return;
 		}
-		const ids = selectedLayers.filter((id) => !locked.has(id));
+		const ids = project.selectedLayers.filter((id) => !locked.has(id));
 		if (!ids.length) return;
 		if (mod && k === "d") {
 			e.preventDefault();
@@ -3710,18 +3655,18 @@
 	}
 
 	function openDiagnostic(d: Diagnostic) {
-		if (!d.file || !files.has(d.file)) return;
+		if (!d.file || !project.files.has(d.file)) return;
 		if (d.card && currentSet) {
 			const i = currentSet.cards.findIndex((c) => c.id === d.card);
-			if (i >= 0 && i !== cardIndex) {
-				cardIndex = i;
+			if (i >= 0 && i !== project.cardIndex) {
+				project.cardIndex = i;
 				renderPreview();
 			}
 		}
 		if (mode === "build" && doc) {
 			const id = diagnosticLayer(d);
 			if (id) {
-				selectedLayers = [id];
+				project.selectedLayers = [id];
 				leftTab = "layers";
 				layerReveal = { id, n: ++gotoCount };
 				return;
@@ -3733,7 +3678,7 @@
 				return;
 			}
 			if (d.path.startsWith("/canvas") || d.path === "/name") {
-				selectedLayers = [];
+				project.selectedLayers = [];
 				return;
 			}
 		}
@@ -3749,8 +3694,8 @@
 
 	/** Shows a project file in the Advanced view, e.g. a component file. */
 	function openFileInCode(path: string) {
-		if (!files.has(path)) {
-			status = `'${path}' is not in the project.`;
+		if (!project.files.has(path)) {
+			project.status = `'${path}' is not in the project.`;
 			return;
 		}
 		mode = "code";
@@ -3765,24 +3710,10 @@
 	}
 
 	const exporter = createExporter({
+		project,
 		engine,
-		get cardIndex() {
-			return cardIndex;
-		},
-		get currentSet() {
-			return currentSet;
-		},
-		get currentCard() {
-			return currentCard;
-		},
 		get doc() {
 			return doc;
-		},
-		get files() {
-			return files;
-		},
-		get projectName() {
-			return projectName;
 		},
 		get renderMs() {
 			return renderMs;
@@ -3793,12 +3724,6 @@
 		get server() {
 			return server;
 		},
-		get setName() {
-			return setName;
-		},
-		get sets() {
-			return sets;
-		},
 		get useServer() {
 			return useServer;
 		},
@@ -3807,12 +3732,6 @@
 		},
 		set busy(v) {
 			busy = v;
-		},
-		get status() {
-			return status;
-		},
-		set status(v) {
-			status = v;
 		},
 		get lastRender() {
 			return lastRender;
@@ -3848,7 +3767,7 @@
 {#snippet previewBar()}
 	<span class="pick">
 		<Select
-			value={pickedName ?? setName}
+			value={pickedName ?? project.setName}
 			busy={!!switching}
 			caption="Design"
 			label="Design file"
@@ -3923,9 +3842,9 @@
 							return;
 						}
 						pickedName = null;
-						setName = v;
-						cardIndex = 0;
-						selectedLayers = [];
+						project.setName = v;
+						project.cardIndex = 0;
+						project.selectedLayers = [];
 						renderPreview().finally(() => {
 							drawing--;
 							if (id === pickId) switching = null;
@@ -3939,10 +3858,10 @@
 			params={currentSet?.params ?? []}
 			qa={review.statuses}
 			onbrowse={() => (browsing = true)}
-			index={cardIndex}
+			index={project.cardIndex}
 			disabled={!currentSet?.cards.length || !!editingComponent}
 			onpick={(i) => {
-				cardIndex = i;
+				project.cardIndex = i;
 				cardIdError = "";
 				renderPreview();
 			}}
@@ -3985,7 +3904,7 @@
 
 {#snippet filesPanel()}
 	<FileBrowser
-		{files}
+		files={project.files}
 		dirty={sync.dirty}
 		saveTarget={sync.link?.name ?? null}
 		uses={fileUses}
@@ -4008,7 +3927,7 @@
 		oneditcomponent={openComponent}
 		onrenamecomponent={renameComponent}
 	/>
-	{#if mode === "build" && filesSelected && files.has(filesSelected)}
+	{#if mode === "build" && filesSelected && project.files.has(filesSelected)}
 		{@const f = filesSelected}
 		{@const n = fileUses.get(f) ?? 0}
 		{@const crow = componentRows.find((r) => r.path === f)}
@@ -4040,7 +3959,7 @@
 				/>{/if}
 			<div class="muted small file-details">
 				{filesSelectedKind} · <span
-					>{formatSize(files.get(f)?.length ?? 0)}</span
+					>{formatSize(project.files.get(f)?.length ?? 0)}</span
 				>{#if n}{" · "}<span
 						class="used-by"
 						title={`Used by:\n${(fileUsedBy.get(f) ?? []).join("\n")}`}
@@ -4150,13 +4069,13 @@
 				cards={currentSet.cards}
 				params={currentSet.params}
 				qa={review.statuses}
-				index={cardIndex}
+				index={project.cardIndex}
 				height={Math.max(
 					60,
 					Math.min(panels.sizes.cardList, currentSet.cards.length * 34 + 8),
 				)}
 				onpick={(i) => {
-					cardIndex = i;
+					project.cardIndex = i;
 					cardIdError = "";
 					renderPreview();
 				}}
@@ -4180,36 +4099,36 @@
 				<div class="card-tools">
 					<button
 						onclick={() =>
-							editCards({ op: "add", after: cardIndex })}
+							editCards({ op: "add", after: project.cardIndex })}
 						title="Add a card after this one">+ Card</button
 					>
 					<button
 						disabled={!currentCard}
 						onclick={() =>
-							editCards({ op: "duplicate", index: cardIndex })}
+							editCards({ op: "duplicate", index: project.cardIndex })}
 						title="Duplicate this card"
 						aria-label="Duplicate this card"
 						><Icon name="copy" /></button
 					>
 					<button
-						disabled={!currentCard || cardIndex === 0}
+						disabled={!currentCard || project.cardIndex === 0}
 						onclick={() =>
 							editCards({
 								op: "move",
-								index: cardIndex,
-								to: cardIndex - 1,
+								index: project.cardIndex,
+								to: project.cardIndex - 1,
 							})}
 						title="Move up"
 						aria-label="Move the card up"><Icon name="up" /></button
 					>
 					<button
 						disabled={!currentCard ||
-							cardIndex >= currentSet.cards.length - 1}
+							project.cardIndex >= currentSet.cards.length - 1}
 						onclick={() =>
 							editCards({
 								op: "move",
-								index: cardIndex,
-								to: cardIndex + 1,
+								index: project.cardIndex,
+								to: project.cardIndex + 1,
 							})}
 						title="Move down"
 						aria-label="Move the card down"
@@ -4225,7 +4144,7 @@
 								confirm: "Delete",
 								danger: true,
 							})) &&
-							editCards({ op: "delete", index: cardIndex })}
+							editCards({ op: "delete", index: project.cardIndex })}
 						title="Delete this card"
 						aria-label="Delete this card"
 						><Icon name="trash" /></button
@@ -4247,7 +4166,7 @@
 			{/if}
 			{#if currentCard && !editingComponent}
 				<QaControl
-					status={review.statuses[cardIndex] ?? "unreviewed"}
+					status={review.statuses[project.cardIndex] ?? "unreviewed"}
 					entry={review.entry}
 					onmark={review.mark}
 					oncomment={review.add}
@@ -4325,8 +4244,8 @@
 				aria-haspopup="menu"
 				title="Project: new, open, add designs and files, save, export, saved projects and examples"
 			>
-				<span class="pname">{projectName || "No project"}</span>
-				{#if !projectId && projectName}<span class="tag">example</span
+				<span class="pname">{project.name || "No project"}</span>
+				{#if !project.id && project.name}<span class="tag">example</span
 					>{/if}
 				<svg viewBox="0 0 10 6" aria-hidden="true"
 					><path
@@ -4484,10 +4403,10 @@
 					<div class="fill">
 						<LayerTree
 							layers={childrenOf(doc)}
-							selected={selectedLayers}
+							selected={project.selectedLayers}
 							{locked}
 							problems={layerProblems}
-							onselect={(ids) => (selectedLayers = ids)}
+							onselect={(ids) => (project.selectedLayers = ids)}
 							onvisible={toggleVisible}
 							onlock={toggleLock}
 							onmove={moveInTree}
@@ -4588,13 +4507,13 @@
 					onview={(v) => (stageShown = v)}
 					onbox={(b) => (stageBox = b)}
 					{layout}
-					selected={selectedLayers}
+					selected={project.selectedLayers}
 					handles={handlesFor}
 					{locked}
 					{stale}
-					staleNote={status}
+					staleNote={project.status}
 					interactive={!!doc}
-					onselect={(ids) => (selectedLayers = ids)}
+					onselect={(ids) => (project.selectedLayers = ids)}
 					ongesture={onGesture}
 					pick={pickOnCanvas}
 					oncontext={layerMenu}
@@ -4635,7 +4554,7 @@
 					</div>
 				{/if}
 				<div class="status">
-					<span class="status-text">{busy || status}</span>
+					<span class="status-text">{busy || project.status}</span>
 					<Select
 						compact
 						caption="Preview"
@@ -4679,7 +4598,7 @@
 				{#if doc}
 					<Inspector
 						{doc}
-						ids={selectedLayers}
+						ids={project.selectedLayers}
 						{imageFiles}
 						upload={uploadImage}
 						{fontFiles}
@@ -4701,12 +4620,12 @@
 						rename={renameSelected}
 						onalign={align}
 						ondistribute={distribute}
-						onduplicate={() => duplicateMany(selectedLayers)}
-						ondelete={() => removeLayers(selectedLayers)}
+						onduplicate={() => duplicateMany(project.selectedLayers)}
+						ondelete={() => removeLayers(project.selectedLayers)}
 						ongroup={groupSelected}
 						onungroup={ungroupSelected}
 						onproblems={(id) => (problemFocus = id ?? "")}
-						onback={() => (selectedLayers = [])}
+						onback={() => (project.selectedLayers = [])}
 						{listKeys}
 						cardValues={currentCard?.values}
 						barcodeInfo={(r) => engine.barcode(r)}
@@ -4796,7 +4715,7 @@
 						<p class="font-view-name">
 							{describeFile(
 								selected,
-								files.get(selected) ?? new Uint8Array(),
+								project.files.get(selected) ?? new Uint8Array(),
 							)}
 						</p>
 						<p class="font-view-glyphs">
@@ -4810,7 +4729,7 @@
 					</div>
 				{:else if selected}
 					<p class="muted pad">
-						Binary file ({files.get(selected)?.length ?? 0} bytes).
+						Binary file ({project.files.get(selected)?.length ?? 0} bytes).
 					</p>
 				{/if}
 			</main>
@@ -4840,7 +4759,7 @@
 					handles={() => "none"}
 					{locked}
 					{stale}
-					staleNote={status}
+					staleNote={project.status}
 					interactive={false}
 					onselect={() => {}}
 					ongesture={() => {}}
@@ -4849,7 +4768,7 @@
 					onpin={review.placePin}
 					onpinselect={(id) => (review.active = id)}
 				/>
-				<div class="status">{busy || status}</div>
+				<div class="status">{busy || project.status}</div>
 			</section>
 		{/if}
 
@@ -4890,10 +4809,10 @@
 {#if exporter.open}
 	<ExportDialog
 		initial={exporter.settings}
-		project={projectName}
+		project={project.name}
 		sets={exporter.planSets}
-		current={setName}
-		card={cardIndex}
+		current={project.setName}
+		card={project.cardIndex}
 		webp={exporter.webpOk}
 		webpLossless={exporter.webpLosslessOk}
 		canServer={!!server?.render}
@@ -5033,11 +4952,11 @@
 		<CardBrowser
 			cards={currentSet.cards}
 			params={currentSet.params}
-			index={cardIndex}
+			index={project.cardIndex}
 			canRender={currentSet.ok}
 			thumb={cardThumb}
 			onpick={(i) => {
-				cardIndex = i;
+				project.cardIndex = i;
 				cardIdError = "";
 				renderPreview();
 			}}
@@ -5048,7 +4967,7 @@
 {#if fontsTarget && doc}
 	{#key fontsTarget}
 	<FontsWindow
-		{files}
+		files={project.files}
 		{doc}
 		layer={fontLayer}
 		target={fontsTarget}

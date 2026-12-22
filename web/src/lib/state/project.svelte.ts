@@ -1,0 +1,78 @@
+// The open project and the place in it: one store the editor and the other
+// state modules read, instead of each getting its own getters.
+import type { CardInfo, CheckResult, SetInfo } from "../engine";
+import type { Files } from "../project";
+
+/**
+ * Where the editor is: the set (design) shown, its card and the selected
+ * layers. Read and set as one value (for the address bar).
+ */
+export type Place = { set: string; card: number; layers: string[] };
+
+export class Project {
+	/** Id in this browser's storage; null for an unchanged example. */
+	id = $state<string | null>(null);
+	name = $state("");
+	files = $state.raw<Files>(new Map());
+	/** Whether a file was changed since the project was opened. */
+	edited = $state(false);
+	/** The last check of the whole project. */
+	check = $state.raw<CheckResult | null>(null);
+	setName = $state("");
+	cardIndex = $state(0);
+	selectedLayers = $state<string[]>([]);
+	/** The line in the status bar. */
+	status = $state("Starting…");
+	#extraSets: () => SetInfo[];
+
+	/** `extraSets`: sets the check does not list (a component shown alone). */
+	constructor(extraSets: () => SetInfo[] = () => []) {
+		this.#extraSets = extraSets;
+	}
+
+	sets = $derived.by(() => this.check?.project.sets ?? []);
+	currentSet = $derived.by(
+		() =>
+			this.sets.find((s) => s.name === this.setName) ??
+			this.#extraSets().find((s) => s.name === this.setName),
+	);
+	currentCard = $derived.by<CardInfo | undefined>(
+		() => this.currentSet?.cards[this.cardIndex],
+	);
+
+	/** Shows a message in the status bar. Every state module reports this way. */
+	say = (text: string) => {
+		this.status = text;
+	};
+
+	get place(): Place {
+		return {
+			set: this.setName,
+			card: this.cardIndex,
+			layers: this.selectedLayers,
+		};
+	}
+
+	/** Moves to another place; what is left out stays. */
+	set place(p: Partial<Place>) {
+		if (p.set !== undefined) this.setName = p.set;
+		if (p.card !== undefined) this.cardIndex = p.card;
+		if (p.layers !== undefined) this.selectedLayers = p.layers;
+	}
+
+	/** Replaces the files after a change made in the editor. */
+	edit(next: Files) {
+		this.files = next;
+		this.edited = true;
+	}
+
+	/** Another project (or none, with no name and no files) is shown. */
+	reset(name = "", files: Files = new Map(), id: string | null = null) {
+		this.name = name;
+		this.id = id;
+		this.files = files;
+		this.edited = false;
+		this.check = null;
+		this.place = { set: "", card: 0, layers: [] };
+	}
+}

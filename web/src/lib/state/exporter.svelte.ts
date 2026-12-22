@@ -1,11 +1,10 @@
 // Exporting: the quick PNG, ZIP and PDF buttons, rendering on the server,
 // checking every card and the export dialog.
 import { unzipSync, zipSync } from "fflate";
-import { tick } from "svelte";
 import type { Obj } from "../design";
 import { getPath, literalNumber } from "../design";
 import { hostWord, isDesktop, rendererWord } from "../desktop.ts";
-import type { CardInfo, CoreLimits, Engine, RenderResult } from "../engine";
+import type { CoreLimits, Engine, RenderResult } from "../engine";
 import { type Diagnostic, renderClock, type SetInfo } from "../engine";
 import {
 	type CanvasInfo,
@@ -38,6 +37,7 @@ import type { ServerTelemetry } from "../telemetry/core";
 import { track } from "../telemetry/state.svelte";
 import { loadPref, savePref } from "../ui/drag";
 import { formatBytes, formatMs, progress, Run } from "../ui/progress.svelte";
+import type { Project } from "./project.svelte";
 
 /** What the server the editor is served from says about itself. */
 export type ServerInfo = {
@@ -51,25 +51,19 @@ export type ServerInfo = {
 
 /** What exporting needs from the editor. */
 export type ExportHost = {
+	readonly project: Project;
 	readonly engine: Engine;
-	readonly cardIndex: number;
-	readonly currentSet: SetInfo | undefined;
-	readonly currentCard: CardInfo | undefined;
 	readonly doc: Obj | null;
-	readonly files: Map<string, Uint8Array>;
-	readonly projectName: string;
 	readonly renderMs: number;
 	readonly renderScale: number;
 	readonly server: ServerInfo | null;
-	readonly setName: string;
-	readonly sets: SetInfo[];
 	readonly useServer: boolean;
 	busy: string;
-	status: string;
 	lastRender: RenderResult | null;
 };
 
 export function createExporter(host: ExportHost) {
+	const project = host.project;
 	/** Time per card of the last export in this browser, for the next estimate. */
 	let perCardMs = 0;
 
@@ -93,9 +87,9 @@ export function createExporter(host: ExportHost) {
 		ds.filter((d) => d.severity === "error").length;
 
 	async function exportPng() {
-		if (!host.currentSet || !host.currentCard) return;
+		if (!project.currentSet || !project.currentCard) return;
 		track("export", "png");
-		const card = host.currentCard;
+		const card = project.currentCard;
 		const run = new Run(`Exporting ${card.id}.png`, []);
 		const clock = renderClock();
 		host.busy = "Rendering PNG…";
@@ -106,8 +100,8 @@ export function createExporter(host: ExportHost) {
 			run.estimate(fullCardEstimate());
 			const t0 = Date.now();
 			const r = await host.engine.render({
-				set: host.setName,
-				card: host.cardIndex,
+				set: project.setName,
+				card: project.cardIndex,
 				...clock,
 				preview: false,
 				format: "png",
@@ -117,9 +111,9 @@ export function createExporter(host: ExportHost) {
 			host.lastRender = { ...r, bin: new Uint8Array() };
 			const errs = errorCount(r.diagnostics);
 			if (errs) {
-				host.status = `Exported with ${errs} error(s); see the problems.`;
+				project.say(`Exported with ${errs} error(s); see the problems.`);
 				run.log(`${errs} error(s); see the problems panel`, "error");
-			} else host.status = `Exported ${card.id}.png.`;
+			} else project.say(`Exported ${card.id}.png.`);
 			if (r.bin.length)
 				run.finish(`Saved ${card.id}.png (${formatBytes(r.bin.length)})`);
 			else run.fail("Nothing was drawn; see the problems panel.");
@@ -131,11 +125,11 @@ export function createExporter(host: ExportHost) {
 	}
 
 	async function exportZip() {
-		if (!host.currentSet) return;
+		if (!project.currentSet) return;
 		track("export", "zip");
 		if (onServer) return exportOnServer("png");
-		const set = host.currentSet;
-		const name = host.setName;
+		const set = project.currentSet;
+		const name = project.setName;
 		const n = set.cards.length;
 		const clock = renderClock();
 		// Weights: rendering is nearly all of the time; the zip is stored, not compressed.
@@ -166,7 +160,7 @@ export function createExporter(host: ExportHost) {
 					format: "png",
 				});
 				if (stop) {
-					host.status = "Export cancelled.";
+					project.say("Export cancelled.");
 					return;
 				}
 				diagnostics.push(...r.diagnostics);
@@ -182,13 +176,14 @@ export function createExporter(host: ExportHost) {
 			// Let the bar show the step before the (blocking) packing.
 			await new Promise((r) => setTimeout(r, 0));
 			const bytes = zipSync(zip, { level: 0 });
-			const fileName = `${host.projectName}-${name}.zip`;
+			const fileName = `${project.name}-${name}.zip`;
 			run.step(2, formatBytes(bytes.length));
 			download(fileName, bytes, "application/zip");
 			const errs = errorCount(diagnostics);
-			host.status =
+			project.say(
 				`Exported ${Object.keys(zip).length} card(s)` +
-				(errs ? ` with ${errs} error(s)` : "");
+					(errs ? ` with ${errs} error(s)` : ""),
+			);
 			if (errs) {
 				showDiagnostics(diagnostics);
 				run.log(`${errs} error(s); see the problems panel`, "error");
@@ -218,11 +213,11 @@ export function createExporter(host: ExportHost) {
 	 * offers pages as images instead.
 	 */
 	async function exportPdf() {
-		if (!host.currentSet) return;
+		if (!project.currentSet) return;
 		track("export", "pdf");
 		if (onServer) return exportOnServer("pdf");
 		await sampleIdle;
-		const n = host.currentSet.cards.length;
+		const n = project.currentSet.cards.length;
 		const clock = renderClock();
 		const run = new Run(
 			`Exporting ${n} page${n === 1 ? "" : "s"} as a PDF`,
@@ -246,7 +241,7 @@ export function createExporter(host: ExportHost) {
 			);
 			const t0 = Date.now();
 			const r = await host.engine.pdf(
-				host.setName,
+				project.setName,
 				clock,
 				bleed,
 				n,
@@ -260,14 +255,15 @@ export function createExporter(host: ExportHost) {
 			run.log(
 				`Rendered ${r.pages} page(s) in ${formatMs(Date.now() - t0)} (${(perCardMs / 1000).toFixed(2)} s per page)`,
 			);
-			const fileName = `${host.projectName}-${host.setName}.pdf`;
+			const fileName = `${project.name}-${project.setName}.pdf`;
 			run.step(1, formatBytes(r.bin.length));
 			if (r.bin.length) download(fileName, r.bin, "application/pdf");
 			const errs = errorCount(r.diagnostics);
-			host.status =
+			project.say(
 				`Exported ${r.pages} page(s)` +
-				(bleed ? " with crop marks" : "") +
-				(errs ? ` with ${errs} error(s)` : "");
+					(bleed ? " with crop marks" : "") +
+					(errs ? ` with ${errs} error(s)` : ""),
+			);
 			if (errs) {
 				showDiagnostics(r.diagnostics);
 				run.log(`${errs} error(s); see the problems panel`, "error");
@@ -284,14 +280,14 @@ export function createExporter(host: ExportHost) {
 
 	/** Evaluates every card (without drawing) to find errors that depend on card data. */
 	async function checkAllCards() {
-		if (!host.currentSet) return;
-		const n = host.currentSet.cards.length;
+		if (!project.currentSet) return;
+		const n = project.currentSet.cards.length;
 		const run = new Run(`Checking ${n} card${n === 1 ? "" : "s"}`, []);
 		const doneTitle = `Checked ${n} card${n === 1 ? "" : "s"}`;
 		host.busy = "Checking every card…";
 		try {
-			run.log(`Evaluating every card of '${host.currentSet.design_name}'`);
-			const r = await host.engine.checkCards(host.setName, renderClock());
+			run.log(`Evaluating every card of '${project.currentSet.design_name}'`);
+			const r = await host.engine.checkCards(project.setName, renderClock());
 			const errs = errorCount(r.diagnostics);
 			const warns = r.diagnostics.filter(
 				(d) => d.severity === "warning",
@@ -299,10 +295,11 @@ export function createExporter(host: ExportHost) {
 			const hints = r.diagnostics.filter((d) => d.severity === "hint").length;
 			const plural = (k: number, word: string) =>
 				`${k} ${word}${k === 1 ? "" : "s"}`;
-			host.status = `Checked ${n} card(s): ${errs} error(s), ${warns} warning(s)`;
+			const line = `Checked ${n} card(s): ${errs} error(s), ${warns} warning(s)`;
+			project.say(line);
 			showDiagnostics(r.diagnostics);
 			run.finish(
-				host.status,
+				line,
 				`Checked ${plural(n, "card")}: ${plural(errs, "error")}, ${plural(warns, "warning")}, ${plural(hints, "hint")}.`,
 			);
 			if (run.live && progress.task) progress.task.title = doneTitle;
@@ -452,7 +449,7 @@ export function createExporter(host: ExportHost) {
 	/** The project's files as the JSON of a render request's "files". */
 	const filesJson = () =>
 		JSON.stringify(
-			Object.fromEntries([...host.files].map(([p, d]) => [p, b64(d)])),
+			Object.fromEntries([...project.files].map(([p, d]) => [p, b64(d)])),
 		);
 
 	/**
@@ -466,7 +463,9 @@ export function createExporter(host: ExportHost) {
 			run.fail(
 				`The upload would be ${formatBytes(body.length)}; this server accepts up to ${host.server?.max_body_mb} MB (its --max-body-mb setting).`,
 			);
-			host.status = `Render refused: the project is too big for ${isDesktop() ? "the built-in renderer" : "this server"}.`;
+			project.say(
+				`Render refused: the project is too big for ${isDesktop() ? "the built-in renderer" : "this server"}.`,
+			);
 			return null;
 		}
 		return body;
@@ -477,9 +476,9 @@ export function createExporter(host: ExportHost) {
 	 * uploads the project, follows the server's progress, downloads the result.
 	 */
 	async function exportOnServer(format: "png" | "pdf") {
-		if (!host.currentSet) return;
-		const set = host.currentSet;
-		const name = host.setName;
+		if (!project.currentSet) return;
+		const set = project.currentSet;
+		const name = project.setName;
 		const n = set.cards.length;
 		const clock = renderClock();
 		const what = format === "pdf" ? "PDF" : "ZIP";
@@ -500,9 +499,9 @@ export function createExporter(host: ExportHost) {
 		host.busy = isDesktop() ? "Rendering…" : "Rendering on the server…";
 		try {
 			run.step(0);
-			const raw = [...host.files.values()].reduce((a, d) => a + d.length, 0);
+			const raw = [...project.files.values()].reduce((a, d) => a + d.length, 0);
 			run.log(
-				`Packing ${host.files.size} file(s) (${formatBytes(raw)}) of '${host.projectName}'`,
+				`Packing ${project.files.size} file(s) (${formatBytes(raw)}) of '${project.name}'`,
 			);
 			// Let the overlay draw before the (blocking) encoding.
 			await new Promise((r) => setTimeout(r, 30));
@@ -518,25 +517,28 @@ export function createExporter(host: ExportHost) {
 			const res = await postRender(run, body, n, [1, 2, 3], ctl);
 			if (res.status !== 200) {
 				const msg = await serverFailure(res);
-				host.status = msg;
+				project.say(msg);
 				run.fail(msg);
 				return;
 			}
 			const ext = format === "pdf" ? "pdf" : "zip";
-			const fileName = `${host.projectName}-${name}.${ext}`;
+			const fileName = `${project.name}-${name}.${ext}`;
 			run.step(4, formatBytes(res.blob.size));
 			download(
 				fileName,
 				res.blob,
 				format === "pdf" ? "application/pdf" : "application/zip",
 			);
-			host.status = `Rendered ${n} card(s) ${isDesktop() ? "with the built-in renderer" : "on the server"} in ${formatMs(Date.now() - t0)}; saved ${fileName}.`;
+			project.say(
+				`Rendered ${n} card(s) ${isDesktop() ? "with the built-in renderer" : "on the server"} in ${formatMs(Date.now() - t0)}; saved ${fileName}.`,
+			);
 			run.finish(`Saved ${fileName} (${formatBytes(res.blob.size)})`);
 		} catch (e) {
-			if ((e as Error).name === "AbortError") host.status = "Render cancelled.";
+			if ((e as Error).name === "AbortError") project.say("Render cancelled.");
 			else {
-				host.status = `Render failed: ${(e as Error).message}`;
-				run.fail(host.status);
+				const msg = `Render failed: ${(e as Error).message}`;
+				project.say(msg);
+				run.fail(msg);
 			}
 		} finally {
 			host.busy = "";
@@ -556,7 +558,7 @@ export function createExporter(host: ExportHost) {
 	let exportCanvases = $state<Record<string, CanvasInfo>>({});
 	let exportMeasuring = $state(false);
 	const planSets = $derived<PlanSet[]>(
-		host.sets.map((x) => ({
+		project.sets.map((x) => ({
 			name: x.name,
 			label: x.design_name,
 			ok: x.ok,
@@ -578,12 +580,12 @@ export function createExporter(host: ExportHost) {
 		const out: Record<string, CanvasInfo> = {};
 		exportMeasuring = true;
 		try {
-			for (const x of host.sets) {
+			for (const x of project.sets) {
 				if (!x.ok || !x.cards.length) continue;
 				try {
 					const r = await host.engine.render({
 						set: x.name,
-						card: x.name === host.setName ? host.cardIndex : 0,
+						card: x.name === project.setName ? project.cardIndex : 0,
 						...clock,
 						preview: true,
 						format: "rgba",
@@ -620,11 +622,11 @@ export function createExporter(host: ExportHost) {
 			host.lastRender?.canvas_width &&
 			host.lastRender.canvas_height &&
 			literal !== undefined &&
-			!exportCanvases[host.setName]
+			!exportCanvases[project.setName]
 		)
 			exportCanvases = {
 				...exportCanvases,
-				[host.setName]: {
+				[project.setName]: {
 					w: host.lastRender.canvas_width,
 					h: host.lastRender.canvas_height,
 					dpi: literal,
@@ -662,7 +664,7 @@ export function createExporter(host: ExportHost) {
 		const st = r.settings;
 		const base = { set: r.set, ...clock, scale: r.scale };
 		const out: SampleSet = {};
-		const info = host.sets.find((x) => x.name === r.set);
+		const info = project.sets.find((x) => x.name === r.set);
 		const want = (f: ExportFormat) => r.formats.includes(f);
 		const mean = (v: number[]) =>
 			Math.round(v.reduce((a, b) => a + b, 0) / Math.max(1, v.length));
@@ -813,7 +815,7 @@ export function createExporter(host: ExportHost) {
 	/** Crop marks for a set's PDF: the dialog's choice, or on when the design has a bleed. */
 	function cropMarksFor(set: SetInfo, mode: ExportSettings["cropMarks"]) {
 		if (mode !== "auto") return mode === "on";
-		const d = host.files.get(set.design);
+		const d = project.files.get(set.design);
 		return designHasBleed(d ? new TextDecoder().decode(d) : undefined);
 	}
 
@@ -838,10 +840,10 @@ export function createExporter(host: ExportHost) {
 		await sampleIdle;
 		const plan = planExport(
 			st,
-			host.projectName,
+			project.name,
 			planSets,
-			host.setName,
-			host.cardIndex,
+			project.setName,
+			project.cardIndex,
 		);
 		if (!plan.files) return;
 		for (const f of st.formats) track("export", f);
@@ -924,7 +926,7 @@ export function createExporter(host: ExportHost) {
 			ctl.abort?.();
 		});
 		const cancelled = () => {
-			host.status = "Export cancelled.";
+			project.say("Export cancelled.");
 		};
 		host.busy = "Exporting…";
 		const out: Record<string, Uint8Array> = {};
@@ -935,11 +937,11 @@ export function createExporter(host: ExportHost) {
 				run.log(`Skipped (they have errors): ${plan.skipped.join(", ")}`);
 			if (remote.length) {
 				run.step(0);
-				run.log(`Packing ${host.files.size} file(s) of '${host.projectName}'`);
+				run.log(`Packing ${project.files.size} file(s) of '${project.name}'`);
 				await new Promise((r) => setTimeout(r, 30));
 				const fj = filesJson();
 				for (const [ti, t] of plan.targets.entries()) {
-					const info = host.sets.find((x) => x.name === t.set);
+					const info = project.sets.find((x) => x.name === t.set);
 					if (!info) continue;
 					for (const f of remote) {
 						if (stop) return cancelled();
@@ -989,7 +991,7 @@ export function createExporter(host: ExportHost) {
 						);
 						if (res.status !== 200) {
 							const msg = await serverFailure(res);
-							host.status = msg;
+							project.say(msg);
 							run.fail(msg);
 							return;
 						}
@@ -1031,7 +1033,7 @@ export function createExporter(host: ExportHost) {
 				};
 				run.count(0, units);
 				for (const t of plan.targets) {
-					const info = host.sets.find((x) => x.name === t.set);
+					const info = project.sets.find((x) => x.name === t.set);
 					if (!info) continue;
 					const scale = scaleOf(t.set);
 					if (!oneScale)
@@ -1092,7 +1094,7 @@ export function createExporter(host: ExportHost) {
 							print ? printRequest(st, marks) : undefined,
 						);
 						const back = print
-							? host.sets.find(
+							? project.sets.find(
 									(x) => x.name === st.printBack && x.ok && x.cards.length,
 								)
 							: undefined;
@@ -1230,12 +1232,13 @@ export function createExporter(host: ExportHost) {
 			const ext = fileName.slice(fileName.lastIndexOf(".") + 1);
 			download(fileName, bytes, mimeOf[ext] ?? "application/zip");
 			const errs = errorCount(problems);
-			host.status =
+			project.say(
 				`Exported ${names.length} file(s)` +
-				(errs ? ` with ${errs} error(s)` : "") +
-				(plan.skipped.length
-					? `; skipped ${plan.skipped.length} design(s) with errors`
-					: "");
+					(errs ? ` with ${errs} error(s)` : "") +
+					(plan.skipped.length
+						? `; skipped ${plan.skipped.length} design(s) with errors`
+						: ""),
+			);
 			if (errs) {
 				showDiagnostics(problems);
 				run.log(`${errs} error(s); see the problems panel`, "error");

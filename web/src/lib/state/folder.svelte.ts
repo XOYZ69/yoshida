@@ -12,8 +12,9 @@ import {
 	planReconnect,
 	type Sigs,
 } from "../folder/sync";
-import { deleteFolder, loadFolder, saveFolder } from "../store";
+import { deleteFolder, loadFolder, newProjectId, saveFolder } from "../store";
 import { confirmAction } from "../ui/overlay.svelte";
+import type { Project } from "./project.svelte";
 
 export type FolderNotice =
 	| { kind: "permission" }
@@ -21,19 +22,15 @@ export type FolderNotice =
 	| { kind: "conflict"; diff: FileDiff }
 	| { kind: "error"; message: string };
 
-/** What the linked folder needs from the editor. */
+/** What the linked folder needs from the editor, besides the project. */
 export type FolderHost = {
-	files: () => Map<string, Uint8Array>;
-	readonly projectId: string | null;
-	/** Gives the open project an id if it has none yet. */
-	ensureProjectId: () => void;
+	readonly project: Project;
 	/** Adds files to the project (linking: those only the folder has). */
 	addFiles: (list: [string, Uint8Array][]) => Promise<void>;
 	/** Replaces the project with the folder's files. */
 	replaceFiles: (files: Map<string, Uint8Array>) => Promise<void>;
 	save: () => Promise<void>;
 	refresh: () => Promise<void>;
-	status: string;
 };
 
 export class FolderSync {
@@ -49,9 +46,11 @@ export class FolderSync {
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	#flushing: Promise<void> = Promise.resolve();
 	#host: FolderHost;
+	#p: Project;
 
 	constructor(host: FolderHost) {
 		this.#host = host;
+		this.#p = host.project;
 		// Writes shortly after a change, so typing is not one write per key.
 		$effect(() => {
 			if (
@@ -94,26 +93,21 @@ export class FolderSync {
 		this.dirty = next;
 	}
 
-	/** Takes over a folder that was just read (opening a project from it). */
-	attach(link: FolderLink, sigs: Sigs) {
+	/**
+	 * Another project: takes over the folder it was just read from, or
+	 * forgets the link (the stored link stays).
+	 */
+	reset(link: FolderLink | null = null, sigs: Sigs = new Map()) {
 		this.dirty = new Set();
 		this.link = link;
 		this.#sigs = sigs;
 		this.notice = null;
 	}
 
-	/** Forgets the link, for another project; the stored link stays. */
-	detach() {
-		this.dirty = new Set();
-		this.link = null;
-		this.#sigs = new Map();
-		this.notice = null;
-	}
-
 	/** Remembers the link and the last sync for the next visit. */
 	async persist() {
 		const link = this.link;
-		const id = this.#host.projectId;
+		const id = this.#p.id;
 		if (!link || !id) return;
 		try {
 			await saveFolder(id, {
@@ -130,7 +124,7 @@ export class FolderSync {
 	async reopen(id: string) {
 		const rec = await loadFolder(id);
 		const backend = rec && backendById(rec.backend);
-		if (!rec || !backend || id !== this.#host.projectId) return;
+		if (!rec || !backend || id !== this.#p.id) return;
 		const link = backend.open(rec.ref);
 		this.link = link;
 		this.#sigs = new Map(rec.sigs);
@@ -152,7 +146,7 @@ export class FolderSync {
 		const link = this.link;
 		if (!link) return;
 		const { files: onDisk, sigs } = await link.read();
-		const plan = planReconnect(this.#host.files(), onDisk, sigs, this.#sigs);
+		const plan = planReconnect(this.#p.files, onDisk, sigs, this.#sigs);
 		if (link !== this.link) return;
 		if (plan.kind === "ask") {
 			this.notice = { kind: "conflict", diff: plan.diff };
@@ -182,7 +176,9 @@ export class FolderSync {
 		if (!link) return;
 		try {
 			if ((await link.permission(true)) !== "granted") {
-				this.#host.status = `No access to ${link.name}. Allow it, or unlink the folder.`;
+				this.#p.say(
+					`No access to ${link.name}. Allow it, or unlink the folder.`,
+				);
 				return;
 			}
 			this.notice = null;
@@ -195,7 +191,7 @@ export class FolderSync {
 	/** Links the open project to a folder the user picks. */
 	linkTo = async () => {
 		const backend = activeBackend();
-		if (!this.#host.files().size) return;
+		if (!this.#p.files.size) return;
 		if (!backend) {
 			await confirmAction({
 				title: "This browser cannot link a folder",
@@ -208,7 +204,7 @@ export class FolderSync {
 		try {
 			const link = await backend.pick();
 			const { files: onDisk, sigs } = await link.read();
-			const diff = diffFiles(this.#host.files(), onDisk);
+			const diff = diffFiles(this.#p.files, onDisk);
 			if (diff.differ.length) {
 				const ok = await confirmAction({
 					title: `Link to '${link.name}'?`,
@@ -223,7 +219,7 @@ export class FolderSync {
 				if (!ok) return;
 			}
 			if (this.link) await this.unlink();
-			this.#host.ensureProjectId();
+			this.#p.id ??= newProjectId();
 			if (diff.onlyTheirs.length)
 				await this.#host.addFiles(
 					diff.onlyTheirs.map((p) => [p, onDisk.get(p) as Uint8Array]),
@@ -238,11 +234,13 @@ export class FolderSync {
 			});
 			await this.#host.save();
 			await this.persist();
-			this.#host.status = `Linked to ${link.name}: changes are saved there as you work.`;
+			this.#p.say(
+				`Linked to ${link.name}: changes are saved there as you work.`,
+			);
 			if (diff.onlyTheirs.length) await this.#host.refresh();
 		} catch (e) {
 			if ((e as Error).name !== "AbortError")
-				this.#host.status = `Could not link the folder: ${(e as Error).message}`;
+				this.#p.say(`Could not link the folder: ${(e as Error).message}`);
 		}
 	};
 
@@ -254,9 +252,10 @@ export class FolderSync {
 		this.link = null;
 		this.#sigs = new Map();
 		this.notice = null;
-		if (this.#host.projectId)
-			await deleteFolder(this.#host.projectId).catch(() => {});
-		this.#host.status = `Unlinked from ${link.name}. The project stays in ${hostWord()}.`;
+		if (this.#p.id) await deleteFolder(this.#p.id).catch(() => {});
+		this.#p.say(
+			`Unlinked from ${link.name}. The project stays in ${hostWord()}.`,
+		);
 	};
 
 	/** Replaces the project's files with what is in the folder now. */
@@ -275,7 +274,7 @@ export class FolderSync {
 			this.notice = null;
 			await this.#host.replaceFiles(f);
 			this.persist();
-			this.#host.status = `Reloaded ${f.size} file(s) from ${link.name}.`;
+			this.#p.say(`Reloaded ${f.size} file(s) from ${link.name}.`);
 		} catch (e) {
 			this.notice = { kind: "error", message: (e as Error).message };
 		}
@@ -289,7 +288,7 @@ export class FolderSync {
 			// Files that were added outside the editor are left alone.
 			this.dirty = new Set([
 				...this.dirty,
-				...n.paths.filter((p) => this.#host.files().has(p)),
+				...n.paths.filter((p) => this.#p.files.has(p)),
 			]);
 			this.notice = null;
 			this.persist();
@@ -323,9 +322,7 @@ export class FolderSync {
 			(this.notice && this.notice.kind !== "error")
 		)
 			return;
-		const todo = [...this.dirty].map(
-			(p) => [p, this.#host.files().get(p)] as const,
-		);
+		const todo = [...this.dirty].map((p) => [p, this.#p.files.get(p)] as const);
 		try {
 			if ((await link.permission()) !== "granted") {
 				this.notice = { kind: "permission" };
@@ -344,8 +341,7 @@ export class FolderSync {
 			this.#sigs = sigs;
 			// A file edited again while it was being written stays pending.
 			const rest = new Set(this.dirty);
-			for (const [p, d] of todo)
-				if (this.#host.files().get(p) === d) rest.delete(p);
+			for (const [p, d] of todo) if (this.#p.files.get(p) === d) rest.delete(p);
 			this.dirty = rest;
 			if (this.notice?.kind === "error") this.notice = null;
 			this.persist();
@@ -373,7 +369,7 @@ export class FolderSync {
 				this.notice = { kind: "permission" };
 				return;
 			}
-			const found = await findExternalChanges(link, this.#host.files(), known);
+			const found = await findExternalChanges(link, this.#p.files, known);
 			// Edited, written or switched while scanning: the next check sees it.
 			if (
 				!found ||

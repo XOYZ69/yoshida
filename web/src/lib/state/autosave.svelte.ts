@@ -1,6 +1,7 @@
 // Saving in this browser: every change is saved shortly after it happens. An
 // example becomes a saved project on its first change.
 import { hostWord } from "../desktop.ts";
+import type { Files } from "../project";
 import {
 	listProjects,
 	newProjectId,
@@ -9,17 +10,7 @@ import {
 	saveProject,
 	setLastProject,
 } from "../store";
-
-type Files = Map<string, Uint8Array>;
-
-type Host = {
-	readonly files: Files;
-	readonly projectName: string;
-	projectId: string | null;
-	/** Whether a project without an id has changes worth keeping. */
-	readonly changed: boolean;
-	say: (status: string) => void;
-};
+import type { Project } from "./project.svelte";
 
 export class Autosave {
 	state = $state<"idle" | "unsaved" | "saving" | "saved" | "error">("idle");
@@ -28,13 +19,14 @@ export class Autosave {
 	/** The files object last written to this browser's storage. */
 	#saved: Files | null = null;
 	#timer: ReturnType<typeof setTimeout> | undefined;
-	#host: Host;
+	#p: Project;
 
-	constructor(host: Host) {
-		this.#host = host;
+	constructor(project: Project) {
+		this.#p = project;
 		$effect(() => {
-			const f = host.files;
-			if (!f.size || f === this.#saved || (!host.projectId && !host.changed))
+			const f = project.files;
+			// An example is kept once it is changed.
+			if (!f.size || f === this.#saved || (!project.id && !project.edited))
 				return;
 			this.state = "unsaved";
 			this.#cancel();
@@ -54,22 +46,22 @@ export class Autosave {
 
 	save = async () => {
 		this.#cancel();
-		const f = this.#host.files;
+		const f = this.#p.files;
 		if (!f.size || f === this.#saved) return;
-		this.#host.projectId ??= newProjectId();
-		const id = this.#host.projectId;
+		this.#p.id ??= newProjectId();
+		const id = this.#p.id;
 		this.state = "saving";
 		try {
-			await saveProject(id, this.#host.projectName, f);
-			if (id !== this.#host.projectId) return;
+			await saveProject(id, this.#p.name, f);
+			if (id !== this.#p.id) return;
 			this.#saved = f;
 			setLastProject(id);
-			this.state = this.#host.files === f ? "saved" : "unsaved";
+			this.state = this.#p.files === f ? "saved" : "unsaved";
 			await this.list();
 			persistStorage();
 		} catch (e) {
 			this.state = "error";
-			this.#host.say(
+			this.#p.say(
 				`Could not save in ${hostWord()}: ${(e as Error).message}. Export the project as a .yoshida file to keep it.`,
 			);
 		}
@@ -79,22 +71,25 @@ export class Autosave {
 		this.projects = await listProjects();
 	}
 
-	/** Another project is shown: `saved` when it is already stored as it is. */
-	opened(files: Files, saved: boolean, id: string | null) {
+	/**
+	 * Another project (or none) is shown: `saved` when it is already stored
+	 * as it is. Called after the project store has switched.
+	 */
+	reset(saved = false) {
 		this.#cancel();
-		this.#saved = saved ? files : null;
-		this.state = saved ? "saved" : id ? "unsaved" : "idle";
+		this.#saved = saved ? this.#p.files : null;
+		this.state = saved ? "saved" : this.#p.id ? "unsaved" : "idle";
+	}
+
+	/** Stops saving the open project: it is being deleted. */
+	stop() {
+		this.#cancel();
+		this.#saved = null;
+		this.state = "idle";
 	}
 
 	/** The next save writes even unchanged files (the project was renamed). */
 	forget() {
 		this.#saved = null;
-	}
-
-	/** No project is open. */
-	closed() {
-		this.#cancel();
-		this.#saved = null;
-		this.state = "idle";
 	}
 }

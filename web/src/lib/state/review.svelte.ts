@@ -2,7 +2,6 @@
 // approval is stale once the card or the design inputs hash differently.
 // Reviews follow renamed and moved cards (`reconcileQa`); the file is
 // brought up to date with the next review that is recorded.
-import type { CardInfo, SetInfo } from "../engine";
 import { textOf } from "../project";
 import {
 	cardHash,
@@ -21,18 +20,13 @@ import {
 	withMark,
 	withoutComment,
 } from "../qa";
+import type { Project } from "./project.svelte";
 import { Reviewer } from "./reviewer.svelte";
 
 type Host = {
-	readonly files: Map<string, Uint8Array>;
-	readonly sets: SetInfo[];
-	readonly currentSet: SetInfo | undefined;
-	readonly currentCard: CardInfo | undefined;
-	readonly setName: string;
-	readonly cardIndex: number;
+	readonly project: Project;
 	/** Writes qa.json as one undo step. */
 	write: (next: QaDoc) => void;
-	say: (status: string) => void;
 };
 
 export class Review {
@@ -44,21 +38,28 @@ export class Review {
 	overviewOpen = $state(false);
 	keysOpen = $state(false);
 	#host: Host;
+	#p: Project;
 
 	constructor(host: Host) {
 		this.#host = host;
+		this.#p = host.project;
 		// The comments belong to a card: another card starts clean.
 		$effect(() => {
-			void host.currentCard?.id;
-			void host.setName;
-			this.active = null;
-			this.pinTarget = null;
+			void this.#p.currentCard?.id;
+			void this.#p.setName;
+			this.reset();
 		});
 	}
 
+	/** Nothing is highlighted or waiting for a pin (another card or project). */
+	reset() {
+		this.active = null;
+		this.pinTarget = null;
+	}
+
 	sets = $derived.by(() =>
-		this.#host.sets.map((s) => {
-			const inputs = designFingerprint(this.#host.files, s.design);
+		this.#p.sets.map((s) => {
+			const inputs = designFingerprint(this.#p.files, s.design);
 			return {
 				key: s.cards_file ?? s.name,
 				cards: s.cards.map((c) => ({
@@ -72,16 +73,15 @@ export class Review {
 	doc = $derived.by(() =>
 		reconcileQa(
 			parseQa(
-				this.#host.files.has(QA_FILE)
-					? textOf(this.#host.files.get(QA_FILE)!)
+				this.#p.files.has(QA_FILE)
+					? textOf(this.#p.files.get(QA_FILE)!)
 					: undefined,
 			),
 			this.sets,
 		),
 	);
 	key = $derived.by(
-		() =>
-			this.#host.currentSet?.cards_file ?? this.#host.currentSet?.name ?? "",
+		() => this.#p.currentSet?.cards_file ?? this.#p.currentSet?.name ?? "",
 	);
 	hashes = $derived.by(
 		() =>
@@ -93,13 +93,13 @@ export class Review {
 			[],
 	);
 	statuses = $derived.by(() =>
-		(this.#host.currentSet?.cards ?? []).map((c, i) =>
+		(this.#p.currentSet?.cards ?? []).map((c, i) =>
 			statusOf(this.doc.cards[this.key]?.[c.id], this.hashes[i]),
 		),
 	);
 	entry = $derived.by(() =>
-		this.#host.currentCard
-			? this.doc.cards[this.key]?.[this.#host.currentCard.id]
+		this.#p.currentCard
+			? this.doc.cards[this.key]?.[this.#p.currentCard.id]
 			: undefined,
 	);
 	pins = $derived.by(() =>
@@ -119,7 +119,7 @@ export class Review {
 		),
 	);
 	rows = $derived.by(() =>
-		this.#host.sets.flatMap((s, si) =>
+		this.#p.sets.flatMap((s, si) =>
 			s.cards.flatMap((c, i) => {
 				const e = this.doc.cards[this.sets[si]?.key]?.[c.id];
 				if (!e) return [];
@@ -138,10 +138,10 @@ export class Review {
 	);
 
 	mark = (mark: QaMark | null) => {
-		const c = this.#host.currentCard;
+		const c = this.#p.currentCard;
 		if (!c) return;
 		if (mark === "approved" && openComments(this.entry).length) {
-			this.#host.say("Resolve the open comments before approving.");
+			this.#p.say("Resolve the open comments before approving.");
 			return;
 		}
 		this.#host.write(
@@ -150,24 +150,24 @@ export class Review {
 				this.key,
 				c.id,
 				mark,
-				this.hashes[this.#host.cardIndex],
+				this.hashes[this.#p.cardIndex],
 				this.reviewer.stamp(),
-				this.content[this.#host.cardIndex],
+				this.content[this.#p.cardIndex],
 			),
 		);
 	};
 
 	add = (text: string) => {
-		const c = this.#host.currentCard;
+		const c = this.#p.currentCard;
 		if (!c) return;
 		const r = withComment(
 			this.doc,
 			this.key,
 			c.id,
-			this.hashes[this.#host.cardIndex],
+			this.hashes[this.#p.cardIndex],
 			{
 				text,
-				content: this.content[this.#host.cardIndex],
+				content: this.content[this.#p.cardIndex],
 				...this.reviewer.stamp(),
 			},
 		);
@@ -179,22 +179,16 @@ export class Review {
 		id: string,
 		patch: Partial<Pick<QaComment, "text" | "resolved" | "x" | "y">>,
 	) => {
-		if (this.#host.currentCard)
+		if (this.#p.currentCard)
 			this.#host.write(
-				withCommentEdit(
-					this.doc,
-					this.key,
-					this.#host.currentCard.id,
-					id,
-					patch,
-				),
+				withCommentEdit(this.doc, this.key, this.#p.currentCard.id, id, patch),
 			);
 	};
 
 	remove = (id: string) => {
-		if (this.#host.currentCard)
+		if (this.#p.currentCard)
 			this.#host.write(
-				withoutComment(this.doc, this.key, this.#host.currentCard.id, id),
+				withoutComment(this.doc, this.key, this.#p.currentCard.id, id),
 			);
 		if (this.active === id) this.active = null;
 		if (this.pinTarget === id) this.pinTarget = null;
