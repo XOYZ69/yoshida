@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { unzipSync, zipSync } from "fflate";
-	import { onMount, setContext, tick } from "svelte";
+	import { onMount, setContext, tick, untrack } from "svelte";
 	import type { GotoTarget } from "./lib/builder/complete";
 	import Inspector from "./lib/builder/Inspector.svelte";
 	import LayerTree from "./lib/builder/LayerTree.svelte";
@@ -3703,6 +3703,25 @@
 		sidePanel = "files";
 	}
 
+	// The left tab across the Builder / Advanced switch: Files stays Files
+	// and Card data stays Card. Layers and Params have no counterpart: the
+	// Advanced view keeps its own tab, and the builder gets its tab back
+	// unless another one was picked in the Advanced view.
+	/** The Advanced view's tab when it was last opened. */
+	let sideOnEntry: "card" | "files" = "card";
+	$effect.pre(() => {
+		if (mode === "code") sideOnEntry = untrack(() => sidePanel);
+	});
+
+	/** The Builder / Advanced buttons. */
+	function switchMode(next: "build" | "code") {
+		if (next === mode) return;
+		if (next === "code" && (leftTab === "files" || leftTab === "card"))
+			sidePanel = leftTab;
+		if (next === "build" && sidePanel !== sideOnEntry) leftTab = sidePanel;
+		mode = next;
+	}
+
 	function openJson() {
 		mode = "code";
 		if (designPath) selected = designPath;
@@ -3873,14 +3892,14 @@
 				role="tab"
 				aria-selected={mode === "build"}
 				class:active={mode === "build"}
-				onclick={() => (mode = "build")}
+				onclick={() => switchMode("build")}
 				title="Build the design visually">Builder</button
 			>
 			<button
 				role="tab"
 				aria-selected={mode === "code"}
 				class:active={mode === "code"}
-				onclick={() => (mode = "code")}
+				onclick={() => switchMode("code")}
 				title="Raw files, for everything the builder does not cover"
 				>Advanced (JSON)</button
 			>
