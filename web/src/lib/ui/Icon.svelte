@@ -73,6 +73,7 @@ export const icons = {
 	alert: "M8 2.75l5.75 10.5H2.25ZM8 6.5v3M8 11.25h.01",
 	info: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 1 0 0-11ZM8 7.5v3.5M8 5.25h.01",
 	"chevron-right": "M6 3.5 10.5 8 6 12.5",
+	"chevron-left": "M10 3.5 5.5 8 10 12.5",
 	"chevron-down": "M3.5 6 8 10.5 12.5 6",
 	"chevron-up": "M3.5 10 8 5.5l4.5 4.5",
 	clipboard:

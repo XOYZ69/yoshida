@@ -84,6 +84,7 @@ let {
 	componentInfo = () => undefined,
 	onopencomponent = () => {},
 	component = false,
+	host = "",
 	diagnostics,
 	designFile,
 	editLayer,
@@ -130,6 +131,8 @@ let {
 	onopencomponent?: (path: string) => void;
 	/** The file is a component edited on its own: no canvas and no constants. */
 	component?: boolean;
+	/** The design the component is shown in, if any. */
+	host?: string;
 	diagnostics: Diagnostic[];
 	designFile: string;
 	editLayer: (fn: (own: Obj) => void, key?: string) => void;
@@ -1609,7 +1612,11 @@ let newFunction = $state("");
       <h3>Component</h3>
       <Field label="name" kind="text" value={doc.name} error={errorAt(['name'])} onchange={(v) => setDoc(['name'], v ?? '')} />
       <Field label="note" kind="text" optional value={doc.note} onchange={(v) => setDoc(['note'], v)} />
-      <p class="hint">A component has no canvas of its own: it is drawn where a group includes it. The size of the preview is set in the Card data tab. Params are edited in the Params tab.</p>
+      {#if host}
+        <p class="hint">A component has no canvas of its own: it is drawn where a group includes it, here in <b>{host}</b>, which gives the names listed at the top left. Changes go to the component file and show in every design that includes it. Params are edited in the Params tab.</p>
+      {:else}
+        <p class="hint">A component has no canvas of its own: it is drawn where a group includes it. The size of the preview is set in the Card data tab. Params are edited in the Params tab.</p>
+      {/if}
       {@render problemChip()}
     </section>
     {:else}

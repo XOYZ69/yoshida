@@ -94,6 +94,19 @@
 		splitIncludes,
 	} from "./lib/components";
 	import ComponentsWindow from "./lib/components/ComponentsWindow.svelte";
+	import ComponentHost from "./lib/components/ComponentHost.svelte";
+	import {
+		type Borrowed,
+		borrowedNames,
+		focusBox,
+		hostLayout,
+		hostSpot,
+		type Missing,
+		missingNames,
+		paramDefaults,
+		paramFromHost,
+		passArgEverywhere,
+	} from "./lib/components/host";
 	import { type LayerTag, layerTags, tagLabels } from "./lib/tags";
 	import {
 		type CheckResult,
@@ -374,25 +387,16 @@
 			const c = currentCard;
 			return s && c ? `${c.id} (${project.cardIndex + 1}/${s.cards.length})` : null;
 		},
-		eval: (path, src) =>
-			currentSet
-				? engine.eval(
-						currentSet.name,
-						path,
-						src,
-						project.cardIndex,
-						renderClock(),
-						previewArgs().component_preview,
-					)
-				: Promise.resolve(null),
-		scope: (path) =>
-			currentSet
-				? engine.scope(
-						currentSet.name,
-						path,
-						previewArgs().component_preview,
-					)
-				: Promise.resolve(null),
+		eval: (path, src) => {
+			const t = exprTarget(path);
+			return t
+				? engine.eval(t.set, t.path, src, t.card, renderClock(), t.preview)
+				: Promise.resolve(null);
+		},
+		scope: (path) => {
+			const t = exprTarget(path);
+			return t ? engine.scope(t.set, t.path, t.preview) : Promise.resolve(null);
+		},
 		design: () => doc,
 		extract: (next, path, text) =>
 			editDoc((d) => {
@@ -455,12 +459,13 @@
 		// so a switch renders once instead of twice. The design's own canvas
 		// numbers stand in for the card's (a card with its own size renders
 		// again after the first picture, as before).
+		const canvasDoc = inHost ? hostDoc : doc;
 		const lit = {
-			w: literalNumber(getPath(doc ?? undefined, ["canvas", "width"])),
-			h: literalNumber(getPath(doc ?? undefined, ["canvas", "height"])),
+			w: literalNumber(getPath(canvasDoc ?? undefined, ["canvas", "width"])),
+			h: literalNumber(getPath(canvasDoc ?? undefined, ["canvas", "height"])),
 		};
 		const target =
-			!editingComponent && lit.w && lit.h ? { w: lit.w, h: lit.h } : c;
+			(!editingComponent || inHost) && lit.w && lit.h ? { w: lit.w, h: lit.h } : c;
 		// Before the stage is laid out, assume it is about 1400 pixels wide.
 		const shown =
 			stageBox.fit && stageBox.w > 0
@@ -628,6 +633,105 @@
 	const currentSet = $derived(project.currentSet);
 	const currentCard = $derived(project.currentCard);
 
+	// A component inside a design that includes it (its host): the host's
+	// card is drawn, the component's layers are the ones that can be picked
+	// and the rest of the card is dimmed. Edits go to the component file.
+	/** Sets whose design includes the component being edited, one per design. */
+	const componentHosts: SetInfo[] = $derived(
+		editingComponent ? hostSetsOf(editingComponent) : [],
+	);
+	/** Sets whose design includes `path`, one per design (the shown host's set for its design). */
+	function hostSetsOf(path: string): SetInfo[] {
+		const out: SetInfo[] = [];
+		const seen = new Map<string, boolean>();
+		for (const s of sets) {
+			let hit = seen.get(s.design);
+			if (hit === undefined) {
+				hit = false;
+				try {
+					const d = JSON.parse(readText(s.design) ?? "");
+					hit = isObj(d) && includedPaths(d, readText).includes(path);
+				} catch {
+					// A broken design is no host.
+				}
+				seen.set(s.design, hit);
+				if (hit) out.push(s);
+			} else if (hit && s.name === project.host)
+				out[out.findIndex((o) => o.design === s.design)] = s;
+		}
+		return out;
+	}
+	/** The host design with its components filled in. */
+	const hostDoc = $derived.by((): Obj | null => {
+		const h = project.hostSet;
+		if (!h || !editingComponent) return null;
+		try {
+			const d = JSON.parse(readText(h.design) ?? "");
+			return isObj(d) ? expandIncludes(d, readText) : null;
+		} catch {
+			return null;
+		}
+	});
+	/** Where the host draws the component, or null: then it is shown on its own. */
+	const hostAt = $derived(
+		hostDoc && editingComponent ? hostSpot(hostDoc, editingComponent) : null,
+	);
+	const inHost = $derived(!!hostAt);
+	/** The component's info from the check (ok: it can be drawn on its own). */
+	const editingInfo = $derived(
+		editingComponent ? componentInfos.find((c) => c.path === editingComponent) : undefined,
+	);
+	/** The names the component takes from its host. */
+	const borrowed: Borrowed[] = $derived.by(() => {
+		if (!hostDoc || !hostAt || !doc) return [];
+		return borrowedNames(doc, hostDoc, loopNames(hostDoc, hostAt.group), usesName);
+	});
+	/** Names the component on its own reads and nothing gives it (filled in by drawPreview). */
+	let missing = $state.raw<Missing[]>([]);
+	/** The host's card values, constants and fonts, as one line for the host panel. */
+	function borrowedValue(b: Borrowed): string {
+		const short = (v: unknown) => {
+			const t = typeof v === "string" ? v : JSON.stringify(v);
+			return t === undefined ? "" : t.length > 60 ? `${t.slice(0, 59)}…` : t;
+		};
+		if (b.kind === "param") {
+			const v = project.hostCardInfo?.values[b.name];
+			if (v !== undefined && v !== null) return short(v);
+			const d = isObj(b.decl) ? b.decl.default : undefined;
+			return d === undefined ? "(no value)" : `${short(d)} (default)`;
+		}
+		if (b.kind === "const") return short(isObj(b.decl) ? b.decl.value : b.decl);
+		if (b.kind === "font") {
+			const f = isObj(hostDoc?.fonts) ? hostDoc.fonts[b.name] : undefined;
+			return short(isObj(f) ? (f.file ?? f.google ?? f) : f);
+		}
+		if (b.kind === "loop") return "per repeat";
+		return "";
+	}
+	/** The set, card and path an expression field of the edited file is evaluated in. */
+	function exprTarget(path: string) {
+		const h = project.hostSet;
+		if (inHost && h && hostAt && path.startsWith("/layers/"))
+			return { set: h.name, path: hostAt.pointer + path, card: project.hostCard, preview: undefined };
+		return currentSet
+			? { set: currentSet.name, path, card: project.cardIndex, preview: previewArgs().component_preview }
+			: null;
+	}
+	/** The set and card the preview draws: the host's when the component is shown in one. */
+	function drawTarget(): { set: string; card: number; component_preview?: ComponentPreview } {
+		const h = project.hostSet;
+		return inHost && h
+			? { set: h.name, card: project.hostCard }
+			: { set: project.setName, card: project.cardIndex, ...previewArgs() };
+	}
+	/** A layout from the core as the stage shows it: only the component's layers, in a host. */
+	function viewLayout(l: Placed[]): Placed[] {
+		const d = doc;
+		return hostAt && d ? hostLayout(l, hostAt, (id) => !!findLayer(d, id)) : l;
+	}
+	/** The box of the component's layers in the host card, for dimming the rest. */
+	const hostFocus = $derived(inHost ? focusBox(layout) : null);
+
 	const review = new Review({
 		project,
 		write: (next) => writeQaDoc(next),
@@ -758,15 +862,16 @@
 	}
 	const canvasSize = $derived.by(() => {
 		if (image && imageSize) return imageSize;
-		if (editingComponent) {
+		if (editingComponent && !inHost) {
 			const p = previewOf(editingComponent);
 			return { w: p.width, h: p.height };
 		}
+		const cd = inHost ? hostDoc : doc;
 		const w =
-			literalNumber(getPath(doc ?? undefined, ["canvas", "width"])) ??
+			literalNumber(getPath(cd ?? undefined, ["canvas", "width"])) ??
 			1000;
 		const h =
-			literalNumber(getPath(doc ?? undefined, ["canvas", "height"])) ??
+			literalNumber(getPath(cd ?? undefined, ["canvas", "height"])) ??
 			1400;
 		return { w, h };
 	});
@@ -851,6 +956,7 @@
 		// name it does not have falls back to its first design (see refresh).
 		arriving = address.takeStart();
 		if (arriving?.set) project.setName = arriving.set;
+		if (arriving?.host) project.host = arriving.host;
 		if (id) setLastProject(id);
 		try {
 			await engine.setFiles(f);
@@ -1876,11 +1982,21 @@
 				arriving = null;
 				const i = at.card ? (cs?.cards.findIndex((c) => c.id === at.card) ?? -1) : -1;
 				if (i >= 0) project.cardIndex = i;
+				const hs = at.host ? s.find((x) => x.name === at.host) : undefined;
+				const hi = hs && at.card ? hs.cards.findIndex((c) => c.id === at.card) : -1;
+				if (hi >= 0) project.hostCard = hi;
 				// A layer the design does not have is dropped (see selectedLayers).
 				if (at.layer) project.selectedLayers = [at.layer];
 			}
 			if (cs && project.cardIndex >= cs.cards.length)
 				project.cardIndex = Math.max(0, cs.cards.length - 1);
+			// A host that is gone, or no longer includes the component: on its own.
+			if (project.host) {
+				const hs = s.find((x) => x.name === project.host);
+				if (!comp || !hs) project.host = "";
+				else if (project.hostCard >= hs.cards.length)
+					project.hostCard = Math.max(0, hs.cards.length - 1);
+			}
 			await renderPreview();
 		} catch (e) {
 			project.status = `Error: ${(e as Error).message}`;
@@ -1910,7 +2026,7 @@
 			r.width,
 			r.height,
 		);
-		layout = r.layout ?? [];
+		layout = viewLayout(r.layout ?? []);
 		stale = false;
 		return size;
 	}
@@ -1925,7 +2041,16 @@
 	}
 
 	async function drawPreview() {
-		if (!currentSet?.cards.length) {
+		const shown = inHost ? project.hostSet : currentSet;
+		if (editingComponent && !inHost) {
+			// The names a component on its own cannot find, for the host panel.
+			const path = editingComponent;
+			if (editingInfo && !editingInfo.ok) {
+				const r = await engine.checkCards(componentSetName(path), renderClock());
+				if (editingComponent === path) missing = missingNames(r.diagnostics, path);
+			} else missing = [];
+		}
+		if (!shown?.cards.length) {
 			lastRender = null;
 			stale = !!image;
 			project.status = sets.length
@@ -1933,17 +2058,18 @@
 				: "No designs found.";
 			return;
 		}
-		if (!currentSet.ok) {
+		if (!shown.ok) {
 			// Keep the last good picture (dimmed) so the canvas does not jump away
 			// while a field is being typed.
 			lastRender = null;
-			if (editingComponent) {
+			if (editingComponent && !inHost) {
 				// Not errors: the component uses names that only the design
-				// including it has, and no design includes it.
+				// including it has, and none is picked (or none includes it).
 				image = null;
 				stale = false;
-				project.status =
-					"This component uses names of the design that includes it, and no design includes it. Add params to edit it on its own.";
+				project.status = componentHosts.length
+					? "This component uses names of the design that includes it. Pick a design to show it in, or add the missing names as params."
+					: "This component uses names of the design that includes it, and no design includes it. Add the missing names as params.";
 				return;
 			}
 			stale = !!image;
@@ -1954,14 +2080,12 @@
 		const scale = wantedScale;
 		requestedScale = scale;
 		const r = await engine.render({
-			set: project.setName,
-			card: project.cardIndex,
+			...drawTarget(),
 			...renderClock(),
 			preview: true,
 			format: "rgba",
 			layout: true,
 			scale,
-			...previewArgs(),
 		});
 		renderMs = Math.round(performance.now() - t0);
 		renderScale = scale;
@@ -1976,6 +2100,7 @@
 			const size = showPicture(r, scale);
 			dragSprite = null;
 			project.status =
+				(inHost ? `In ${project.hostSet?.design_name}: ` : "") +
 				`${size.w} × ${size.h} px` +
 				(scale < 1 ? ` (preview at ${r.width} × ${r.height})` : "") +
 				`, rendered in ${renderMs} ms`;
@@ -2074,6 +2199,7 @@
 		if (set !== project.setName) {
 			project.setName = set;
 			project.selectedLayers = [];
+			if (!set.startsWith("component:")) project.host = "";
 		}
 		project.cardIndex = index;
 		cardIdError = "";
@@ -2100,7 +2226,17 @@
 		const set = target ?? currentSet;
 		if (!set) return;
 		const i = p.card ? set.cards.findIndex((c) => c.id === p.card) : -1;
-		if (set.name !== project.setName) goToCard(set.name, i >= 0 ? i : null);
+		if (set.name.startsWith("component:")) {
+			// A component, in a host or on its own; the card is the host's.
+			const h = p.host ? sets.find((s) => s.name === p.host) : undefined;
+			const hi = h && p.card ? h.cards.findIndex((c) => c.id === p.card) : -1;
+			const moved = set.name !== project.setName || (h?.name ?? "") !== project.host || (hi >= 0 && hi !== project.hostCard);
+			project.host = h?.name ?? "";
+			hostPicks.set(`${project.id ?? project.name}|${set.name.slice("component:".length)}`, project.host);
+			if (hi >= 0) project.hostCard = hi;
+			if (set.name !== project.setName) goToCard(set.name, 0);
+			else if (moved) renderPreview();
+		} else if (set.name !== project.setName) goToCard(set.name, i >= 0 ? i : null);
 		else if (i >= 0 && i !== project.cardIndex) goToCard(set.name, i);
 		const d = doc;
 		project.selectedLayers =
@@ -2666,49 +2802,123 @@
 	/** The Components window is open. */
 	let componentsOpen = $state(false);
 
+	/** The host picked for each component, per project, while the page is open ("": on its own). */
+	const hostPicks = new Map<string, string>();
+
 	/**
-	 * Shows a component on its own. One that uses names of the design that
-	 * includes it cannot be drawn alone: then the first design that includes
-	 * it opens, with the including group selected.
+	 * Opens a component in Design, with its own layers, params and inspector.
+	 * One that can be drawn on its own is shown on its own, as before, unless
+	 * a host was picked for it. One that uses names of the design around it
+	 * is drawn inside a design that includes it (its host): `host` when
+	 * given, else the design being edited when it includes it, the host it
+	 * was last shown in, or the first design that includes it.
 	 */
-	async function openComponent(path: string) {
+	async function openComponent(path: string, host?: string) {
 		pickId++;
 		pickedName = null;
 		switching = null;
 		const info = componentInfos.find((c) => c.path === path);
+		const hosts = hostSetsOf(path);
+		const from = editingComponent ? project.hostSet : currentSet;
+		const slot = `${project.id ?? project.name}|${path}`;
+		const cameFrom =
+			!editingComponent && from && hosts.some((h) => h.design === from.design) ? from.name : undefined;
+		// One that is drawn on its own opens on its own, as always, unless a
+		// host was picked for it.
+		const alone = !info || info.ok;
+		const pick =
+			host ??
+			(alone
+				? (hostPicks.get(slot) ?? "")
+				: (cameFrom ?? hostPicks.get(slot) ?? hosts[0]?.name ?? ""));
+		const h = pick ? sets.find((s) => s.name === pick) : undefined;
 		mode = "build";
-		if (info && !info.ok) {
-			const host = sets.find((s) => {
-				try {
-					const d = JSON.parse(readText(s.design) ?? "");
-					return isObj(d) && includedPaths(d, readText).includes(path);
-				} catch {
-					return false;
-				}
-			});
-			if (host) {
-				project.setName = host.name;
-				project.cardIndex = 0;
-				leftTab = "layers";
-				await renderPreview();
-				await tick();
-				const g = doc
-					? layersOf(doc).find(
-							(l) => includeOf(l) === path && Array.isArray(l.layers),
-						)
-					: undefined;
-				project.selectedLayers = g ? [String(g.id)] : [];
-				project.status =
-					"This component uses names of the design that includes it; add params to edit it on its own.";
-				return;
-			}
-		}
 		track("feature", "component.edit");
+		if (from && h && from.name === h.name && !editingComponent) project.hostCard = project.cardIndex;
+		else if (h && h.name !== project.host) project.hostCard = lastCard.get(h.name) ?? 0;
+		if (project.hostCard >= (h?.cards.length ?? 0)) project.hostCard = 0;
+		if (!editingComponent) lastCard.set(project.setName, project.cardIndex);
+		project.host = h ? h.name : "";
+		hostPicks.set(slot, project.host);
 		project.setName = componentSetName(path);
 		project.cardIndex = 0;
 		project.selectedLayers = [];
+		missing = [];
 		leftTab = "layers";
 		await renderPreview();
+	}
+
+	/** Shows the component being edited in another host ("": on its own). */
+	function pickHost(set: string) {
+		if (!editingComponent) return;
+		hostPicks.set(`${project.id ?? project.name}|${editingComponent}`, set);
+		openComponent(editingComponent, set);
+	}
+
+	/** Back from a component to its host design, with the group that includes it selected. */
+	async function backToHost() {
+		const h = project.hostSet;
+		const at = hostAt;
+		if (!h || !at) return;
+		lastCard.set(h.name, project.hostCard);
+		project.host = "";
+		goToCard(h.name, project.hostCard);
+		await tick();
+		project.selectedLayers = doc && findLayer(doc, at.group) ? [at.group] : [];
+		leftTab = "layers";
+		if (project.selectedLayers.length)
+			layerReveal = { id: at.group, n: ++gotoCount };
+	}
+
+	/** Sets a card value of the host card the component is shown with. */
+	function setHostCard(param: string, value: unknown) {
+		const h = project.hostSet;
+		const cf = h?.cards_file;
+		if (!cf) return;
+		const text = currentText(cf);
+		try {
+			const next = setCardValue(cf, text, project.hostCard, param, value);
+			history.record(cf, text, `card:${project.hostCard}:${param}`);
+			updateFile(cf, next, true);
+		} catch (e) {
+			project.status = `Could not update ${cf}: ${(e as Error).message}`;
+		}
+	}
+
+	/**
+	 * Adds a param to the component being edited, as one undo step. Every
+	 * design or component that includes it and has a param or constant of
+	 * that name passes it on with args, so its cards stay the same.
+	 */
+	async function addComponentParam(name: string, decl: Obj) {
+		const path = editingComponent;
+		if (!path || !doc) return;
+		const own = readText(path);
+		let comp: Json;
+		try {
+			comp = JSON.parse(own ?? "");
+		} catch {
+			return;
+		}
+		if (!isObj(comp)) return;
+		const params = isObj(comp.params) ? comp.params : {};
+		if (name in params) return;
+		comp.params = { ...params, [name]: decl };
+		const changes: Snapshot = [{ path, data: bytesOf(formatJson(comp)) }];
+		for (const [p, d] of passArgEverywhere(fileList, readText, path, name))
+			changes.push({ path: p, data: bytesOf(formatJson(d)) });
+		history.recordMany(changes.map((c) => snap(c.path)));
+		track("feature", "component.param");
+		await writeFiles(changes);
+		const passed = changes.length - 1;
+		project.status = `'${name}' is a param of the component now${passed ? `, passed on by ${passed} file${passed === 1 ? "" : "s"}` : ""}.`;
+	}
+
+	/** Shows where a missing name is first used: the layer, or the field in the inspector. */
+	function showMissing(m: Missing) {
+		const id = doc ? layerAtPointer(doc, m.path) : null;
+		if (id) goto({ kind: "layer", id });
+		else project.status = `'${m.name}' is used at ${m.path || "the top"} of the component file.`;
 	}
 
 	/** Asks for a name and makes an empty component file, then opens it. */
@@ -3500,7 +3710,8 @@
 	 */
 	function needsLive(ids: string[]): boolean {
 		const d = doc;
-		if (!d || !Array.isArray(d.layers)) return true;
+		// In a host the pictures would need the host's ids and layers: Live.
+		if (!d || !Array.isArray(d.layers) || inHost) return true;
 		const all = layersOf(d);
 		const byId = new Map(all.map((l) => [String(l.id), l]));
 		const moved = new Set(ids);
@@ -3526,13 +3737,11 @@
 		const token = {};
 		spriteToken = token;
 		const args = {
-			set: project.setName,
-			card: project.cardIndex,
+			...drawTarget(),
 			...renderClock(),
 			preview: true,
 			format: "rgba" as const,
 			scale: wantedScale,
-			...previewArgs(),
 		};
 		const above = layersAbove(ids);
 		try {
@@ -3613,14 +3822,12 @@
 				if (liveToken !== token) break;
 				const scale = wantedScale;
 				const r = await engine.render({
-					set: project.setName,
-					card: project.cardIndex,
+					...drawTarget(),
 					...renderClock(),
 					preview: true,
 					format: "rgba",
 					layout: true,
 					scale,
-					...previewArgs(),
 				});
 				if (liveToken !== token) break;
 				if (r.width) showPicture(r, scale);
@@ -3745,6 +3952,11 @@
 			return;
 		}
 		if (mode !== "build" || typing || !doc) return;
+		if (k === "escape" && !project.selectedLayers.length && inHost && !overlayOpen()) {
+			e.preventDefault();
+			backToHost();
+			return;
+		}
 		if (k === "escape") project.selectedLayers = [];
 		if (mod && k === "a") {
 			e.preventDefault();
@@ -4044,6 +4256,18 @@
 				);
 			}}
 		/>
+		{#if inHost && project.hostSet}
+			<CardPicker
+				cards={project.hostSet.cards}
+				params={project.hostSet.params}
+				index={project.hostCard}
+				disabled={!project.hostSet.cards.length}
+				onpick={(i) => {
+					project.hostCard = i;
+					renderPreview();
+				}}
+			/>
+		{:else}
 		<CardPicker
 			cards={currentSet?.cards ?? []}
 			params={currentSet?.params ?? []}
@@ -4057,6 +4281,7 @@
 				renderPreview();
 			}}
 		/>
+		{/if}
 	</span>
 	<span class="edit">
 		<div class="btn-group mode" role="tablist" aria-label="View">
@@ -4166,7 +4391,7 @@
 			{/if}
 			<div class="row-btns">
 				{#if crow}<button onclick={() => openComponent(f)}
-						title="Edit the component on its own">Edit component</button
+						title="Edit the component, drawn in a design that includes it when it needs one">Edit component</button
 					>{/if}
 				<button
 					onclick={() => copyPath(f)}
@@ -4587,6 +4812,31 @@
 						>Files</button
 					>
 				</div>
+				{#if editingComponent && leftTab !== "files" && doc && (componentHosts.length || (editingInfo && !editingInfo.ok))}
+					<ComponentHost
+						name={currentSet?.design_name ?? componentLabel(editingComponent)}
+						ok={!!editingInfo?.ok}
+						hosts={componentHosts.map((h) => ({
+							value: h.name,
+							label: h.design_name,
+							detail: `${h.cards.length} card${h.cards.length === 1 ? "" : "s"} · ${h.design}`,
+						}))}
+						host={inHost ? project.host : ""}
+						hostLabel={project.hostSet?.design_name ?? ""}
+						{borrowed}
+						{missing}
+						showValue={borrowedValue}
+						onhost={pickHost}
+						onback={inHost ? backToHost : null}
+						onparam={(b) => {
+							const decl = paramFromHost(b);
+							if (decl) addComponentParam(b.name, decl);
+						}}
+						onaddparam={(name, type) =>
+							addComponentParam(name, { type, default: paramDefaults[type] ?? "" })}
+						onjump={showMissing}
+					/>
+				{/if}
 				{#if leftTab === "files"}
 					{@render filesPanel()}
 				{:else if !doc}
@@ -4623,6 +4873,23 @@
 						onrenameoption={renameOptionEverywhere}
 						onrenameitemoption={renameItemOptionEverywhere}
 						focus={paramFocus}
+					/>
+				{:else if inHost && project.hostSet}
+					{@const h = project.hostSet}
+					<div class="cards">
+						<div class="cards-head">
+							<span>Card of <b>{h.design_name}</b>
+								<span class="muted">({project.hostCard + 1}/{h.cards.length})</span></span>
+						</div>
+						<p class="muted small">The host's card the component is shown with. Changes go to {h.cards_file ?? "the host's cards"}.</p>
+					</div>
+					<CardForm
+						params={h.params}
+						card={project.hostCardInfo}
+						editable={!!h.cards_file}
+						{imageFiles}
+						upload={uploadImage}
+						onchange={setHostCard}
 					/>
 				{:else if editingComponent && currentSet}
 					{@render componentPreview(editingComponent)}
@@ -4717,6 +4984,7 @@
 					pinning={!!review.pinTarget}
 					onpin={review.placePin}
 					onpinselect={(id) => (review.active = id)}
+					focus={hostFocus}
 				/>
 				{#if loading}
 					<div class="loading" role="status" aria-live="polite">
@@ -4809,6 +5077,7 @@
 						{componentInfo}
 						onopencomponent={openComponent}
 						component={!!editingComponent}
+						host={inHost ? (project.hostSet?.design_name ?? "") : ""}
 						{diagnostics}
 						designFile={designPath ?? ""}
 						{editLayer}
@@ -4823,7 +5092,7 @@
 						onproblems={(id) => (problemFocus = id ?? "")}
 						onback={() => (project.selectedLayers = [])}
 						{listKeys}
-						cardValues={currentCard?.values}
+						cardValues={inHost ? project.hostCardInfo?.values : currentCard?.values}
 						barcodeInfo={(r) => engine.barcode(r)}
 						focus={inspectorFocus}
 					/>
