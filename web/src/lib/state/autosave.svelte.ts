@@ -37,13 +37,23 @@ export class Autosave {
 			if (!f.size || f === this.#saved || (!host.projectId && !host.changed))
 				return;
 			this.state = "unsaved";
-			clearTimeout(this.#timer);
+			this.#cancel();
 			this.#timer = setTimeout(this.save, 600);
 		});
 	}
 
-	save = async () => {
+	#cancel() {
 		clearTimeout(this.#timer);
+		this.#timer = undefined;
+	}
+
+	/** Saves a change still waiting for its turn, before the project is left. */
+	async flush() {
+		if (this.#timer !== undefined) await this.save();
+	}
+
+	save = async () => {
+		this.#cancel();
 		const f = this.#host.files;
 		if (!f.size || f === this.#saved) return;
 		this.#host.projectId ??= newProjectId();
@@ -71,6 +81,7 @@ export class Autosave {
 
 	/** Another project is shown: `saved` when it is already stored as it is. */
 	opened(files: Files, saved: boolean, id: string | null) {
+		this.#cancel();
 		this.#saved = saved ? files : null;
 		this.state = saved ? "saved" : id ? "unsaved" : "idle";
 	}
@@ -82,6 +93,7 @@ export class Autosave {
 
 	/** No project is open. */
 	closed() {
+		this.#cancel();
 		this.#saved = null;
 		this.state = "idle";
 	}

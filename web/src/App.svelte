@@ -859,6 +859,8 @@
 		saved = false,
 		sigs: Sigs = new Map(),
 	) {
+		await leaveProject();
+		exporter.reset();
 		loading = { name, step: 0, label: loadSteps[0] };
 		projectName = name;
 		projectId = id;
@@ -1059,6 +1061,12 @@
 			danger: true,
 		});
 		if (!ok) return;
+		if (meta.id === projectId) {
+			// A save still waiting would bring the deleted copy back.
+			await sync.flush();
+			autosave.closed();
+			sync.detach();
+		}
 		await deleteProject(meta.id);
 		await autosave.list();
 		if (meta.id === projectId) {
@@ -1067,8 +1075,16 @@
 		}
 	}
 
+	/** Writes what is still waiting, before another project takes its place. */
+	async function leaveProject() {
+		await autosave.flush();
+		await sync.flush();
+	}
+
 	/** Leaves the open project: the editor goes back to "No project". */
 	async function closeProject() {
+		await leaveProject();
+		exporter.reset();
 		projectName = "";
 		projectId = null;
 		autosave.closed();

@@ -1217,7 +1217,14 @@ export function createExporter(host: ExportHost) {
 		}
 	}
 
+	/** Another project: what was measured belongs to the previous one. */
+	function reset() {
+		exportCanvases = {};
+		perCardMs = 0;
+	}
+
 	return {
+		reset,
 		get onServer() {
 			return onServer;
 		},
