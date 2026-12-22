@@ -950,6 +950,8 @@
 		sigs: Sigs = new Map(),
 	) {
 		await leaveProject();
+		// Nothing goes to the address bar until the project shows its place.
+		address.opening();
 		loading = { name, step: 0, label: loadSteps[0] };
 		switchProject(name, f, id, saved, link, sigs);
 		// The first project opened goes to the place in the address bar; a
@@ -969,8 +971,10 @@
 			fileList[0] ??
 			null;
 		if (link && id) sync.persist();
+		const gen = projectGen;
 		await refresh();
-		address.ready = true;
+		// Another project opened meanwhile shows its own place.
+		if (gen === projectGen) address.ready = true;
 	}
 
 	async function openExample(name: string) {
@@ -1149,6 +1153,12 @@
 		}
 		exporter.reset();
 		review.reset();
+		review.overviewOpen = false;
+		review.keysOpen = false;
+		lastCard.clear();
+		missing = [];
+		cardIdError = "";
+		problemFocus = null;
 		lastRender = null;
 		locked = new Set();
 		image = null;
@@ -1168,6 +1178,7 @@
 		link: FolderLink | null,
 		sigs: Sigs = new Map(),
 	) {
+		projectGen++;
 		project.reset(name, f, id);
 		autosave.reset(saved);
 		sync.reset(link, sigs);
@@ -1948,6 +1959,10 @@
 
 	let running = false;
 	let again = false;
+	/** Callers of a refresh that had to wait for the one running: they resolve after the next. */
+	let waiting: (() => void)[] = [];
+	/** Counts the projects opened: a check of the one before is dropped. */
+	let projectGen = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	function scheduleRefresh() {
@@ -1959,12 +1974,19 @@
 		clearTimeout(timer);
 		if (running) {
 			again = true;
-			return;
+			return new Promise<void>((r) => waiting.push(r));
 		}
 		running = true;
+		const gen = projectGen;
 		try {
 			loadStep(1);
-			project.check = await engine.check();
+			const check = await engine.check();
+			// Another project was opened while this ran: its files are checked next.
+			if (gen !== projectGen) {
+				again = true;
+				return;
+			}
+			project.check = check;
 			loadStep(2);
 			const s = project.check.project.sets;
 			const comp = project.setName.startsWith("component:")
@@ -2002,10 +2024,15 @@
 			project.status = `Error: ${(e as Error).message}`;
 		} finally {
 			running = false;
+			const w = waiting;
+			waiting = [];
 			if (again) {
 				again = false;
-				refresh();
-			} else loading = null;
+				refresh().then(() => w.forEach((f) => f()));
+			} else {
+				loading = null;
+				w.forEach((f) => f());
+			}
 		}
 	}
 
@@ -2196,6 +2223,9 @@
 	function goToCard(set: string, index: number | null) {
 		if (set !== project.setName) lastCard.set(project.setName, project.cardIndex);
 		index ??= lastCard.get(set) ?? 0;
+		// A remembered card can be gone (cards deleted, another project).
+		const n = [...sets, ...componentSets].find((s) => s.name === set)?.cards.length;
+		if (n !== undefined) index = Math.max(0, Math.min(index, n - 1));
 		if (set !== project.setName) {
 			project.setName = set;
 			project.selectedLayers = [];
@@ -2228,7 +2258,8 @@
 		const i = p.card ? set.cards.findIndex((c) => c.id === p.card) : -1;
 		if (set.name.startsWith("component:")) {
 			// A component, in a host or on its own; the card is the host's.
-			const h = p.host ? sets.find((s) => s.name === p.host) : undefined;
+			// An address without a set (#/review) keeps the host shown now.
+			const h = p.host ? sets.find((s) => s.name === p.host) : p.set ? undefined : project.hostSet;
 			const hi = h && p.card ? h.cards.findIndex((c) => c.id === p.card) : -1;
 			const moved = set.name !== project.setName || (h?.name ?? "") !== project.host || (hi >= 0 && hi !== project.hostCard);
 			project.host = h?.name ?? "";
@@ -2249,7 +2280,10 @@
 			overlay.dialog ||
 			overlay.menu ||
 			exporter.open ||
-			document.querySelector('[aria-modal="true"], [role="menu"]')
+			document.querySelector(
+				// A Select's or the barcode picker's open list, the colour picker.
+				'[aria-modal="true"], [role="menu"], .pop [role="listbox"], .picker [role="listbox"], [role="dialog"][aria-label="Color picker"]',
+			)
 		);
 	}
 
@@ -3923,6 +3957,8 @@
 		);
 		const mod = e.ctrlKey || e.metaKey;
 		const k = e.key.toLowerCase();
+		// A dialog, a menu or an open list has the keys: nothing behind it moves.
+		if (overlayOpen()) return;
 		if (k === "f1" && !mod && !e.shiftKey && !e.altKey) {
 			e.preventDefault();
 			if (functionsRef.open) closeFunctions();

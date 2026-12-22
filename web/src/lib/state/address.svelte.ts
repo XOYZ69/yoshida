@@ -18,6 +18,8 @@ export class Address {
 	#last: { project: string; stage: string; set: string } | null = null;
 	/** Back or forward was used: the next write replaces. */
 	#popped = false;
+	/** A project was just opened: its first place replaces the entry. */
+	#fresh = false;
 
 	/**
 	 * `go` moves the editor to a place read from the address bar; names it
@@ -49,6 +51,17 @@ export class Address {
 		return s;
 	}
 
+	/**
+	 * A project is being opened: nothing is written while it loads (its set
+	 * and card are not known yet), and the first place it shows replaces the
+	 * entry instead of adding one that Back would land on for nothing. Set
+	 * `ready` once it shows its place.
+	 */
+	opening() {
+		this.ready = false;
+		this.#fresh = true;
+	}
+
 	/** Where the editor is now, as the address bar shows it. */
 	get place(): Place {
 		const p = this.#project;
@@ -76,10 +89,13 @@ export class Address {
 		const hash = placeToHash(place);
 		const last = this.#last;
 		this.#last = key;
+		const fresh = this.#fresh;
+		this.#fresh = false;
 		if (hash === location.hash) return;
 		// Another project starts its own history; back and forward only move.
 		const push =
 			!this.#popped &&
+			!fresh &&
 			!!last &&
 			last.project === key.project &&
 			(last.stage !== key.stage || last.set !== key.set);
