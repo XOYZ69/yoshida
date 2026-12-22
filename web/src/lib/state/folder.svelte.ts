@@ -298,7 +298,11 @@ export class FolderSync {
 			this.notice = null;
 			// The folder's fingerprints are taken again so that the write
 			// below is not mistaken for an outside change.
-			this.link?.scan().then((s) => {
+			const link = this.link;
+			const id = this.#p.id;
+			link?.scan().then((s) => {
+				// Another folder or project since: these are not its fingerprints.
+				if (link !== this.link || id !== this.#p.id) return;
 				this.#sigs = s;
 				this.persist();
 			});
