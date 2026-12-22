@@ -49,7 +49,11 @@ const rendered = () =>
 
 await p.goto(base);
 await rendered();
-ok("loads the poker example", (await p.textContent(".pname")) === "poker", await status());
+ok(
+	"loads the poker example",
+	(await p.textContent(".pname")) === "poker",
+	await status(),
+);
 
 async function fileText(path) {
 	await p.click('button[role=tab]:has-text("Advanced")');
@@ -104,8 +108,10 @@ const L = (d, id) => flat(d.layers).find((l) => l.id === id);
 const newGroups = (d) => d.layers.filter((l) => l.type === "group");
 ok(
 	"align left changes positions",
-	JSON.stringify(L(before, "index_rank")) !== JSON.stringify(L(after, "index_rank")) ||
-		JSON.stringify(L(before, "ace_pip")) !== JSON.stringify(L(after, "ace_pip")),
+	JSON.stringify(L(before, "index_rank")) !==
+		JSON.stringify(L(after, "index_rank")) ||
+		JSON.stringify(L(before, "ace_pip")) !==
+			JSON.stringify(L(after, "ace_pip")),
 	JSON.stringify([
 		L(after, "index_rank").box ?? L(after, "index_rank").at,
 		L(after, "ace_pip").box,
@@ -296,13 +302,17 @@ await idInput.press("Enter");
 await settle();
 // The list is virtualized and has 40 cards: search to bring the row in.
 // Poker cards have no name param, so the row shows the id as its name.
-const cardSearch = p.locator('[data-testid=nav-panel] .cards input[aria-label="Search cards"]');
+const cardSearch = p.locator(
+	'[data-testid=nav-panel] .cards input[aria-label="Search cards"]',
+);
 await cardSearch.fill("renamed");
 await p.waitForTimeout(150);
 ok(
 	"rename card",
 	(await p
-		.locator('[data-testid=nav-panel] .cards [role=option] .name:text-is("renamed")')
+		.locator(
+			'[data-testid=nav-panel] .cards [role=option] .name:text-is("renamed")',
+		)
 		.count()) === 1,
 );
 await cardSearch.fill("");
@@ -317,7 +327,9 @@ await settle();
 ok("delete card", (await cardCount()) === c1);
 await cardSearch.fill("AH");
 await p.waitForTimeout(150);
-const found = await p.locator("[data-testid=nav-panel] .cards [role=option]").count();
+const found = await p
+	.locator("[data-testid=nav-panel] .cards [role=option]")
+	.count();
 ok("card search filters", found === 1, `rows=${found}`);
 
 // Add an image with the project menu's Add files
@@ -401,9 +413,7 @@ ok(
 await p.click('button[role=tab]:has-text("Builder")');
 await p.click('[data-testid=design-toolbar] button[aria-label="Design file"]');
 // "New design…" is a command row in the same list, not a design.
-const designsAfter = await p
-	.locator("[role=option]:not(.action)")
-	.count();
+const designsAfter = await p.locator("[role=option]:not(.action)").count();
 await p.keyboard.press("Escape");
 ok("new design survives reload", designsAfter === 5, String(designsAfter));
 
@@ -456,12 +466,14 @@ const saved = await p.evaluate(() => {
 		(h) => h.textContent.trim() === "Saved in this browser",
 	)?.nextElementSibling;
 	for (; el && !el.classList.contains("heading"); el = el.nextElementSibling)
-		if (el.getAttribute("role") === "menuitem") rows.push(el.textContent.trim());
+		if (el.getAttribute("role") === "menuitem")
+			rows.push(el.textContent.trim());
 	return rows;
 });
 ok(
 	"menu lists saved projects",
-	saved.some((t) => /^poker\b/.test(t)) && saved.some((t) => /^fresh-cards\b/.test(t)),
+	saved.some((t) => /^poker\b/.test(t)) &&
+		saved.some((t) => /^fresh-cards\b/.test(t)),
 	JSON.stringify(saved),
 );
 await p.screenshot({ path: `${shots}/project-menu.png` });
@@ -495,11 +507,17 @@ await p.evaluate(() => {
 			window.__loading.seen = true;
 			window.__loading.label = el.textContent;
 		}
-	}).observe(document.body, { childList: true, subtree: true, characterData: true });
+	}).observe(document.body, {
+		childList: true,
+		subtree: true,
+		characterData: true,
+	});
 });
 await p.click(".project-btn");
 await p.locator('.menu [role=menuitem]:has-text("board-game")').click();
-await p.waitForFunction(() => window.__loading.seen, null, { timeout: 5000 }).catch(() => {});
+await p
+	.waitForFunction(() => window.__loading.seen, null, { timeout: 5000 })
+	.catch(() => {});
 const loadingSeen = await p.evaluate(() => window.__loading);
 ok(
 	"opening a project shows a loading indicator",

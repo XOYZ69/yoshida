@@ -61,7 +61,12 @@ const sum = () => p.evaluate(() => window.__pictureSum());
 const insp = "[data-testid=inspector-panel]";
 const field = (label) =>
 	p.locator(`${insp} .cm-content[aria-label="${label}"]`).first();
-const fieldText = async (label) => (await field(label).innerText().catch(() => "")).trim();
+const fieldText = async (label) =>
+	(
+		await field(label)
+			.innerText()
+			.catch(() => "")
+	).trim();
 const row = (id) => p.locator(`.tree li[data-id="${id}"] > .row`).first();
 /** Types `text` into an expression field and commits it. */
 async function setField(label, text) {
@@ -69,13 +74,18 @@ async function setField(label, text) {
 	await p.keyboard.press("ControlOrMeta+a");
 	await p.keyboard.type(text, { delay: 5 });
 	await p.keyboard.press("ControlOrMeta+Enter");
-	await rendered().catch(async () => console.log(`(no render after ${label}: ${await status()})`));
+	await rendered().catch(async () =>
+		console.log(`(no render after ${label}: ${await status()})`),
+	);
 	await settle();
 }
 /** Picks the option `text` in the inspector dropdown `label`. */
 async function pick(label, text) {
 	await p.click(`${insp} button[aria-label="${label}"]`);
-	await p.locator(`[role=listbox] [role=option]:has-text("${text}")`).first().click();
+	await p
+		.locator(`[role=listbox] [role=option]:has-text("${text}")`)
+		.first()
+		.click();
 	await rendered().catch(() => {});
 	await settle();
 }
@@ -121,22 +131,51 @@ const stopCount = (at) =>
 	p.locator(`${insp} [aria-label="${at} stops"] [role=listitem]`).count();
 /** Left edge of the selection box of the selected layer on the stage. */
 const selX = () =>
-	p.evaluate(() => Number(document.querySelector(".stage rect.sel")?.getAttribute("x") ?? NaN));
+	p.evaluate(() =>
+		Number(document.querySelector(".stage rect.sel")?.getAttribute("x") ?? NaN),
+	);
 
 const design = {
 	format: 1,
 	name: "Grads",
 	canvas: { width: 400, height: 300, background: "#FFFFFF" },
 	layers: [
-		{ id: "card", type: "rect", box: { x: 20, y: 20, w: 160, h: 100 }, fill: "#3366CC" },
-		{ id: "title", type: "text", text: "Grads", at: { x: 200, y: 20 }, size: 48, color: "#000000" },
+		{
+			id: "card",
+			type: "rect",
+			box: { x: 20, y: 20, w: 160, h: 100 },
+			fill: "#3366CC",
+		},
+		{
+			id: "title",
+			type: "text",
+			text: "Grads",
+			at: { x: 200, y: 20 },
+			size: 48,
+			color: "#000000",
+		},
 		{
 			id: "g",
 			type: "group",
 			layers: [
-				{ id: "a", type: "rect", box: { x: 0, y: 0, w: 40, h: 40 }, fill: "#D1495B" },
-				{ id: "bb", type: "rect", box: { x: 0, y: 0, w: 60, h: 40 }, fill: "#00798C" },
-				{ id: "c", type: "rect", box: { x: 0, y: 0, w: 40, h: 40 }, fill: "#EDAE49" },
+				{
+					id: "a",
+					type: "rect",
+					box: { x: 0, y: 0, w: 40, h: 40 },
+					fill: "#D1495B",
+				},
+				{
+					id: "bb",
+					type: "rect",
+					box: { x: 0, y: 0, w: 60, h: 40 },
+					fill: "#00798C",
+				},
+				{
+					id: "c",
+					type: "rect",
+					box: { x: 0, y: 0, w: 40, h: 40 },
+					fill: "#EDAE49",
+				},
 			],
 		},
 		{
@@ -156,7 +195,11 @@ const zip = Buffer.from(
 			sets: [{ name: "g", design: designPath, cards: "cards/g.cards.json" }],
 		}),
 		[`grads/${designPath}`]: enc(design),
-		"grads/cards/g.cards.json": enc({ format: 1, design: designPath, cards: [{ id: "one" }] }),
+		"grads/cards/g.cards.json": enc({
+			format: 1,
+			design: designPath,
+			cards: [{ id: "one" }],
+		}),
 	}),
 );
 
@@ -165,23 +208,49 @@ await rendered();
 await p.click(".project-btn");
 const chooser = p.waitForEvent("filechooser");
 await p.locator('.menu [role=menuitem]:has-text("Open project file")').click();
-await (await chooser).setFiles({ name: "grads.yoshida", mimeType: "application/zip", buffer: zip });
+await (await chooser).setFiles({
+	name: "grads.yoshida",
+	mimeType: "application/zip",
+	buffer: zip,
+});
 await rendered();
 await settle();
 ok("the project renders", !/error/i.test(await status()), await status());
 
 // --- A linear gradient on a rect.
 await select("card");
-ok("a rect offers a gradient", (await p.locator(`${insp} button[aria-label="Add gradient"]`).count()) === 1);
+ok(
+	"a rect offers a gradient",
+	(await p.locator(`${insp} button[aria-label="Add gradient"]`).count()) === 1,
+);
 let before = await sum();
 await press("Add gradient");
 ok("adding a gradient changes the picture", (await sum()) !== before);
-ok("a new gradient has two stops", (await stopCount("gradient")) === 2, String(await stopCount("gradient")));
-ok("it starts from the fill", (await fieldText("gradient stop 1 color")) === "#3366CC", await fieldText("gradient stop 1 color"));
-ok("it has a preview", (await p.locator(`${insp} [data-goto="gradient"] .preview span`).getAttribute("style"))?.includes("linear-gradient"));
+ok(
+	"a new gradient has two stops",
+	(await stopCount("gradient")) === 2,
+	String(await stopCount("gradient")),
+);
+ok(
+	"it starts from the fill",
+	(await fieldText("gradient stop 1 color")) === "#3366CC",
+	await fieldText("gradient stop 1 color"),
+);
+ok(
+	"it has a preview",
+	(
+		await p
+			.locator(`${insp} [data-goto="gradient"] .preview span`)
+			.getAttribute("style")
+	)?.includes("linear-gradient"),
+);
 before = await sum();
 await setField("angle", "90");
-ok("the angle turns the gradient", (await sum()) !== before && !/error/i.test(await status()), await status());
+ok(
+	"the angle turns the gradient",
+	(await sum()) !== before && !/error/i.test(await status()),
+	await status(),
+);
 before = await sum();
 await setField("gradient stop 2 color", "#FFD166");
 ok("a stop's color can be typed", (await sum()) !== before);
@@ -189,26 +258,41 @@ ok("a stop's color can be typed", (await sum()) !== before);
 // --- Conic, then a hard stop.
 before = await sum();
 await pick("gradient type", "conic");
-ok("switching to conic changes the picture", (await sum()) !== before && !/error/i.test(await status()), await status());
+ok(
+	"switching to conic changes the picture",
+	(await sum()) !== before && !/error/i.test(await status()),
+	await status(),
+);
 ok("conic keeps the angle field", (await field("angle").count()) === 1);
 await press("Add a stop to gradient");
 ok("+ stop adds a stop", (await stopCount("gradient")) === 3);
 await p.keyboard.press("ControlOrMeta+z");
 await rendered().catch(() => {});
 await settle();
-ok("one undo takes the stop back", (await stopCount("gradient")) === 2, String(await stopCount("gradient")));
+ok(
+	"one undo takes the stop back",
+	(await stopCount("gradient")) === 2,
+	String(await stopCount("gradient")),
+);
 await press("Hard stop at stop 1");
 ok("a hard stop adds a stop", (await stopCount("gradient")) === 3);
 ok(
 	"at the same position",
-	(await fieldText("gradient stop 1 at")) === "0" && (await fieldText("gradient stop 2 at")) === "0",
+	(await fieldText("gradient stop 1 at")) === "0" &&
+		(await fieldText("gradient stop 2 at")) === "0",
 	`${await fieldText("gradient stop 1 at")} ${await fieldText("gradient stop 2 at")}`,
 );
 await setField("gradient stop 2 at", "0.5");
 before = await sum();
 await setField("gradient stop 3 at", "0.5");
-ok("two stops at 0.5 make a hard edge", (await sum()) !== before && !/error/i.test(await status()), await status());
-await p.locator(`${insp} [data-goto="gradient"]`).screenshot({ path: `${shots}/gradient-editor.png` });
+ok(
+	"two stops at 0.5 make a hard edge",
+	(await sum()) !== before && !/error/i.test(await status()),
+	await status(),
+);
+await p
+	.locator(`${insp} [data-goto="gradient"]`)
+	.screenshot({ path: `${shots}/gradient-editor.png` });
 let l = await layer("card");
 ok(
 	"the file has the conic gradient",
@@ -226,31 +310,60 @@ await select("card");
 await pick("gradient type", "radial");
 ok("radial has no angle", (await field("angle").count()) === 0);
 l = await layer("card");
-ok("and the file drops it", l?.gradient?.type === "radial" && l.gradient.angle === undefined, JSON.stringify(l?.gradient));
+ok(
+	"and the file drops it",
+	l?.gradient?.type === "radial" && l.gradient.angle === undefined,
+	JSON.stringify(l?.gradient),
+);
 
 // --- A stroke gradient.
 await select("card");
-await p.locator(`${insp} .field-like:has(> .lbl:text-is("stroke")) input[type=checkbox]`).check();
+await p
+	.locator(
+		`${insp} .field-like:has(> .lbl:text-is("stroke")) input[type=checkbox]`,
+	)
+	.check();
 await rendered().catch(() => {});
 await settle();
 await setField("stroke.width", "12");
 before = await sum();
 await press("Add stroke.gradient");
-ok("a stroke gradient changes the picture", (await sum()) !== before && !/error/i.test(await status()), await status());
-ok("it starts from the stroke color", (await fieldText("stroke.gradient stop 1 color")) === "#000000", await fieldText("stroke.gradient stop 1 color"));
+ok(
+	"a stroke gradient changes the picture",
+	(await sum()) !== before && !/error/i.test(await status()),
+	await status(),
+);
+ok(
+	"it starts from the stroke color",
+	(await fieldText("stroke.gradient stop 1 color")) === "#000000",
+	await fieldText("stroke.gradient stop 1 color"),
+);
 before = await sum();
 await setField("stroke.gradient stop 2 color", "#EF476F");
 ok("a stroke stop can be edited", (await sum()) !== before);
 before = await sum();
 await press("Remove stroke.gradient");
-ok("removing it draws the stroke color again", (await sum()) !== before && (await p.locator(`${insp} button[aria-label="Add stroke.gradient"]`).count()) === 1);
+ok(
+	"removing it draws the stroke color again",
+	(await sum()) !== before &&
+		(await p
+			.locator(`${insp} button[aria-label="Add stroke.gradient"]`)
+			.count()) === 1,
+);
 
 // --- A text gradient.
 await select("title");
 before = await sum();
 await press("Add gradient");
-ok("a text gradient changes the picture", (await sum()) !== before && !/error/i.test(await status()), await status());
-ok("it starts from the text color", (await fieldText("gradient stop 1 color")) === "#000000");
+ok(
+	"a text gradient changes the picture",
+	(await sum()) !== before && !/error/i.test(await status()),
+	await status(),
+);
+ok(
+	"it starts from the text color",
+	(await fieldText("gradient stop 1 color")) === "#000000",
+);
 before = await sum();
 await setField("gradient stop 1 color", "#FF719A");
 ok("its stops can be edited", (await sum()) !== before);
@@ -259,12 +372,24 @@ ok("its stops can be edited", (await sum()) !== before);
 await select("c");
 const cBefore = await selX();
 await select("g");
-ok("a group has a layout section", (await p.locator(`${insp} [data-goto="layout"]`).count()) === 1);
+ok(
+	"a group has a layout section",
+	(await p.locator(`${insp} [data-goto="layout"]`).count()) === 1,
+);
 before = await sum();
 await pick("Layout direction", "grid");
-ok("a grid layout moves the children", (await sum()) !== before && !/error/i.test(await status()), await status());
+ok(
+	"a grid layout moves the children",
+	(await sum()) !== before && !/error/i.test(await status()),
+	await status(),
+);
 await pick("Grid columns", "one per column");
-ok("a count of 2 becomes two tracks", (await p.locator(`${insp} [aria-label="Grid columns"] [role=listitem]`).count()) === 2);
+ok(
+	"a count of 2 becomes two tracks",
+	(await p
+		.locator(`${insp} [aria-label="Grid columns"] [role=listitem]`)
+		.count()) === 2,
+);
 await p.click(`${insp} button:has-text("+ column")`);
 await rendered().catch(() => {});
 await settle();
@@ -273,12 +398,20 @@ await pick("Column 3 kind", "width");
 await setField("w", "300");
 await setField("x", "20");
 await setField("y", "150");
-await p.locator(`${insp} [data-goto="layout"]`).screenshot({ path: `${shots}/grid-layout.png` });
+await p
+	.locator(`${insp} [data-goto="layout"]`)
+	.screenshot({ path: `${shots}/grid-layout.png` });
 l = await layer("g");
 ok(
 	"the file has the grid",
 	JSON.stringify(l?.layout) ===
-		JSON.stringify({ direction: "grid", columns: ["auto", "1fr", 100], w: 300, x: 20, y: 150 }),
+		JSON.stringify({
+			direction: "grid",
+			columns: ["auto", "1fr", 100],
+			w: 300,
+			x: 20,
+			y: 150,
+		}),
 	JSON.stringify(l?.layout),
 );
 await select("c");
@@ -287,52 +420,92 @@ await select("bb");
 const bGrid = await selX();
 await select("a");
 const aGrid = await selX();
-ok("the children sit in their columns", aGrid < bGrid && bGrid < cGrid && cGrid !== cBefore, `${aGrid} ${bGrid} ${cGrid} (was ${cBefore})`);
+ok(
+	"the children sit in their columns",
+	aGrid < bGrid && bGrid < cGrid && cGrid !== cBefore,
+	`${aGrid} ${bGrid} ${cGrid} (was ${cBefore})`,
+);
 // c is in the third column: after auto (40) and 1fr (300 - 40 - 100 = 160).
 const scale = (bGrid - aGrid) / 40;
-ok("1fr takes what is left of w", Math.abs((cGrid - aGrid) / scale - 200) < 1.5, `${(cGrid - aGrid) / scale}`);
+ok(
+	"1fr takes what is left of w",
+	Math.abs((cGrid - aGrid) / scale - 200) < 1.5,
+	`${(cGrid - aGrid) / scale}`,
+);
 await select("g");
 await pick("Column 2 kind", "width");
 await setField("Column 2 width", "50");
 await select("c");
 const cFixed = await selX();
-ok("a fixed column moves the next one", Math.abs((cFixed - aGrid) / scale - 90) < 1.5, `${(cFixed - aGrid) / scale}`);
+ok(
+	"a fixed column moves the next one",
+	Math.abs((cFixed - aGrid) / scale - 90) < 1.5,
+	`${(cFixed - aGrid) / scale}`,
+);
 await select("g");
 await pick("Layout direction", "row");
 l = await layer("g");
-ok("a row drops the grid fields", JSON.stringify(l?.layout) === JSON.stringify({ direction: "row", x: 20, y: 150 }), JSON.stringify(l?.layout));
+ok(
+	"a row drops the grid fields",
+	JSON.stringify(l?.layout) ===
+		JSON.stringify({ direction: "row", x: 20, y: 150 }),
+	JSON.stringify(l?.layout),
+);
 await select("g");
 await pick("Layout direction", "none");
 l = await layer("g");
-ok("removing the layout leaves no layout", l && l.layout === undefined, JSON.stringify(l?.layout));
+ok(
+	"removing the layout leaves no layout",
+	l && l.layout === undefined,
+	JSON.stringify(l?.layout),
+);
 await select("c");
-ok("the children go back", (await selX()) === cBefore, `${await selX()} ${cBefore}`);
+ok(
+	"the children go back",
+	(await selX()) === cBefore,
+	`${await selX()} ${cBefore}`,
+);
 
 // --- The fields of a repeat grid.
 await select("tiles");
 ok("the repeat grid shows columns", (await field("columns").count()) === 1);
 before = await sum();
 await setField("columns", "3");
-ok("columns changes the grid", (await sum()) !== before && !/error/i.test(await status()), await status());
+ok(
+	"columns changes the grid",
+	(await sum()) !== before && !/error/i.test(await status()),
+	await status(),
+);
 before = await sum();
 await setField("cell.gap", "6");
 ok("cell.gap spaces the cells", (await sum()) !== before);
 before = await sum();
 await setField("cell.row_gap", "1 + 1");
-ok("cell.row_gap takes an expression", (await sum()) !== before && !/error/i.test(await status()), await status());
+ok(
+	"cell.row_gap takes an expression",
+	(await sum()) !== before && !/error/i.test(await status()),
+	await status(),
+);
 before = await sum();
 await pick("origin", "bottom-right");
 ok("origin moves the first cell", (await sum()) !== before);
 await press("origin: use an expression");
 await setField("origin", "true ? 'top-right' : 'top-left'");
-ok("origin takes an expression", !/error/i.test(await status()), await status());
+ok(
+	"origin takes an expression",
+	!/error/i.test(await status()),
+	await status(),
+);
 await setField("index", "k");
 await pick("Repeat mode", "grid");
 l = await layer("tiles");
 ok(
 	"the repeat keeps its index and grid when the mode changes",
-	l?.repeat?.index === "k" && l.repeat.columns === 3 && l.repeat.count === undefined &&
-		l.repeat.origin === "true ? 'top-right' : 'top-left'" && l.repeat.cell?.row_gap === "1 + 1",
+	l?.repeat?.index === "k" &&
+		l.repeat.columns === 3 &&
+		l.repeat.count === undefined &&
+		l.repeat.origin === "true ? 'top-right' : 'top-left'" &&
+		l.repeat.cell?.row_gap === "1 + 1",
 	JSON.stringify(l?.repeat),
 );
 

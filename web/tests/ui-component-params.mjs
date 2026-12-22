@@ -81,7 +81,9 @@ async function setFileText(path, text) {
 async function hasFile(path) {
 	await p.click('button[role=tab]:has-text("Advanced")');
 	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
-	const n = await p.locator(`[data-testid=side-panel] li[data-path="${path}"]`).count();
+	const n = await p
+		.locator(`[data-testid=side-panel] li[data-path="${path}"]`)
+		.count();
 	await p.click('button[role=tab]:has-text("Builder")');
 	return n > 0;
 }
@@ -118,10 +120,14 @@ await menuItem("Extract to component").click();
 const checks = p.locator(".dialog .checks label");
 ok(
 	"the dialog lists the params the layers use",
-	(await checks.count()) === 1 && /requirement/.test(await checks.first().innerText()),
+	(await checks.count()) === 1 &&
+		/requirement/.test(await checks.first().innerText()),
 	await p.locator(".dialog").innerText(),
 );
-ok("they are checked", await p.locator(".dialog .checks input").first().isChecked());
+ok(
+	"they are checked",
+	await p.locator(".dialog .checks input").first().isChecked(),
+);
 await p.screenshot({ path: `${shots}/component-extract.png` });
 await p.locator(".dialog input").first().fill("Req row");
 await p.keyboard.press("Enter");
@@ -129,8 +135,16 @@ await settle();
 await rendered();
 let des = JSON.parse(await fileText(design));
 let g = des.layers.find((l) => l.id === "req_row");
-ok("the group includes the new component", g.include === made && g.layers === undefined, JSON.stringify(g));
-ok("and passes the param on", g.args?.requirement === "requirement", JSON.stringify(g.args));
+ok(
+	"the group includes the new component",
+	g.include === made && g.layers === undefined,
+	JSON.stringify(g),
+);
+ok(
+	"and passes the param on",
+	g.args?.requirement === "requirement",
+	JSON.stringify(g.args),
+);
 let comp = JSON.parse(await fileText(made));
 ok(
 	"the component declares the param, with the design's type and default",
@@ -143,7 +157,10 @@ ok("no errors after extracting", (await errorCount()) === 0, await status());
 await p.keyboard.press("ControlOrMeta+z");
 await settle();
 des = JSON.parse(await fileText(design));
-ok("undo: the group has its layers again", Array.isArray(des.layers.find((l) => l.id === "req_row").layers));
+ok(
+	"undo: the group has its layers again",
+	Array.isArray(des.layers.find((l) => l.id === "req_row").layers),
+);
 ok("undo: the component file is gone", !(await hasFile(made)));
 await p.keyboard.press("ControlOrMeta+Shift+z");
 await settle();
@@ -152,33 +169,66 @@ ok("redo: the component is back", await hasFile(made));
 
 // --- The args in the inspector.
 await row("req_row").locator(".row").click();
-const args = p.locator('[data-testid=inspector-panel] section[data-goto="args"]');
+const args = p.locator(
+	'[data-testid=inspector-panel] section[data-goto="args"]',
+);
 ok("the inspector has an Args section", (await args.count()) === 1);
-ok("with a row for the param", (await args.locator('[data-arg="requirement"]').count()) === 1);
-ok("a name passed on shows as an expression", (await args.locator('[data-arg="requirement"] .fx-toggle').getAttribute("aria-pressed")) === "true");
+ok(
+	"with a row for the param",
+	(await args.locator('[data-arg="requirement"]').count()) === 1,
+);
+ok(
+	"a name passed on shows as an expression",
+	(await args
+		.locator('[data-arg="requirement"] .fx-toggle')
+		.getAttribute("aria-pressed")) === "true",
+);
 await typeField(args, "requirement", "upper(requirement)");
 des = JSON.parse(await fileText(design));
-ok("an expression arg is written as it is", des.layers.find((l) => l.id === "req_row").args?.requirement === "upper(requirement)", JSON.stringify(des.layers.find((l) => l.id === "req_row").args));
+ok(
+	"an expression arg is written as it is",
+	des.layers.find((l) => l.id === "req_row").args?.requirement ===
+		"upper(requirement)",
+	JSON.stringify(des.layers.find((l) => l.id === "req_row").args),
+);
 await rendered();
 ok("it renders", (await errorCount()) === 0, await status());
 await row("req_row").locator(".row").click();
 await args.locator('[data-arg="requirement"] .fx-toggle').click();
 await typeField(args, "requirement", "Needs coal");
 des = JSON.parse(await fileText(design));
-ok("fixed text is written quoted", des.layers.find((l) => l.id === "req_row").args?.requirement === "'Needs coal'", JSON.stringify(des.layers.find((l) => l.id === "req_row").args));
+ok(
+	"fixed text is written quoted",
+	des.layers.find((l) => l.id === "req_row").args?.requirement ===
+		"'Needs coal'",
+	JSON.stringify(des.layers.find((l) => l.id === "req_row").args),
+);
 await rendered();
-ok("fixed text renders without errors", (await errorCount()) === 0, await status());
+ok(
+	"fixed text renders without errors",
+	(await errorCount()) === 0,
+	await status(),
+);
 
 // --- A second include of the same component gets an id_prefix.
 await p.locator("[data-testid=design-toolbar] .add-component").click();
 const again = menuItem("Req row");
-ok("the component is offered again", !(await again.isDisabled()), (await again.textContent()) ?? "");
+ok(
+	"the component is offered again",
+	!(await again.isDisabled()),
+	(await again.textContent()) ?? "",
+);
 await again.click();
 await settle();
 await rendered();
 des = JSON.parse(await fileText(design));
 const incs = des.layers.filter((l) => l.include === made);
-ok("the second include has an id_prefix", incs.length === 2 && incs.some((l) => typeof l.id_prefix === "string" && l.id_prefix.length > 0), JSON.stringify(incs));
+ok(
+	"the second include has an id_prefix",
+	incs.length === 2 &&
+		incs.some((l) => typeof l.id_prefix === "string" && l.id_prefix.length > 0),
+	JSON.stringify(incs),
+);
 ok("both render without errors", (await errorCount()) === 0, await status());
 await p.keyboard.press("ControlOrMeta+z");
 await settle();
@@ -186,37 +236,75 @@ await settle();
 // --- The component on its own.
 await pickDesign("Req row");
 await rendered();
-ok("the component shows on its own", /rendered in/.test(await status()), await status());
-ok("its layers are listed", (await row("req_text").count()) === 1 && (await row("req_row").count()) === 0);
-ok("exports are off", await p.locator('.exports button:has-text("PNG")').isDisabled());
+ok(
+	"the component shows on its own",
+	/rendered in/.test(await status()),
+	await status(),
+);
+ok(
+	"its layers are listed",
+	(await row("req_text").count()) === 1 && (await row("req_row").count()) === 0,
+);
+ok(
+	"exports are off",
+	await p.locator('.exports button:has-text("PNG")').isDisabled(),
+);
 await p.click('[data-testid=nav-panel] .tabs button:has-text("Params")');
 await p.locator('input[aria-label="New param name"]').fill("tint");
 await p.keyboard.press("Enter");
 await settle();
 comp = JSON.parse(await fileText(made));
-ok("a param added in the Params tab goes to the component", !!comp.params?.tint, JSON.stringify(comp.params));
+ok(
+	"a param added in the Params tab goes to the component",
+	!!comp.params?.tint,
+	JSON.stringify(comp.params),
+);
 await p.click('[data-testid=nav-panel] .tabs button:has-text("Card data")');
-ok("the Card data tab shows the preview", /Preview of/.test(await p.locator("[data-testid=nav-panel]").innerText()));
-const before = await p.evaluate(() => localStorage.getItem("yoshida.componentPreview"));
+ok(
+	"the Card data tab shows the preview",
+	/Preview of/.test(await p.locator("[data-testid=nav-panel]").innerText()),
+);
+const before = await p.evaluate(() =>
+	localStorage.getItem("yoshida.componentPreview"),
+);
 const field = p.locator("[data-testid=nav-panel] textarea").first();
 await field.fill("Preview text");
 await field.press("Tab");
 await settle();
-const after = await p.evaluate(() => localStorage.getItem("yoshida.componentPreview"));
-ok("a preview value is kept in this browser", before !== after && /Preview text/.test(after ?? ""), after ?? "");
+const after = await p.evaluate(() =>
+	localStorage.getItem("yoshida.componentPreview"),
+);
+ok(
+	"a preview value is kept in this browser",
+	before !== after && /Preview text/.test(after ?? ""),
+	after ?? "",
+);
 await rendered();
-ok("and the preview renders with it", /rendered in/.test(await status()), await status());
+ok(
+	"and the preview renders with it",
+	/rendered in/.test(await status()),
+	await status(),
+);
 
 // Completion inside the component lists its params.
 await p.click('[data-testid=nav-panel] .tabs button:has-text("Layers")');
 await row("req_text").locator(".row").click();
-const text = p.locator('[data-testid=inspector-panel] .cm-content[aria-label="text"]').first();
+const text = p
+	.locator('[data-testid=inspector-panel] .cm-content[aria-label="text"]')
+	.first();
 await text.click();
 await p.keyboard.press("ControlOrMeta+End");
 await p.keyboard.insertText(" {ti");
 await p.waitForTimeout(600);
-const sugg = await p.locator(".cm-tooltip-autocomplete").innerText().catch(() => "");
-ok("completion lists the component's params", /tint/.test(sugg), sugg.replace(/\n/g, " | "));
+const sugg = await p
+	.locator(".cm-tooltip-autocomplete")
+	.innerText()
+	.catch(() => "");
+ok(
+	"completion lists the component's params",
+	/tint/.test(sugg),
+	sugg.replace(/\n/g, " | "),
+);
 await p.keyboard.press("Escape");
 await p.keyboard.press("Escape");
 await p.screenshot({ path: `${shots}/component-own.png` });
@@ -230,8 +318,19 @@ await rendered().catch(() => {});
 await row("req_row").locator(".row").click();
 await settle();
 const tintRow = args.locator('[data-arg="tint"]');
-ok("a required param is marked", /tint \*/.test(await tintRow.innerText()), await tintRow.innerText());
-ok("its missing arg shows error 1118", /tint/.test(await tintRow.innerText()) && (await p.locator("[data-testid=problems-panel]").innerText()).includes("1118"), await p.locator("[data-testid=problems-panel]").innerText());
+ok(
+	"a required param is marked",
+	/tint \*/.test(await tintRow.innerText()),
+	await tintRow.innerText(),
+);
+ok(
+	"its missing arg shows error 1118",
+	/tint/.test(await tintRow.innerText()) &&
+		(await p.locator("[data-testid=problems-panel]").innerText()).includes(
+			"1118",
+		),
+	await p.locator("[data-testid=problems-panel]").innerText(),
+);
 await p.screenshot({ path: `${shots}/component-args.png` });
 
 ok("no page errors", logs.length === 0, logs.join("\n"));

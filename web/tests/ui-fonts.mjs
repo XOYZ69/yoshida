@@ -91,7 +91,9 @@ const tab = (name) => win().getByRole("tab", { name, exact: true });
 const fontField = () =>
 	p.locator('[data-testid=inspector-panel] button[aria-label="font"]').first();
 const aaButton = () =>
-	p.locator('[data-testid=inspector-panel] button[aria-label="Browse fonts"]').first();
+	p
+		.locator('[data-testid=inspector-panel] button[aria-label="Browse fonts"]')
+		.first();
 const flat = (ls) =>
 	ls.flatMap((l) => [l, ...(l.layers ? flat(l.layers) : [])]);
 
@@ -122,7 +124,9 @@ const design = async () =>
 async function inFiles(path) {
 	await p.click('button[role=tab]:has-text("Advanced")');
 	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
-	const n = await p.locator(`[data-testid=side-panel] li[data-path="${path}"]`).count();
+	const n = await p
+		.locator(`[data-testid=side-panel] li[data-path="${path}"]`)
+		.count();
 	await p.click('button[role=tab]:has-text("Builder")');
 	await selectTitle();
 	return n === 1;
