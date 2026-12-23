@@ -2140,9 +2140,20 @@
 			}
 			project.edit(next);
 		},
+		beforeReplace: async () => {
+			// What the editor had goes away: kept as a snapshot first, and
+			// when that fails the user decides.
+			if (!project.files.size) return true;
+			const why = await backups.take("before reloading from the linked folder");
+			if (!why) return true;
+			return confirmAction({
+				title: `Reload from '${sync.link?.name ?? "the folder"}' without a snapshot?`,
+				message: `No snapshot of the project could be kept: ${why}. Reloading replaces the project's files in ${hostWord()} with the folder's, and Undo does not take a reload back. Export the project as a .yoshida file first to keep its current state.`,
+				confirm: "Reload anyway",
+				danger: true,
+			});
+		},
 		replaceFiles: async (f) => {
-			// What the editor had goes away: kept as a snapshot first.
-			if (project.files.size) await backups.take("before reloading from the linked folder");
 			project.files = f;
 			resetState("files");
 			await engine.setFiles(f);
