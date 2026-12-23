@@ -2433,7 +2433,8 @@
 		const before = currentText(QA_FILE);
 		const text = writeQa(next);
 		if (text === before) return;
-		history.record(QA_FILE, before);
+		// The first review makes qa.json: undoing it removes the file again.
+		history.record(QA_FILE, project.files.has(QA_FILE) ? before : null);
 		updateFile(QA_FILE, text, true);
 	}
 
