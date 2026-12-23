@@ -208,6 +208,45 @@ export function jsonProblem(text: string): string | null {
 
 const isCards = (path: string) => /\.cards\.(json|csv)$/i.test(path);
 
+/** A translation's strings file, `lang/<code>.strings.json` (the core reads no other). */
+export const STRINGS_FILE = /^lang\/([^/]+)\.strings\.json$/;
+
+const STRINGS_KEYS = ["$schema", "format", "lang", "note", "cards", "designs"];
+
+const isObj = (v: unknown): v is Record<string, unknown> =>
+	!!v && typeof v === "object" && !Array.isArray(v);
+
+/** Where `v` is not `depth` levels of objects with texts at the bottom, as the core checks it. */
+function shapeProblem(v: unknown, depth: number, name: string): string | null {
+	if (!isObj(v)) return `"${name}" must be an object`;
+	for (const [k, x] of Object.entries(v)) {
+		if (depth === 1) {
+			if (typeof x !== "string") return `'${k}' in "${name}" must be a text`;
+		} else {
+			const p = shapeProblem(x, depth - 1, name);
+			if (p) return p;
+		}
+	}
+	return null;
+}
+
+/** Why the core reports a strings file (core/lang.zig, loadStrings); null when it reads it. */
+function stringsProblem(code: string, doc: unknown): string | null {
+	if (!isObj(doc)) return "the file is not a JSON object";
+	for (const k of Object.keys(doc))
+		if (!STRINGS_KEYS.includes(k)) return `unknown field '${k}' in a strings file`;
+	if (doc.lang !== code) return `this file is for '${code}': its "lang" must be "${code}"`;
+	if ("cards" in doc) {
+		const p = shapeProblem(doc.cards, 3, "cards");
+		if (p) return p;
+	}
+	if ("designs" in doc) {
+		const p = shapeProblem(doc.designs, 2, "designs");
+		if (p) return p;
+	}
+	return null;
+}
+
 /** Why the core cannot read `text` as the file at `path`; null when it can (or the kind is not checked). */
 export function fileProblem(path: string, text: string): string | null {
 	if (/\.json$/i.test(path)) {
@@ -220,6 +259,8 @@ export function fileProblem(path: string, text: string): string | null {
 			} catch (e) {
 				return (e as Error).message;
 			}
+		} else if (STRINGS_FILE.test(path)) {
+			return stringsProblem(STRINGS_FILE.exec(path)![1], doc);
 		} else if (
 			/\.(design|component)\.json$/i.test(path) ||
 			path === "yoshida.json"

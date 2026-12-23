@@ -107,6 +107,7 @@ const enc = (s) => new TextEncoder().encode(s);
 	const files = new Map([
 		["yoshida.json", enc('{"format": 1}\n')],
 		["qa.json", enc('{"format": 2, "cards": {}}\n')],
+		["lang/en.strings.json", enc('{"format": 1, "lang": "en"}\n')],
 		["assets/a.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])],
 	]);
 	const browser = {
@@ -133,12 +134,14 @@ const enc = (s) => new TextEncoder().encode(s);
 		"my-game/.yoshida/editor/approved/1.webp",
 		"my-game/.yoshida/editor/backup.json",
 		"my-game/assets/a.png",
+		"my-game/lang/en.strings.json",
 		"my-game/qa.json",
 		"my-game/yoshida.json",
 	]);
 	const back = filesFromZip(zip);
 	eq("open: the project files only", [...back.files.keys()].sort(), [
 		"assets/a.png",
+		"lang/en.strings.json",
 		"qa.json",
 		"yoshida.json",
 	]);
@@ -180,7 +183,7 @@ const enc = (s) => new TextEncoder().encode(s);
 	eq(
 		"many: each a project file",
 		inner?.map((p) => filesFromZip(p.data).files.size),
-		[3, 3],
+		[4, 4],
 	);
 	eq("a single project is not many", projectsInZip(zip), null);
 	eq("unique names", uniqueNames(["A b", "a-b", "c"]), [

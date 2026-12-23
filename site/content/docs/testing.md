@@ -37,8 +37,8 @@ Run in `web/`. These need no browser, only the built WASM modules (`npm run wasm
 | `tests/hexcolor.mjs` | the hex colour helper against the core's rules |
 | `tests/progress-math.mjs` | export progress and time left |
 | `tests/project-stage.mjs` | the Project stage: what is still to do per design and set, files and layers and unused assets, edits of `yoshida.json` that keep unknown keys |
-| `tests/search.mjs` | search and replace across the project: the core's JSON rules, plain and regex queries, file kinds, byte order marks, CRLF and files that are not UTF-8, refusing a replace that breaks a file or moves CSV cells, where a match leads |
-| `tests/backup.mjs` | snapshots and backups: the bounds, content keys, what a restore changes, backup files with the browser's data, the backup of all projects |
+| `tests/search.mjs` | search and replace across the project: the core's JSON rules, plain and regex queries, file kinds, byte order marks, CRLF and files that are not UTF-8, refusing a replace that breaks a file (a translation's strings file included) or moves CSV cells, where a match leads |
+| `tests/backup.mjs` | snapshots and backups: the bounds, content keys, what a restore changes, backup files with the translations and the browser's data, the backup of all projects |
 | `tests/review-stage.mjs` | the Review stage: card statuses, the status, set and problem filters with their counts, stepping through what a filter keeps, the thumbnail grid's rows, the pixel and value diff, which kept approval pictures go (by last use, the latest of a reviewed card staying) |
 
 Run one with the command at the top of the file, for example `node tests/expr-core.mjs`.

@@ -2,7 +2,8 @@
 // (duplicate keys, trailing commas, comments, numbers out of range), plain
 // and regex queries with case and whole word, file kinds, byte order marks,
 // CRLF and files that are not UTF-8, the replacement's $1 and escapes,
-// refusing a change that would make a file unreadable or shift CSV cells,
+// refusing a change that would make a file unreadable (strings files of
+// translations included) or shift CSV cells,
 // and where a match leads (card, layer and field, params, line).
 //
 //   node --experimental-strip-types tests/search.mjs
@@ -170,6 +171,7 @@ ok("compile: bad regex", "error" in compile(q({ text: "(", regex: true })));
 		component: 0,
 		cards: 1,
 		manifest: 1,
+		strings: 0,
 		other: 1,
 	});
 	eq(
@@ -206,8 +208,10 @@ ok("compile: bad regex", "error" in compile(q({ text: "(", regex: true })));
 			"x.cards.csv",
 			"readme.txt",
 			"f.ttf",
+			"lang/en.strings.json",
+			"notes/en.strings.json",
 		].map(kindOf),
-		["manifest", "component", "cards", "other", null],
+		["manifest", "component", "cards", "other", null, "strings", "other"],
 	);
 }
 
@@ -338,6 +342,44 @@ ok("compile: bad regex", "error" in compile(q({ text: "(", regex: true })));
 		"check: unchanged CSV shape",
 		checkChange("c.cards.csv", "id,a\n1,x\n", "id,a\n1,y\n"),
 		{ ok: true },
+	);
+	// A translation's strings file, read like core/lang.zig reads it.
+	const strings =
+		'{"format":1,"lang":"en","cards":{"c.cards.json":{"a":{"title":"Apple"}}},"designs":{"d.design.json":{"label.text":"Hi"}}}';
+	eq("strings: readable", fileProblem("lang/en.strings.json", strings), null);
+	eq(
+		"strings: a text changes",
+		checkChange("lang/en.strings.json", strings, strings.replace("Apple", "Pear")),
+		{ ok: true },
+	);
+	ok(
+		"strings: refused when lang no longer names the file",
+		!checkChange("lang/en.strings.json", strings, strings.replace('"en"', '"de"')).ok,
+	);
+	ok(
+		"strings: refused when a field is renamed",
+		!checkChange("lang/en.strings.json", strings, strings.replace('"designs"', '"design"')).ok,
+	);
+	ok(
+		"strings: refused when a text is no text",
+		!checkChange("lang/en.strings.json", strings, strings.replace('"Hi"', "1")).ok,
+	);
+	eq(
+		"strings: another file named like one is plain JSON",
+		fileProblem("notes/en.strings.json", '{"lang":"de"}'),
+		null,
+	);
+	const translated = searchFiles(
+		new Map([
+			["lang/en.strings.json", enc(strings)],
+			["c.cards.json", enc('{"cards":[{"id":"a","title":"Apfel"}]}')],
+		]),
+		q({ text: "apple", kinds: ["strings"] }),
+	);
+	eq(
+		"strings: searched as translations",
+		[translated.files.map((f) => [f.path, f.kind]), translated.byKind.strings],
+		[[["lang/en.strings.json", "strings"]], 1],
 	);
 }
 

@@ -1,6 +1,7 @@
 // Search and replace across a project's text files: designs, components,
-// card files, yoshida.json and other text. Pure functions over the files,
-// so the window (SearchWindow.svelte) and the tests share them.
+// card files, yoshida.json, the strings files of translations and other
+// text. Pure functions over the files, so the window (SearchWindow.svelte)
+// and the tests share them.
 //
 // Files are searched as the bytes are: a UTF-8 byte order mark is kept
 // aside and put back, and the text between matches is never touched, so
@@ -9,15 +10,22 @@
 // listed and never searched or written (decoding them would garble them).
 // Every changed file is read again the way the core reads it (check.ts):
 // one that would become unreadable is refused, never written.
-import { checkChange } from "./check.ts";
+import { checkChange, STRINGS_FILE } from "./check.ts";
 
-export type FileKind = "design" | "component" | "cards" | "manifest" | "other";
+export type FileKind =
+	| "design"
+	| "component"
+	| "cards"
+	| "manifest"
+	| "strings"
+	| "other";
 
 export const KINDS: readonly { id: FileKind; label: string }[] = [
 	{ id: "design", label: "Designs" },
 	{ id: "component", label: "Components" },
 	{ id: "cards", label: "Card files" },
 	{ id: "manifest", label: "yoshida.json" },
+	{ id: "strings", label: "Translations" },
 	{ id: "other", label: "Other text" },
 ];
 
@@ -27,6 +35,7 @@ export function kindOf(path: string): FileKind | null {
 	if (/\.design\.json$/i.test(path)) return "design";
 	if (/\.component\.json$/i.test(path)) return "component";
 	if (/\.cards\.(json|csv)$/i.test(path)) return "cards";
+	if (STRINGS_FILE.test(path)) return "strings";
 	if (/\.(json|csv|tsv|md|markdown|txt)$/i.test(path)) return "other";
 	return null;
 }
@@ -253,6 +262,7 @@ export function searchFiles(
 		component: 0,
 		cards: 0,
 		manifest: 0,
+		strings: 0,
 		other: 0,
 	};
 	const res: SearchResult = {

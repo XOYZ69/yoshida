@@ -1,7 +1,7 @@
 <script lang="ts">
 // Search and replace across the project (Ctrl+Shift+F, or "Search in
 // project" in Ctrl+K): every match in designs, components, card files,
-// yoshida.json and other text, grouped by file with what the replacement
+// yoshida.json, translations (lang/*.strings.json) and other text, grouped by file with what the replacement
 // makes of it. A match leads to its place (the card in Data, the layer in
 // Design, else the line in the JSON view). Replacing writes every changed
 // file as one undo step, after a snapshot (the caller does both); a file
@@ -234,7 +234,7 @@ const fileSize = (p: string) => formatSize(files.get(p)?.byteLength ?? 0);
       {#if result?.error}
         <span class="err">{result.error}</span>
       {:else if !ui.query.text}
-        Type to search designs, components, card files, yoshida.json and other text files.
+        Type to search designs, components, card files, yoshida.json, translations and other text files.
       {:else if !result}
         Searching…
       {:else if !result.total}
