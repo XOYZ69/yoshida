@@ -76,6 +76,7 @@ let {
 	sample,
 	useServer = $bindable(false),
 	template,
+	ownNames,
 	names,
 	onexport,
 	onclose,
@@ -101,6 +102,8 @@ let {
 	useServer?: boolean;
 	/** The project's file name template (`output_name`), "" for the default names. */
 	template: string;
+	/** Sets with a template of their own: the field does not name their files. */
+	ownNames: ReadonlySet<string>;
 	/** The names the core gives the files with a template. */
 	names: (files: NamedFile[], template: string) => Promise<NamesResult>;
 	onexport: (s: ExportSettings, template: string) => void;
@@ -548,6 +551,13 @@ $effect(() => {
 		clearTimeout(timer);
 	};
 });
+const ownNamed = $derived(
+	sets
+		.filter(
+			(x) => ownNames.has(x.name) && plan.targets.some((t) => t.set === x.name),
+		)
+		.map((x) => x.label),
+);
 const nameProblem = $derived(
 	plan.files && named?.problem
 		? `${named.problem.message}${named.problem.hint ? ` (${named.problem.hint})` : ""}`
@@ -1225,6 +1235,7 @@ $effect(() => {
       <div class="body">
         <input id="export-names" class="names" class:bad={!!nameProblem} type="text" spellcheck="false" autocomplete="off" bind:value={nameText} placeholder={"{set}/{id}"} aria-invalid={!!nameProblem} aria-describedby="export-names-note" title={"Placeholders: {project} {set} {set_title} {design} {id} {n} {lang}, and any text or number param of the design. / makes folders. Kept in yoshida.json."} data-testid="export-names" />
         <p class="note" class:warn={!!nameProblem} id="export-names-note" aria-live="polite" data-testid="export-names-note">{nameProblem || nameExample}</p>
+        {#if ownNamed.length}<p class="note" data-testid="export-names-own">{listOf(ownNamed)} {ownNamed.length > 1 ? 'have file names of their own' : 'has file names of its own'} (project settings), used instead.</p>{/if}
       </div>
 
       <span class="label">Save to</span>

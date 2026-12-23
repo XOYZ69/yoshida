@@ -5,7 +5,7 @@
 //
 //   node tests/ui-saveto.mjs [http://localhost:4173/]
 import { readFile } from "node:fs/promises";
-import { unzipSync } from "fflate";
+import { strToU8, unzipSync, zipSync } from "fflate";
 import { chromium } from "playwright";
 
 const base =
@@ -35,7 +35,8 @@ async function open(init) {
 async function load(p) {
 	await p.goto(base);
 	await p.waitForFunction(
-		() => /rendered in/.test(document.querySelector(".status")?.textContent ?? ""),
+		() =>
+			/rendered in/.test(document.querySelector(".status")?.textContent ?? ""),
 		null,
 		{ timeout: 30000 },
 	);
@@ -52,7 +53,8 @@ const notice = async (p) => {
 };
 /** The last file's line goes first, so the next one is not mistaken for it. */
 const clear = async (p) => {
-	if (await p.$('[data-testid="save-notice"]')) await p.click('[data-testid="save-notice"] .x');
+	if (await p.$('[data-testid="save-notice"]'))
+		await p.click('[data-testid="save-notice"] .x');
 };
 const quick = async (p, what) => {
 	await clear(p);
@@ -72,12 +74,18 @@ const p = await open(() => {
 	window.__TAURI_INTERNALS__ = {
 		async invoke(cmd, args, options) {
 			const h = Object.fromEntries(
-				Object.entries(options?.headers ?? {}).map(([k, v]) => [k, decodeURIComponent(v)]),
+				Object.entries(options?.headers ?? {}).map(([k, v]) => [
+					k,
+					decodeURIComponent(v),
+				]),
 			);
-			if (cmd === "pick_folder") return { root: "/home/me/cards", name: "cards" };
+			if (cmd === "pick_folder")
+				return { root: "/home/me/cards", name: "cards" };
 			if (cmd === "read_folder")
 				return [...disk]
-					.filter(([k]) => k.startsWith("/home/me/cards/") && !k.includes("/out/"))
+					.filter(
+						([k]) => k.startsWith("/home/me/cards/") && !k.includes("/out/"),
+					)
 					.map(([k, d]) => ({ path: k.slice(15), ...stat(d) }));
 			if (cmd === "read_file") return disk.get(`${args.root}/${args.path}`);
 			if (cmd === "write_file") {
@@ -93,7 +101,9 @@ const p = await open(() => {
 				return f ?? null;
 			}
 			if (cmd === "pick_export_file")
-				return next.file === null ? null : `${args.start ?? "/home/me/Desktop"}/${next.file ?? args.name}`;
+				return next.file === null
+					? null
+					: `${args.start ?? "/home/me/Desktop"}/${next.file ?? args.name}`;
 			if (cmd === "export_folder_ready") return !next.gone;
 			if (cmd === "write_export") {
 				if (next.fail) throw "PermissionDenied: read-only";
@@ -106,19 +116,39 @@ const p = await open(() => {
 	};
 });
 const set = (o) => p.evaluate((x) => Object.assign(window.fake.next, x), o);
-const last = (cmd) => p.evaluate((c) => window.fake.calls.filter((x) => x[0] === c).at(-1)?.[1] ?? null, cmd);
-const count = (cmd) => p.evaluate((c) => window.fake.calls.filter((x) => x[0] === c).length, cmd);
-const size = (path) => p.evaluate((x) => window.fake.disk.get(x)?.length ?? 0, path);
+const last = (cmd) =>
+	p.evaluate(
+		(c) => window.fake.calls.filter((x) => x[0] === c).at(-1)?.[1] ?? null,
+		cmd,
+	);
+const count = (cmd) =>
+	p.evaluate((c) => window.fake.calls.filter((x) => x[0] === c).length, cmd);
+const size = (path) =>
+	p.evaluate((x) => window.fake.disk.get(x)?.length ?? 0, path);
 
 // Not linked: a save dialog, and the next one opens where the last went.
 await quick(p, "PNG");
 let said = await notice(p);
 let ask = await last("pick_export_file");
-ok("unlinked: a save dialog with the card's name", /\.png$/.test(ask.name) && ask.start === null, JSON.stringify(ask));
-ok("unlinked: the full path is told", said === `Saved /home/me/Desktop/${ask.name}`, said);
-ok("unlinked: the file is written", (await size(`/home/me/Desktop/${ask.name}`)) > 1000);
+ok(
+	"unlinked: a save dialog with the card's name",
+	/\.png$/.test(ask.name) && ask.start === null,
+	JSON.stringify(ask),
+);
+ok(
+	"unlinked: the full path is told",
+	said === `Saved /home/me/Desktop/${ask.name}`,
+	said,
+);
+ok(
+	"unlinked: the file is written",
+	(await size(`/home/me/Desktop/${ask.name}`)) > 1000,
+);
 await p.click('[data-testid="save-reveal"]');
-ok("the folder can be opened", (await last("reveal_export"))?.path === `/home/me/Desktop/${ask.name}`);
+ok(
+	"the folder can be opened",
+	(await last("reveal_export"))?.path === `/home/me/Desktop/${ask.name}`,
+);
 
 await set({ file: "../Prints/mine.pdf" });
 await quick(p, "PDF");
@@ -126,22 +156,40 @@ await notice(p);
 await set({ file: undefined });
 await quick(p, "ZIP");
 said = await notice(p);
-ok("the next dialog opens at the last folder", /Prints$/.test((await last("pick_export_file")).start), said);
+ok(
+	"the next dialog opens at the last folder",
+	/Prints$/.test((await last("pick_export_file")).start),
+	said,
+);
 
 const writes = await count("write_export");
 await set({ file: null });
 await quick(p, "PNG");
 await p.waitForTimeout(500);
-ok("cancelled: nothing is rendered or written", (await count("write_export")) === writes && !(await p.$(".progress")) && !(await p.$('[data-testid="save-notice"]')));
+ok(
+	"cancelled: nothing is rendered or written",
+	(await count("write_export")) === writes &&
+		!(await p.$(".progress")) &&
+		!(await p.$('[data-testid="save-notice"]')),
+);
 await p.click(exportButton);
 await p.click(`${dialog} button.primary`);
 await p.waitForTimeout(500);
 ok("cancelled from the export dialog: it stays open", !!(await p.$(dialog)));
-ok("the dialog says where the last export went", /Asks; last time .*Prints/.test(await p.textContent('[data-testid="export-saveto"]')), await p.textContent('[data-testid="export-saveto"]'));
+ok(
+	"the dialog says where the last export went",
+	/Asks; last time .*Prints/.test(
+		await p.textContent('[data-testid="export-saveto"]'),
+	),
+	await p.textContent('[data-testid="export-saveto"]'),
+);
 await p.keyboard.press("Escape");
 await set({ file: undefined });
 
-ok("exporting an example does not make it a saved project", (await p.textContent(".project-btn")).includes("example"));
+ok(
+	"exporting an example does not make it a saved project",
+	(await p.textContent(".project-btn")).includes("example"),
+);
 
 await menu(p, "Export project file");
 said = await notice(p);
@@ -150,42 +198,77 @@ ok("a project file asks too", /Prints\/.+\.yoshida$/.test(said), said);
 await set({ fail: true });
 await quick(p, "PNG");
 await p.waitForSelector(".progress:has-text('PermissionDenied')");
-ok("a failed write is an error, not a success", !(await p.$('[data-testid="save-notice"]')));
+ok(
+	"a failed write is an error, not a success",
+	!(await p.$('[data-testid="save-notice"]')),
+);
 await p.keyboard.press("Escape");
 await set({ fail: false });
 
 // Linked: the choice of a folder, once.
 await menu(p, "Link to folder");
-await p.waitForFunction(() => /in sync/.test(document.querySelector('[data-testid="folder-chip"]')?.textContent ?? ""));
+await p.waitForFunction(() =>
+	/in sync/.test(
+		document.querySelector('[data-testid="folder-chip"]')?.textContent ?? "",
+	),
+);
 await quick(p, "PNG");
 await p.waitForSelector(chooser);
-ok("linked: offers the project's out folder", (await p.textContent(chooser)).includes("/home/me/cards/out"));
+ok(
+	"linked: offers the project's out folder",
+	(await p.textContent(chooser)).includes("/home/me/cards/out"),
+);
 ok("linked: nothing runs behind the choice", !(await p.$(".progress")));
 await p.keyboard.press("Escape");
 await p.waitForSelector(chooser, { state: "detached" });
 await quick(p, "PNG");
 await p.click('[data-testid="save-own"]');
 said = await notice(p);
-ok("linked: written into out", /^Saved \/home\/me\/cards\/out\/.+\.png$/.test(said), said);
-ok("linked: through the project's folder", (await last("write_export"))["x-dir"] === "/home/me/cards" && /^out\//.test((await last("write_export"))["x-path"]));
+ok(
+	"linked: written into out",
+	/^Saved \/home\/me\/cards\/out\/.+\.png$/.test(said),
+	said,
+);
+ok(
+	"linked: through the project's folder",
+	(await last("write_export"))["x-dir"] === "/home/me/cards" &&
+		/^out\//.test((await last("write_export"))["x-path"]),
+);
 await quick(p, "ZIP");
 said = await notice(p);
-ok("linked: remembered, no question", /^Saved \/home\/me\/cards\/out\/.+\.zip$/.test(said), said);
+ok(
+	"linked: remembered, no question",
+	/^Saved \/home\/me\/cards\/out\/.+\.zip$/.test(said),
+	said,
+);
 
 // Another folder, from the notice; one that mixes with the project is refused.
 await p.click('[data-testid="save-change"]');
 await set({ folder: "InProject: /home/me/cards/designs" });
 await p.click('[data-testid="save-other"]');
 await p.waitForSelector(`${chooser} [role=alert]`);
-ok("a folder among the project's files is refused", /would become files of the project/.test(await p.textContent(`${chooser} [role=alert]`)));
+ok(
+	"a folder among the project's files is refused",
+	/would become files of the project/.test(
+		await p.textContent(`${chooser} [role=alert]`),
+	),
+);
 await set({ folder: "/mnt/print" });
 await p.click('[data-testid="save-other"]');
 await p.waitForSelector(chooser, { state: "detached" });
 await quick(p, "PNG");
 said = await notice(p);
-ok("the other folder is used", /^Saved \/mnt\/print\/.+\.png$/.test(said), said);
+ok(
+	"the other folder is used",
+	/^Saved \/mnt\/print\/.+\.png$/.test(said),
+	said,
+);
 await p.click(exportButton);
-await p.waitForFunction(() => document.querySelector('[data-testid="export-saveto"]')?.textContent === "/mnt/print");
+await p.waitForFunction(
+	() =>
+		document.querySelector('[data-testid="export-saveto"]')?.textContent ===
+		"/mnt/print",
+);
 ok("the export dialog names it", true);
 await p.click('[data-testid="export-saveto-change"]');
 await p.waitForSelector(chooser);
@@ -197,14 +280,22 @@ await p.waitForSelector(dialog, { state: "detached" });
 await set({ gone: true });
 await quick(p, "PNG");
 await p.waitForSelector(`${chooser} [role=alert]`);
-ok("a folder that is gone: asks again and says why", /\/mnt\/print cannot be written to/.test(await p.textContent(chooser)));
+ok(
+	"a folder that is gone: asks again and says why",
+	/\/mnt\/print cannot be written to/.test(await p.textContent(chooser)),
+);
 await p.keyboard.press("Escape");
 await set({ gone: false });
 
 // --------------------------------------------------------------- file names
 await p.click(exportButton);
 const noteSel = '[data-testid="export-names-note"]';
-const noteIs = (re) => p.waitForFunction(([s, r]) => new RegExp(r).test(document.querySelector(s)?.textContent ?? ""), [noteSel, re.source]);
+const noteIs = (re) =>
+	p.waitForFunction(
+		([s, r]) =>
+			new RegExp(r).test(document.querySelector(s)?.textContent ?? ""),
+		[noteSel, re.source],
+	);
 await noteIs(/^[^,/]+\/[^,/]+\.png, /);
 ok("names: the default ones are shown", true, await p.textContent(noteSel));
 await p.fill('[data-testid="export-names"]', "{set}_{id}_{lang}");
@@ -213,74 +304,157 @@ const example = (await p.textContent(noteSel)).split(", ")[0];
 ok("names: a live example of the template", true, await p.textContent(noteSel));
 await p.fill('[data-testid="export-names"]', "{set}");
 await noteIs(/would both be written as/);
-ok("names: a clash blocks the export", (await p.getAttribute(`${dialog} button.primary`, "aria-disabled")) === "true", await p.textContent(noteSel));
-await p.screenshot({ path: process.env.SHOT ?? "/dev/null", type: "png" }).catch(() => {});
+ok(
+	"names: a clash blocks the export",
+	(await p.getAttribute(`${dialog} button.primary`, "aria-disabled")) ===
+		"true",
+	await p.textContent(noteSel),
+);
+await p
+	.screenshot({ path: process.env.SHOT ?? "/dev/null", type: "png" })
+	.catch(() => {});
 await p.fill('[data-testid="export-names"]', "{sett}");
 await noteIs(/did you mean 'set'/);
-ok("names: a wrong placeholder gets a hint", true, await p.textContent(noteSel));
+ok(
+	"names: a wrong placeholder gets a hint",
+	true,
+	await p.textContent(noteSel),
+);
 await p.fill('[data-testid="export-names"]', "{set}_{id}_{lang}");
 await noteIs(/^[^,/]+_[^,/]+\.png, /);
 await p.click(`${dialog} button.primary`);
 said = await notice(p);
 const zipPath = said.replace("Saved ", "");
-const entries = Object.keys(unzipSync(new Uint8Array(await p.evaluate((x) => [...window.fake.disk.get(x)], zipPath))));
-ok("names: the ZIP has them", entries[0] === example && entries.every((e) => !e.includes("/")), entries.slice(0, 3).join());
-await p.waitForFunction(() => new TextDecoder().decode(window.fake.disk.get("/home/me/cards/yoshida.json")).includes('"output_name": "{set}_{id}_{lang}"'));
+const entries = Object.keys(
+	unzipSync(
+		new Uint8Array(
+			await p.evaluate((x) => [...window.fake.disk.get(x)], zipPath),
+		),
+	),
+);
+ok(
+	"names: the ZIP has them",
+	entries[0] === example && entries.every((e) => !e.includes("/")),
+	entries.slice(0, 3).join(),
+);
+await p.waitForFunction(() =>
+	new TextDecoder()
+		.decode(window.fake.disk.get("/home/me/cards/yoshida.json"))
+		.includes('"output_name": "{set}_{id}_{lang}"'),
+);
 ok("names: kept in yoshida.json", true);
 await quick(p, "PNG");
 said = await notice(p);
-ok("names: the quick PNG follows the template", said.endsWith(`/${example}`), said);
+ok(
+	"names: the quick PNG follows the template",
+	said.endsWith(`/${example}`),
+	said,
+);
 await quick(p, "PDF");
 said = await notice(p);
-ok("names: and the quick PDF", said === `Saved /mnt/print/${example.split("_")[0]}.pdf`, said);
+ok(
+	"names: and the quick PDF",
+	said === `Saved /mnt/print/${example.split("_")[0]}.pdf`,
+	said,
+);
 await p.context().close();
 
 // ------------------------------------------------- the browser's dialogs
 const w = await open(() => {
 	window.asked = [];
 	window.showDirectoryPicker = async () =>
-		(await navigator.storage.getDirectory()).getDirectoryHandle("linked", { create: true });
+		(await navigator.storage.getDirectory()).getDirectoryHandle("linked", {
+			create: true,
+		});
 	window.showSaveFilePicker = async (o) => {
 		window.asked.push({ ...o, startIn: o.startIn?.name });
 		if (window.mode === "cancel") throw new DOMException("no", "AbortError");
-		if (window.mode === "refuse") throw new DOMException("no gesture", "SecurityError");
-		return (await navigator.storage.getDirectory()).getFileHandle(o.suggestedName, { create: true });
+		if (window.mode === "refuse")
+			throw new DOMException("no gesture", "SecurityError");
+		return (await navigator.storage.getDirectory()).getFileHandle(
+			o.suggestedName,
+			{ create: true },
+		);
 	};
 });
 await quick(w, "PNG");
 said = await notice(w);
 const first = await w.evaluate(() => window.asked[0]);
-ok("browser: the save dialog, and the name told", said === `Saved ${first.suggestedName}` && !first.startIn, said);
-ok("browser: written", (await w.evaluate(async (n) => (await (await (await navigator.storage.getDirectory()).getFileHandle(n)).getFile()).size, first.suggestedName)) > 1000);
+ok(
+	"browser: the save dialog, and the name told",
+	said === `Saved ${first.suggestedName}` && !first.startIn,
+	said,
+);
+ok(
+	"browser: written",
+	(await w.evaluate(
+		async (n) =>
+			(
+				await (
+					await (await navigator.storage.getDirectory()).getFileHandle(n)
+				).getFile()
+			).size,
+		first.suggestedName,
+	)) > 1000,
+);
 await quick(w, "PDF");
 await notice(w);
-ok("browser: the next dialog starts at the last file", (await w.evaluate(() => window.asked[1].startIn)) === first.suggestedName);
+ok(
+	"browser: the next dialog starts at the last file",
+	(await w.evaluate(() => window.asked[1].startIn)) === first.suggestedName,
+);
 await w.evaluate(() => (window.mode = "cancel"));
 await quick(w, "PNG");
 await w.waitForTimeout(400);
-ok("browser: cancelled, nothing happens", !(await w.$(".progress")) && !(await w.$('[data-testid="save-notice"]')));
+ok(
+	"browser: cancelled, nothing happens",
+	!(await w.$(".progress")) && !(await w.$('[data-testid="save-notice"]')),
+);
 await w.evaluate(() => (window.mode = "refuse"));
-const [refused] = await Promise.all([w.waitForEvent("download"), quick(w, "PNG")]);
+const [refused] = await Promise.all([
+	w.waitForEvent("download"),
+	quick(w, "PNG"),
+]);
 said = await notice(w);
-ok("browser: a refused dialog falls back to a download", said === `${refused.suggestedFilename()} went to this browser's downloads`, said);
+ok(
+	"browser: a refused dialog falls back to a download",
+	said === `${refused.suggestedFilename()} went to this browser's downloads`,
+	said,
+);
 await w.evaluate(() => (window.mode = ""));
 await menu(w, "Link to folder");
-await w.waitForFunction(() => /in sync/.test(document.querySelector('[data-testid="folder-chip"]')?.textContent ?? ""));
+await w.waitForFunction(() =>
+	/in sync/.test(
+		document.querySelector('[data-testid="folder-chip"]')?.textContent ?? "",
+	),
+);
 await quick(w, "PNG");
 await w.click('[data-testid="save-own"]');
 said = await notice(w);
-ok("browser: a linked project exports into its out folder", /^Saved linked\/out\/.+\.png$/.test(said), said);
+ok(
+	"browser: a linked project exports into its out folder",
+	/^Saved linked\/out\/.+\.png$/.test(said),
+	said,
+);
 await load(w);
 await quick(w, "PNG");
 said = await notice(w);
-ok("browser: remembered after a reload", /^Saved linked\/out\//.test(said), said);
+ok(
+	"browser: remembered after a reload",
+	/^Saved linked\/out\//.test(said),
+	said,
+);
 await w.context().close();
 
 // ------------------------------------------------------------ neither
 const d = await open(() => delete window.showSaveFilePicker);
 const [dl] = await Promise.all([d.waitForEvent("download"), quick(d, "PNG")]);
 said = await notice(d);
-ok("download: told that it went to the downloads", said === `${dl.suggestedFilename()} went to this browser's downloads`, said);
+ok(
+	"download: told that it went to the downloads",
+	said === `${dl.suggestedFilename()} went to this browser's downloads`,
+	said,
+);
 ok("download: the file", (await readFile(await dl.path())).length > 1000);
 
 // ------------------------------------------- a project called "a/b", and a switch
@@ -306,21 +480,95 @@ const n = await open(() => {
 await menu(n, "Rename…");
 await n.fill("[role=dialog] input", "Red/Blue: 2");
 await n.keyboard.press("Enter");
-await n.waitForFunction(() => document.querySelector(".project-btn")?.textContent.includes("Red/Blue: 2"));
+await n.waitForFunction(() =>
+	document.querySelector(".project-btn")?.textContent.includes("Red/Blue: 2"),
+);
 await quick(n, "ZIP");
 await notice(n);
-ok("a project's name makes no folders and no refused names", /^Red-Blue- 2-[^/:]+\.zip$/.test(await n.evaluate(() => window.name1)), await n.evaluate(() => window.name1));
-const before = await n.evaluate(() => window.calls.filter((c) => c === "write_export").length);
+ok(
+	"a project's name makes no folders and no refused names",
+	/^Red-Blue- 2-[^/:]+\.zip$/.test(await n.evaluate(() => window.name1)),
+	await n.evaluate(() => window.name1),
+);
+const before = await n.evaluate(
+	() => window.calls.filter((c) => c === "write_export").length,
+);
 await n.evaluate(() => (window.wait = true));
 await quick(n, "PNG");
 await n.waitForFunction(() => window.answer);
 await menu(n, "forge");
-await n.waitForFunction(() => /forge/.test(document.querySelector(".project-btn")?.textContent));
-await n.waitForFunction(() => /rendered in/.test(document.querySelector(".status")?.textContent ?? ""));
+await n.waitForFunction(() =>
+	/forge/.test(document.querySelector(".project-btn")?.textContent),
+);
+await n.waitForFunction(() =>
+	/rendered in/.test(document.querySelector(".status")?.textContent ?? ""),
+);
 await n.evaluate(() => window.answer());
-await n.waitForFunction(() => /another project was opened/.test(document.querySelector(".status")?.textContent ?? ""));
-ok("another project opened behind the dialog: nothing is exported", (await n.evaluate(() => window.calls.filter((c) => c === "write_export").length)) === before);
+await n.waitForFunction(() =>
+	/another project was opened/.test(
+		document.querySelector(".status")?.textContent ?? "",
+	),
+);
+ok(
+	"another project opened behind the dialog: nothing is exported",
+	(await n.evaluate(
+		() => window.calls.filter((c) => c === "write_export").length,
+	)) === before,
+);
 await n.context().close();
+
+// ----------------------------------------------- a set with names of its own
+const o = await open(() => {});
+const json = (v) => strToU8(JSON.stringify(v));
+const zip = zipSync({
+	"yoshida.json": json({
+		format: 1,
+		name: "own",
+		output_name: "{set}-{id}",
+		sets: [
+			{
+				design: "designs/d.design.json",
+				cards: "cards/a.cards.json",
+				output_name: "mine-{id}",
+			},
+			{ design: "designs/d.design.json", cards: "cards/b.cards.json" },
+		],
+	}),
+	"designs/d.design.json": json({
+		format: 1,
+		name: "D",
+		canvas: { width: 50, height: 70 },
+		layers: [],
+	}),
+	"cards/a.cards.json": json({
+		format: 1,
+		design: "designs/d.design.json",
+		cards: [{ id: "x" }],
+	}),
+	"cards/b.cards.json": json({
+		format: 1,
+		design: "designs/d.design.json",
+		cards: [{ id: "x" }],
+	}),
+});
+const picking = o.waitForEvent("filechooser");
+await menu(o, "Open project file");
+await (await picking).setFiles({
+	name: "own.yoshida",
+	mimeType: "application/zip",
+	buffer: Buffer.from(zip),
+});
+await o.waitForFunction(() =>
+	document.querySelector(".project-btn")?.textContent.includes("own"),
+);
+await o.click(exportButton);
+const own = await o.textContent('[data-testid="export-names-own"]');
+ok(
+	"a set with file names of its own is named in the dialog",
+	/^set1 has file names of its own/.test(own),
+	own,
+);
+await o.context().close();
 
 await b.close();
 console.log(failed ? `${failed} FAILED` : "all passed");

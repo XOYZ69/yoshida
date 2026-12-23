@@ -5919,6 +5919,7 @@
 		sample={exporter.sampleExport}
 		bind:useServer
 		template={project.outputName}
+		ownNames={project.ownNames}
 		names={exporter.fileNames}
 		onexport={exporter.exportWith}
 		onclose={exporter.closeExport}

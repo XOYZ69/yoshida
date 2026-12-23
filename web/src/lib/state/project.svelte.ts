@@ -54,6 +54,27 @@ export class Project {
 		const v = f && readManifest(textOf(f)).doc?.output_name;
 		return typeof v === "string" ? v : "";
 	});
+	/** The sets with a template of their own, which goes before the project's. */
+	ownNames = $derived.by(() => {
+		const f = this.files.get(MANIFEST);
+		const list = f && readManifest(textOf(f)).doc?.sets;
+		const own = (
+			Array.isArray(list) ? (list as Record<string, unknown>[]) : []
+		).filter((e) => typeof e?.output_name === "string");
+		return new Set(
+			(this.check?.project.sets ?? [])
+				.filter((s) =>
+					own.some((e) =>
+						e.name
+							? e.name === s.name
+							: e.cards
+								? e.cards === s.cards_file
+								: e.design === s.design,
+					),
+				)
+				.map((s) => s.name),
+		);
+	});
 	sets = $derived.by(() => this.check?.project.sets ?? []);
 	currentSet = $derived.by(
 		() =>
