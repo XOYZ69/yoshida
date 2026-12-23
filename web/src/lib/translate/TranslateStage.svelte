@@ -386,7 +386,8 @@ async function exportTable(d: "," | "\t") {
 	const ext = d === "," ? "csv" : "tsv";
 	const name = `${project.name || "project"}-${lang}.${ext}`;
 	const data = new TextEncoder().encode(writeTable(list, lang, d));
-	const dest = await saver.open(name, "export");
+	// Always asks: a table a translator filled in may lie there under that name.
+	const dest = await saver.open(name, "file");
 	if (!dest) return;
 	try {
 		const where = await dest.save(

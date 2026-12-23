@@ -43,7 +43,7 @@ import {
 	withCardSizes,
 } from "../exportPlan";
 import type { Ahead, CardRequest } from "../pool";
-import { type Destination, saver } from "../saveto/saver.svelte";
+import { type Destination, safeName, saver } from "../saveto/saver.svelte";
 import { setLabel } from "../settings/state.svelte";
 import type { ServerTelemetry } from "../telemetry/core";
 import { track } from "../telemetry/state.svelte";
@@ -183,7 +183,8 @@ export function createExporter(host: ExportHost) {
 			});
 			perCardMs = Date.now() - t0;
 			const where = r.bin.length
-				? await dest.save(file, r.bin, "image/png")
+				? // In a folder with its set's folder: other sets may have a card of that id.
+					await dest.save(file, r.bin, "image/png", named.names[0])
 				: "";
 			host.lastRender = { ...r, bin: new Uint8Array() };
 			const errs = errorCount(r.diagnostics);
@@ -219,7 +220,15 @@ export function createExporter(host: ExportHost) {
 		const dest = await saver.open(fileName, "export");
 		if (!dest) return;
 		if (onServer)
-			return exportOnServer("png", fileName, dest, lang, named.names);
+			return exportOnServer(
+				"png",
+				fileName,
+				dest,
+				set,
+				name,
+				lang,
+				named.names,
+			);
 		const clock = renderClock();
 		// Weights: rendering is nearly all of the time; the zip is stored, not compressed.
 		const run = new Run(`Exporting ${n} card${n === 1 ? "" : "s"} as a ZIP`, [
@@ -278,6 +287,12 @@ export function createExporter(host: ExportHost) {
 			run.step(1);
 			// Let the bar show the step before the (blocking) packing.
 			await new Promise((r) => setTimeout(r, 0));
+			if (stop) {
+				project.say("Export cancelled.");
+				return;
+			}
+			// From here on the file is written.
+			run.onCancel(null);
 			const bytes = zipSync(zip, { level: 0 });
 			run.step(2, formatBytes(bytes.length));
 			const where = await dest.save(fileName, bytes, "application/zip");
@@ -322,8 +337,10 @@ export function createExporter(host: ExportHost) {
 		if (!project.currentSet) return;
 		track("export", "pdf");
 		const lang = langOf(language);
+		const info = project.currentSet;
 		const set = project.setName;
-		const n = project.currentSet.cards.length;
+		const n = info.cards.length;
+		const bleed = hasBleed(host.doc?.canvas);
 		const named = await quickNames([{ set, ext: "pdf" }], lang);
 		if (!named) return;
 		const fileName = ownName(
@@ -333,7 +350,18 @@ export function createExporter(host: ExportHost) {
 		);
 		const dest = await saver.open(fileName, "export");
 		if (!dest) return;
-		if (onServer) return exportOnServer("pdf", fileName, dest, lang);
+		if (onServer)
+			return exportOnServer(
+				"pdf",
+				fileName,
+				dest,
+				info,
+				set,
+				lang,
+				undefined,
+				named.custom[0] ? named.names[0] : undefined,
+			);
+		host.busy = "Rendering PDF…";
 		await sampleIdle;
 		const clock = renderClock();
 		const run = new Run(
@@ -344,9 +372,7 @@ export function createExporter(host: ExportHost) {
 			],
 			"pages",
 		);
-		host.busy = "Rendering PDF…";
 		try {
-			const bleed = hasBleed(host.doc?.canvas);
 			run.step(0, `0 / ${n}`);
 			const per = inParallel(fullCardEstimate());
 			run.perUnit(per);
@@ -375,7 +401,12 @@ export function createExporter(host: ExportHost) {
 			);
 			run.step(1, formatBytes(r.bin.length));
 			const where = r.bin.length
-				? await dest.save(fileName, r.bin, "application/pdf")
+				? await dest.save(
+						fileName,
+						r.bin,
+						"application/pdf",
+						named.custom[0] ? named.names[0] : undefined,
+					)
 				: "";
 			const errs = errorCount(r.diagnostics);
 			project.say(
@@ -602,18 +633,21 @@ export function createExporter(host: ExportHost) {
 	/**
 	 * Renders the whole set on the yoshida server this editor is served from:
 	 * uploads the project, follows the server's progress, downloads the result.
+	 * The set is the one the export was asked for: another may be shown by the
+	 * time the save dialog is answered.
 	 */
 	async function exportOnServer(
 		format: "png" | "pdf",
 		fileName: string,
 		dest: Destination,
+		set: SetInfo,
+		name: string,
 		lang?: string,
 		/** The paths of a ZIP's files, with the language's folder. */
 		paths?: string[],
+		/** The file's path in a folder, when it is not just its name. */
+		path?: string,
 	) {
-		if (!project.currentSet) return dest.close();
-		const set = project.currentSet;
-		const name = project.setName;
 		const n = set.cards.length;
 		const clock = renderClock();
 		const what = format === "pdf" ? "PDF" : "ZIP";
@@ -630,7 +664,11 @@ export function createExporter(host: ExportHost) {
 			],
 		);
 		const ctl: { abort?: () => void } = {};
-		run.onCancel(() => ctl.abort?.());
+		let stop = false;
+		run.onCancel(() => {
+			stop = true;
+			ctl.abort?.();
+		});
 		host.busy = isDesktop() ? "Rendering…" : "Rendering on the server…";
 		try {
 			run.step(0);
@@ -649,8 +687,11 @@ export function createExporter(host: ExportHost) {
 				...(lang ? { lang } : {}),
 			});
 			if (!body) return;
+			const cancelled = () => project.say("Render cancelled.");
+			if (stop) return cancelled();
 			const t0 = Date.now();
 			const res = await postRender(run, body, n, [1, 2, 3], ctl);
+			if (stop) return cancelled();
 			if (res.status !== 200) {
 				const msg = await serverFailure(res);
 				project.say(msg);
@@ -670,11 +711,14 @@ export function createExporter(host: ExportHost) {
 					lang,
 				);
 				data = zipSync(files, { level: 0 });
+				if (stop) return cancelled();
 			}
+			run.onCancel(null);
 			const where = await dest.save(
 				fileName,
 				data,
 				format === "pdf" ? "application/pdf" : "application/zip",
+				path,
 			);
 			project.say(
 				`Rendered ${n} card(s) ${isDesktop() ? "with the built-in renderer" : "on the server"} in ${formatMs(took)}. ${where}.`,
@@ -1015,12 +1059,22 @@ export function createExporter(host: ExportHost) {
 		const fileName = plan.zip
 			? plan.fileName
 			: ownName(named, plan.fileName, plan.langs[0]);
+		// Where a file on its own goes in a folder. The default name of a card's
+		// file is just its id, so it goes into its set's folder.
+		const pathInFolder = plan.zip
+			? undefined
+			: named.custom[0] || plan.imageFormats.length
+				? named.names[0]
+				: plan.pdf && st.scope === "card"
+					? named.names[0].replace(/\.pdf$/, `/${safeName(fileName)}`)
+					: undefined;
 		// Cancelled: the dialog stays, to try again.
 		const dest = await saver.open(fileName, "export");
 		if (!dest) return;
 		exportSettings = st;
 		savePref(EXPORT_PREF, st);
 		closeExport();
+		host.busy = "Exporting…";
 		if (template !== (project.outputName ?? ""))
 			try {
 				await host.setOutputName(template);
@@ -1029,6 +1083,7 @@ export function createExporter(host: ExportHost) {
 					`Not exported: the file names could not be written into yoshida.json (${(e as Error).message}).`,
 				);
 				await dest.close();
+				host.busy = "";
 				return;
 			}
 		await sampleIdle;
@@ -1128,7 +1183,6 @@ export function createExporter(host: ExportHost) {
 		const cancelled = () => {
 			project.say("Export cancelled.");
 		};
-		host.busy = "Exporting…";
 		const out: Record<string, Uint8Array> = {};
 		const diagnostics: Diagnostic[] = [];
 		const t0 = Date.now();
@@ -1508,6 +1562,10 @@ export function createExporter(host: ExportHost) {
 			}
 			run.step(at.pack);
 			await new Promise((r) => setTimeout(r, 0));
+			// Pressed while the last sheet or PDF was made, or its answer came in.
+			if (stop) return cancelled();
+			// From here on the file is written.
+			run.onCancel(null);
 			const bytes = plan.zip ? zipSync(out, { level: 0 }) : out[names[0]];
 			run.step(at.pack + 1, formatBytes(bytes.length));
 			const ext = fileName.slice(fileName.lastIndexOf(".") + 1);
@@ -1515,7 +1573,7 @@ export function createExporter(host: ExportHost) {
 				fileName,
 				bytes,
 				mimeOf[ext] ?? "application/zip",
-				!plan.zip && named.custom[0] ? named.names[0] : undefined,
+				pathInFolder,
 			);
 			const errs = errorCount(problems);
 			project.say(
@@ -1541,6 +1599,23 @@ export function createExporter(host: ExportHost) {
 			host.busy = "";
 		}
 	}
+
+	/**
+	 * One export at a time: they share the builders of PDFs and sheets, and a
+	 * second click can come before anything shows that the first one runs.
+	 */
+	let exporting = false;
+	const alone =
+		<A extends unknown[]>(run: (...args: A) => Promise<void>) =>
+		async (...args: A) => {
+			if (exporting) return;
+			exporting = true;
+			try {
+				await run(...args);
+			} finally {
+				exporting = false;
+			}
+		};
 
 	/** Another project: what was measured belongs to the previous one. */
 	function reset() {
@@ -1580,14 +1655,14 @@ export function createExporter(host: ExportHost) {
 		get planSets() {
 			return planSets;
 		},
-		exportPng,
-		exportZip,
-		exportPdf,
+		exportPng: alone(exportPng),
+		exportZip: alone(exportZip),
+		exportPdf: alone(exportPdf),
 		checkAllCards,
 		openExport,
 		closeExport,
 		sampleExport,
-		exportWith,
+		exportWith: alone(exportWith),
 		fileNames,
 	};
 }

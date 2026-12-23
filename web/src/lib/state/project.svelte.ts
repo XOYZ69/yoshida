@@ -20,6 +20,8 @@ export class Project {
 	/** Id in this browser's storage; null for an unchanged example. */
 	id = $state<string | null>(null);
 	name = $state("");
+	/** Goes up when another project (or none) is shown; `id` also changes when an example is saved. */
+	opened = 0;
 	files = $state.raw<Files>(new Map());
 	/** The step of the work shown: the top bar's tabs. Kept across projects. */
 	stage = $state<Stage>("design");
@@ -125,6 +127,7 @@ export class Project {
 
 	/** Another project (or none, with no name and no files) is shown. */
 	reset(name = "", files: Files = new Map(), id: string | null = null) {
+		this.opened++;
 		this.name = name;
 		this.id = id;
 		this.files = files;

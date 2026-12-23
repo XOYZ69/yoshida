@@ -65,7 +65,7 @@ const dialog = '[role=dialog][aria-labelledby="export-title"]';
 const chooser = '[data-testid="save-chooser"]';
 
 // ------------------------------------------------------------ desktop app
-const p = await open(() => {
+const desktop = () => {
 	const disk = new Map();
 	const calls = [];
 	const next = { folder: undefined, file: undefined, gone: false };
@@ -114,7 +114,8 @@ const p = await open(() => {
 			return null;
 		},
 	};
-});
+};
+const p = await open(desktop);
 const set = (o) => p.evaluate((x) => Object.assign(window.fake.next, x), o);
 const last = (cmd) =>
 	p.evaluate(
@@ -226,7 +227,7 @@ await p.click('[data-testid="save-own"]');
 said = await notice(p);
 ok(
 	"linked: written into out",
-	/^Saved \/home\/me\/cards\/out\/.+\.png$/.test(said),
+	/^Saved \/home\/me\/cards\/out\/[^/]+\/[^/]+\.png$/.test(said),
 	said,
 );
 ok(
@@ -515,6 +516,24 @@ ok(
 		() => window.calls.filter((c) => c === "write_export").length,
 	)) === before,
 );
+// The same project saved for the first time behind the dialog is no other one.
+await n.evaluate(() => (window.answer = null));
+await quick(n, "PNG");
+await n.waitForFunction(() => window.answer);
+await menu(n, "Rename…");
+await n.fill("[role=dialog] input", "Forge two");
+await n.keyboard.press("Enter");
+await n.waitForSelector(".saved.saved");
+await n.waitForTimeout(800);
+await n.evaluate(() => window.answer());
+await notice(n);
+ok(
+	"the project got its id behind the dialog: exported",
+	(await n.evaluate(
+		() => window.calls.filter((c) => c === "write_export").length,
+	)) ===
+		before + 1,
+);
 await n.context().close();
 
 // ----------------------------------------------- a set with names of its own
@@ -569,6 +588,152 @@ ok(
 	own,
 );
 await o.context().close();
+
+// ------------------------- two sets with a card "x", and exports by the server
+const t = await open(desktop);
+const asked = [];
+await t.route("**/api/capabilities", (r) =>
+	r.fulfill({ json: { render: true, max_cards: 100 } }),
+);
+await t.route("**/api/render/progress*", (r) =>
+	r.fulfill({ json: { found: false } }),
+);
+await t.route("**/api/render", (r) => {
+	asked.push(r.request().postDataJSON().set);
+	return r.fulfill({
+		contentType: "application/zip",
+		body: Buffer.from(zipSync({ "x.png": strToU8("x") })),
+	});
+});
+const twoSets = zipSync({
+	"yoshida.json": json({
+		format: 1,
+		name: "two",
+		sets: [
+			{ name: "a", design: "d.design.json", cards: "a.cards.json" },
+			{ name: "b", design: "d.design.json", cards: "b.cards.json" },
+		],
+	}),
+	"d.design.json": json({
+		format: 1,
+		name: "D",
+		canvas: { width: 50, height: 70 },
+		layers: [],
+	}),
+	"a.cards.json": json({
+		format: 1,
+		design: "d.design.json",
+		cards: [{ id: "x" }],
+	}),
+	"b.cards.json": json({
+		format: 1,
+		design: "d.design.json",
+		cards: [{ id: "x" }],
+	}),
+});
+await load(t);
+const picks = t.waitForEvent("filechooser");
+await menu(t, "Open project file");
+await (await picks).setFiles({
+	name: "two.yoshida",
+	mimeType: "application/zip",
+	buffer: Buffer.from(twoSets),
+});
+await t.waitForFunction(() =>
+	document.querySelector(".project-btn")?.textContent.includes("two"),
+);
+const goSet = async (name) => {
+	const picker = "[data-testid=design-toolbar] [data-testid=set-picker]";
+	await t.click(picker);
+	await t.click(`.pop [role=option]:has(.name:text-is("${name}"))`);
+	await t.waitForSelector(`${picker} .id:text-is("${name}")`);
+	await t.waitForTimeout(300);
+};
+const written = () =>
+	t.evaluate(() =>
+		window.fake.calls
+			.filter((x) => x[0] === "write_export")
+			.map((x) => x[1]["x-path"] ?? x[1]["x-file"]),
+	);
+// Another set shown behind the save dialog: the one asked for is exported.
+await t.evaluate(() => {
+	const invoke = window.__TAURI_INTERNALS__.invoke;
+	window.__TAURI_INTERNALS__.invoke = async (cmd, ...rest) => {
+		if (cmd === "pick_export_file" && window.wait)
+			await new Promise((r) => (window.answer = r));
+		return invoke(cmd, ...rest);
+	};
+	window.wait = true;
+});
+await quick(t, "ZIP");
+await t.waitForFunction(() => window.answer);
+await goSet("b");
+await t.evaluate(() => {
+	window.wait = false;
+	window.answer();
+});
+await notice(t);
+ok(
+	"another set shown behind the dialog: the one asked for is exported",
+	asked.join() === "a" && /two-a\.zip$/.test((await written()).at(-1)),
+	`${asked} ${await written()}`,
+);
+// Cancel while the server's answer is read, after its last byte came.
+const done = (await written()).length;
+await t.click(exportButton);
+await t.waitForSelector(dialog);
+await t.waitForTimeout(600);
+await t.evaluate(() => {
+	const real = Blob.prototype.arrayBuffer;
+	Blob.prototype.arrayBuffer = async function () {
+		window.reading = true;
+		await new Promise((r) => (window.go = r));
+		Blob.prototype.arrayBuffer = real;
+		return real.call(this);
+	};
+});
+await t.click(`${dialog} button.primary:not([aria-disabled="true"])`);
+await t.waitForFunction(() => window.reading);
+await t.click('.progress button:has-text("Cancel")');
+await t.evaluate(() => window.go());
+await t.waitForFunction(() =>
+	/Export cancelled/.test(document.querySelector(".status")?.textContent ?? ""),
+);
+ok(
+	"cancelled at the very end: nothing is written",
+	(await written()).length === done,
+);
+// Linked, with a folder remembered: cards of one name in two sets.
+await menu(t, "Link to folder");
+await t.waitForFunction(() =>
+	/in sync/.test(
+		document.querySelector('[data-testid="folder-chip"]')?.textContent ?? "",
+	),
+);
+await quick(t, "PNG");
+await t.click('[data-testid="save-own"]');
+await notice(t);
+await goSet("a");
+await quick(t, "PNG");
+await notice(t);
+ok(
+	"cards of one name in two sets are two files",
+	(await written()).slice(-2).join() === "out/b/x.png,out/a/x.png",
+	(await written()).slice(-2).join(),
+);
+const once = (await written()).length;
+await clear(t);
+await t.evaluate(() => {
+	const png = [...document.querySelectorAll(".exports button")].find(
+		(x) => x.textContent.trim() === "PNG",
+	);
+	png.click();
+	png.click();
+});
+await notice(t);
+await t.waitForTimeout(500);
+ok("a double click exports once", (await written()).length === once + 1);
+await t.context().close();
 
 await b.close();
 console.log(failed ? `${failed} FAILED` : "all passed");

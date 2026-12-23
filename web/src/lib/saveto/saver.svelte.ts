@@ -76,6 +76,8 @@ export const safeName = (name: string) =>
 	name.replace(/[\u0000-\u001f/\\:*?"<>|]/g, "-").replace(/^[. ]+/, "") ||
 	"export";
 
+type OpenProject = { same: () => boolean; key: () => string };
+
 const fresh: ExportRecord = { place: null, last: null };
 
 class Saver {
@@ -97,6 +99,19 @@ class Saver {
 		return p ? (p.id ?? `name:${p.name}`) : "";
 	}
 
+	/**
+	 * The open project, to be found again after a dialog: `key` tells its key
+	 * then, also when the project got its id meanwhile (an example is saved
+	 * shortly after its first change).
+	 */
+	#open(): OpenProject {
+		const p = this.#host?.project;
+		const opened = p?.opened;
+		const first = this.#key();
+		const same = () => p?.opened === opened;
+		return { same, key: () => (same() ? this.#key() : first) };
+	}
+
 	/** The linked folder, when this window can write to it. */
 	#link(b: SaveBackend): FolderLink | null {
 		const l = this.#host?.link ?? null;
@@ -105,9 +120,9 @@ class Saver {
 
 	async refresh() {
 		this.record = fresh;
-		const key = this.#key();
-		const rec = await loadRecord(key);
-		if (this.#key() === key) this.record = rec;
+		const at = this.#open();
+		const rec = await loadRecord(at.key());
+		if (at.same()) this.record = rec;
 	}
 
 	/** Where the next export goes, for the export dialog. */
@@ -142,8 +157,8 @@ class Saver {
 		try {
 			const b = saveBackend();
 			if (!b) return this.#downloads();
-			const key = this.#key();
-			const rec = await loadRecord(key);
+			const at = this.#open();
+			const rec = await loadRecord(at.key());
 			const link = this.#link(b);
 			let target: Target | null;
 			let silent = false;
@@ -153,7 +168,7 @@ class Saver {
 				target ??= await this.#ask(
 					b,
 					link,
-					key,
+					at,
 					rec,
 					rec.place
 						? `${b.label(rec.place, link)} cannot be written to any more.`
@@ -161,21 +176,21 @@ class Saver {
 				);
 			} else
 				try {
-					target = await b.pickFile(name, rec.last, key);
+					target = await b.pickFile(name, rec.last, at.key());
 				} catch (e) {
 					if (b.id === "native") throw e;
 					// The browser refused the dialog (an embedded page, a click too long ago).
 					return this.#downloads();
 				}
 			// The app stays usable behind the system's dialog.
-			if (target && remember && this.#key() !== key) {
+			if (target && remember && !at.same()) {
 				await target.cancel?.();
 				this.#host?.project.say(
 					`${name} was not saved: another project was opened meanwhile.`,
 				);
 				return null;
 			}
-			return target && this.#into(target, b, remember ? key : "", silent);
+			return target && this.#into(target, b, remember ? at : null, silent);
 		} catch (e) {
 			this.#host?.project.say(
 				`Could not ask where to save ${name}: ${(e as Error).message ?? e}`,
@@ -200,7 +215,7 @@ class Saver {
 	#into(
 		target: Target,
 		b: SaveBackend,
-		key: string,
+		project: OpenProject | null,
 		silent: boolean,
 	): Destination {
 		let saved = false;
@@ -212,13 +227,14 @@ class Saver {
 						: data;
 				const at = await target.write(path ?? safeName(name), bytes, type);
 				saved = true;
-				if (key) {
+				if (project) {
+					const key = project.key();
 					const rec = {
 						...(await loadRecord(key)),
 						last: { ...at, at: Date.now() },
 					};
 					await saveRecord(key, rec);
-					if (this.#key() === key) this.record = rec;
+					if (project.same()) this.record = rec;
 				}
 				this.#tell({
 					name: at.where.split(/[\\/]/).pop() || name,
@@ -242,7 +258,7 @@ class Saver {
 	#ask(
 		b: SaveBackend,
 		link: FolderLink,
-		key: string,
+		project: OpenProject,
 		rec: ExportRecord,
 		note: string,
 		change = false,
@@ -271,10 +287,11 @@ class Saver {
 							const target = await b.openFolder(place, link);
 							if (!target)
 								return show(`${b.label(place, link)} cannot be written to.`);
+							const key = project.key();
 							const now = { ...(await loadRecord(key)) };
 							now.place = remember ? place : null;
 							await saveRecord(key, now);
-							if (this.#key() === key) this.record = now;
+							if (project.same()) this.record = now;
 							done(target);
 						} catch (e) {
 							show(
@@ -300,8 +317,8 @@ class Saver {
 		this.#opening = true;
 		this.notice = null;
 		try {
-			const key = this.#key();
-			await this.#ask(b, link, key, await loadRecord(key), "", true);
+			const at = this.#open();
+			await this.#ask(b, link, at, await loadRecord(at.key()), "", true);
 		} finally {
 			this.#opening = false;
 		}
