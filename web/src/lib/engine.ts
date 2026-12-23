@@ -608,6 +608,23 @@ export class Engine {
 		return this.call<SvgResult>({ op: "svg", args });
 	}
 
+	/**
+	 * Times the render of some cards of a set in the worker (nothing but the
+	 * times comes back): `times` per card with warm caches, `cold` the first
+	 * render of each, the largest bitmap and the engine's memory afterwards
+	 * (it never shrinks, so it is the most any request needed so far).
+	 */
+	measure(args: Omit<RenderArgs, "card">, cards: number[]) {
+		return this.call<{
+			times: number[];
+			cold: number[];
+			width: number;
+			height: number;
+			errors: number;
+			memory: number;
+		}>({ op: "measure", args, cards });
+	}
+
 	renderAll(
 		args: Omit<RenderArgs, "card">,
 		ids: string[],

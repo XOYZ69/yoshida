@@ -53,6 +53,7 @@ type Msg = { id: number } & (
 	| { op: "sheetFinish"; file?: SheetFile }
 	| { op: "svg"; args: object }
 	| { op: "renderAll"; args: object; ids: string[] }
+	| { op: "measure"; args: object; cards: number[] }
 	| { op: "checkCards"; set: string; date: string; now: string }
 	| { op: "scope"; set: string; path: string; component_preview?: object }
 	| {
@@ -333,6 +334,39 @@ async function handle(
 			return {
 				result: { files: out, diagnostics },
 				transfer: out.map((f) => f.png.buffer),
+			};
+		}
+		case "measure": {
+			// Renders cards only to time them: nothing is sent back but the
+			// times (each card twice; the first run fills caches such as fonts
+			// and decoded images, the second is what an export pays per card).
+			const times: number[] = [];
+			const cold: number[] = [];
+			let width = 0;
+			let height = 0;
+			let errors = 0;
+			for (const card of msg.cards) {
+				let t0 = performance.now();
+				let r = await render({ ...msg.args, card });
+				cold.push(performance.now() - t0);
+				t0 = performance.now();
+				r = await render({ ...msg.args, card });
+				times.push(performance.now() - t0);
+				width = Math.max(width, Number(r.json.width) || 0);
+				height = Math.max(height, Number(r.json.height) || 0);
+				errors += (r.json.diagnostics ?? []).filter(
+					(d) => (d as { severity?: string }).severity === "error",
+				).length;
+			}
+			return {
+				result: {
+					times,
+					cold,
+					width,
+					height,
+					errors,
+					memory: wasm?.memory.buffer.byteLength ?? 0,
+				},
 			};
 		}
 		case "checkCards":
