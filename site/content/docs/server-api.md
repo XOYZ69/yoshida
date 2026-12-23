@@ -67,7 +67,7 @@ Request body (JSON):
 
 Response:
 
-- **200** `application/zip` (stored, not compressed) with one `<set>/<card id>.png` per card (`.jpg`, `.webp` or `.svg` with those formats; the sheets with `"sheet"`; `manifest.json` with `"manifest": true`) and `Content-Disposition: attachment; filename="<set>.zip"`. With `"format": "pdf"`: `application/pdf`, `filename="<set>.pdf"`, one page per card (see [Command Line: PDF](@/docs/command-line.md#pdf)).
+- **200** `application/zip` (stored, not compressed) with one `<set>/<card id>.png` per card, or the names of the project's [`output_name`](@/docs/project-layout-and-manifest.md#file-names) (`.jpg`, `.webp` or `.svg` with those formats; the sheets with `"sheet"`; `manifest.json` with `"manifest": true`) and `Content-Disposition: attachment; filename="<set>.zip"`. With `"format": "pdf"`: `application/pdf`, `filename="<set>.pdf"`, one page per card (see [Command Line: PDF](@/docs/command-line.md#pdf)).
 - **422** `application/json` `{ "error": "the project has errors", "diagnostics": [...] }` when loading or rendering reported errors. No zip is produced. Diagnostics are described in [Diagnostics](@/docs/diagnostics.md#json-shape).
 
 Other statuses (all with `{ "error": "..." }`):

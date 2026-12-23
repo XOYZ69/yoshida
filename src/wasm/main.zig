@@ -53,6 +53,16 @@
 //!   holds a card is an error. The answers count the cards placed without
 //!   a slot ("cards") and the filled cells ("filled"); "full" is true when
 //!   every cell holds a card.
+//!   {"op":"names","files":[{"set":"name","card":0,"ext":"png"},{"set":"name","ext":"pdf"},
+//!   {"set":"name","ext":"png","sheet":2}],"output_name":"{set}_{id}","folder":true,"lang":"en"}:
+//!   {"names":[...],"custom":[true,...],"problem":null|{"message","hint"}}, the paths
+//!   of files below an output folder as `yoshida render` names them
+//!   (core/outname.zig). A file without "card" holds the whole set; "sheet"
+//!   is the number of a sheet when the set takes several. "output_name"
+//!   stands in for the project's ("" for the default names; sets keep their
+//!   own). With "folder", files in "lang" go into a folder of that name
+//!   unless the template has {lang}. "custom" is true for names from a
+//!   template. "problem" is a wrong template, or two files of one name.
 //!   {"op":"barcode","format":"ean13","text":"...","check":"auto","level":"medium","mode":"auto","ecc":23,"modules":false}:
 //!   the size, the encoded text and the problem (if any) of a barcode, for
 //!   the editor's info line; "modules" adds the grid as a string of 0 and 1.
@@ -489,6 +499,67 @@ fn stringsOp(arena: std.mem.Allocator, w: *std.Io.Writer, proj: *const y.project
     return 0;
 }
 
+/// {"op":"names"}: the paths of the files an export writes (see the top).
+fn namesOp(arena: std.mem.Allocator, w: *std.Io.Writer, base: *const y.project.Project, req: *const y.json.Node, lang: ?[]const u8) !i32 {
+    var proj = base.*;
+    var problem: ?y.outname.Problem = null;
+    if (req.get("output_name")) |n| if (n.data == .string) {
+        proj.output_name = null;
+        if (n.data.string.len > 0) {
+            problem = try y.outname.problem(arena, n.data.string, proj.sets);
+            if (problem == null) proj.output_name = n.data.string;
+        }
+    };
+    const folder = if (req.get("folder")) |f| f.data == .bool and f.data.bool else false;
+    const names: y.outname.Names = .{ .proj = &proj, .folder = if (folder) lang else null };
+    const files: []const y.json.Node = if (req.get("files")) |f| (if (f.data == .array) f.data.array else &.{}) else &.{};
+    var taken: y.outname.Taken = .{ .arena = arena };
+    const custom = try arena.alloc(bool, files.len);
+    try w.writeAll("{\"names\":[");
+    for (files, custom, 0..) |*f, *own, i| {
+        const set_name = if (f.get("set")) |s| (if (s.data == .string) s.data.string else "") else "";
+        const ext = if (f.get("ext")) |e| (if (e.data == .string) e.data.string else "png") else "png";
+        const set = proj.findSet(set_name) orelse {
+            w.end = 0;
+            try w.writeAll("{\"error\":\"unknown set\"}");
+            return 1;
+        };
+        own.* = names.template(set) != null;
+        var owner: y.outname.Taken.Owner = .{ .set = set.name };
+        const path = if (f.get("card") != null) blk: {
+            const index = cardOf(f);
+            if (index >= set.cards.len) {
+                w.end = 0;
+                try w.writeAll("{\"error\":\"unknown card\"}");
+                return 1;
+            }
+            owner.card = set.cards[index].id;
+            break :blk try names.card(arena, set, index, ext);
+        } else blk: {
+            const whole = try names.whole(arena, set);
+            const n: f64 = if (f.get("sheet")) |s| (if (s.data == .number) s.data.number else 0) else 0;
+            break :blk if (n >= 1) try std.fmt.allocPrint(arena, "{s}-{d}.{s}", .{ whole, n, ext }) else try std.fmt.allocPrint(arena, "{s}.{s}", .{ whole, ext });
+        };
+        if (try taken.claim(path, owner, own.*)) |other| if (problem == null) {
+            problem = try y.outname.clash(arena, path, other, owner);
+        };
+        if (i > 0) try w.writeByte(',');
+        try y.json.writeString(w, path);
+    }
+    try w.writeAll("],\"custom\":[");
+    for (custom, 0..) |c, i| try w.print("{s}{}", .{ if (i > 0) "," else "", c });
+    try w.writeAll("],\"problem\":");
+    if (problem) |p| {
+        try w.writeAll("{\"message\":");
+        try y.json.writeString(w, p.message);
+        try w.writeAll(",\"hint\":");
+        if (p.hint) |h| try y.json.writeString(w, h) else try w.writeAll("null");
+        try w.writeAll("}");
+    } else try w.writeAll("null");
+    try w.writeAll("}");
+    return 0;
+}
+
 fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
     var aw: std.Io.Writer.Allocating = .init(arena);
     const w = &aw.writer;
@@ -569,6 +640,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
     var proj = try loadProject(&diags);
     if (req_lang) |code| proj = try translatedProject(code, &diags, std.mem.eql(u8, op, "check"));
 
+    if (std.mem.eql(u8, op, "names")) return try namesOp(arena, w, &proj, &req, req_lang);
     if (std.mem.eql(u8, op, "strings")) return try stringsOp(arena, w, &proj, req_lang, &diags);
 
     if (std.mem.eql(u8, op, "check")) {
@@ -578,6 +650,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
             if (fs.vfs().read(try y.lang.stringsPath(arena, code)) == null) continue;
             _ = try translatedProject(code, &diags, false);
         };
+        try y.outname.check(arena, &diags, &proj);
         try w.writeAll("{\"diagnostics\":");
         try diags.writeJson(w);
         try w.writeAll(",\"project\":");

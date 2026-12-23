@@ -35,6 +35,11 @@
       "maximum": 14,
       "description": "Hours from UTC for render.date and render.time (default 0)."
     },
+    "output_name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The names of the written files, without the extension, as a template like \"{set}_{id}_{lang}\"; / makes folders. {project}, {set}, {set_title}, {design}, {id}, {n} (the card's number), {lang} and text, number, bool and enum params of the design. Default: {set}/{id}."
+    },
     "discover": {
       "type": "boolean",
       "description": "Find sets by file ending (default true). false: only the sets listed in sets are used."
@@ -69,6 +74,11 @@
             "type": "object",
             "description": "Replaces the default of a param of the design for this set: param name to value.",
             "additionalProperties": true
+          },
+          "output_name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Names the files of this set instead of the project's output_name."
           },
           "group": {
             "type": "string",

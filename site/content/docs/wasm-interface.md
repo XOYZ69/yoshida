@@ -35,6 +35,7 @@ Typical use: put the project files with `vfs_put`, call `request` with a UTF-8 J
   "path": "/layers/3/fill", "src": "kind == 'dare' ? c_dare : c_plain" }
 { "op": "look", "set": "name", "card": 0, "date": "2026-10-07" }
 { "op": "strings", "lang": "en" }
+{ "op": "names", "files": [{ "set": "name", "card": 0, "ext": "png" }] }
 ```
 
 ### `info`
@@ -170,6 +171,12 @@ Evaluates `src` in place of the field at `path` while the card is rendered witho
 ### `look`
 
 `{ "op": "look", "set", "card", "date", "now", "utc_offset" }` renders the card at scale 1 without preview placeholders and returns `{ "look": "<16 hex digits>", "diagnostics": [...] }`, a hash of its pixels: two renders with the same pixels have the same look. `look` is `""` when the card is not drawn. The review can store it in `qa.json` to tell a refactor that draws the same card from a real change.
+
+### `names`
+
+The paths of files below an output folder, as [`output_name`](@/docs/project-layout-and-manifest.md#file-names) and the default names give them. A file is `{ "set", "card", "ext" }` for a card, `{ "set", "ext" }` for a PDF or the only sheet of a set, and with `"sheet": 2` for one of several sheets. `"output_name"` stands in for the project's template (`""` for the default names; a set's own stays), and `"folder": true` puts files in `"lang"` into a folder of that name, like `--lang`.
+
+Returns `{ "names": ["forge_fire.png"], "custom": [true], "problem": null }`: `custom` says which names come from a template, and `problem` is `{ "message", "hint" }` for a wrong template or two files of one name.
 
 ### Languages
 

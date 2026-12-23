@@ -6,7 +6,8 @@
 //!   POST /api/render         {"files": {path: base64}, "set", "date", "now", "utc_offset", "lang",
 //!                            "format": "png"|"png16"|"jpg"|"webp"|"pdf"|"svg"}
 //!                            -> application/zip with <set>/<card id>.png (.jpg, .webp, .svg for those formats),
-//!                            application/pdf for "pdf", or 422 with diagnostics
+//!                            application/pdf for "pdf", or 422 with diagnostics; the project's "output_name"
+//!                            names the files when it has one
 //!                            "now" is a UTC instant (YYYY-MM-DDTHH:MM:SSZ) and "utc_offset" the hours (-14 to 14)
 //!                            that replace the project's; with neither "date" nor "now" the server's clock is used
 //!                            "lang" draws the cards in that language of the project's "languages" (the strings
@@ -718,6 +719,18 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
         }
         if (y.sheetplan.perSheet(sp) == 0) return jsonError(req, .bad_request, "a 1x1 sheet has no room for cards when its last slot is kept");
     }
+    // The files of the ZIP are named like those of `yoshida render`, by the
+    // project's "output_name" when it has one (core/outname.zig).
+    const names: y.outname.Names = .{ .proj = &proj };
+    const card_ext = if (want_svg) "svg" else image_format.extension();
+    if (!want_pdf and spec == null) {
+        var taken: y.outname.Taken = .{ .arena = arena };
+        for (set.cards, 0..) |card, ci| {
+            const name = try names.card(arena, set, ci, card_ext);
+            const owner: y.outname.Taken.Owner = .{ .set = set.name, .card = card.id };
+            if (try taken.claim(name, owner, names.template(set) != null)) |other| return jsonError(req, .bad_request, (try y.outname.clash(arena, name, other, owner)).message);
+        }
+    }
     if (progress) |p| {
         p.total.store(set.cards.len, .release);
         p.set(.rendering);
@@ -824,7 +837,7 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
     const mf: ?*y.manifest.Manifest = if (want_manifest) &manifest else null;
     const project_name = if (proj.name.len > 0) proj.name else set.name;
     if (spec) |sp| {
-        const made = sheetEntries(gpa, arena, set, .{ .spec = sp, .back = if (back_bmp) |*b| b else null, .reserved = reserved }, pngs, image_format, lossy, &entries, mf) catch |e| switch (e) {
+        const made = sheetEntries(gpa, arena, set, .{ .spec = sp, .file = try names.whole(arena, set), .back = if (back_bmp) |*b| b else null, .reserved = reserved }, pngs, image_format, lossy, &entries, mf) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.TooLarge => {
                 std.debug.print("render #{d}: the sheet is too large\n", .{req_n});
@@ -848,7 +861,7 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
     }
     for (set.cards, 0..) |card, ci| {
         if (pngs[ci].len == 0) continue;
-        const name = try std.fmt.allocPrint(arena, "{s}/{s}.{s}", .{ set.name, card.id, if (want_svg) "svg" else image_format.extension() });
+        const name = try names.card(arena, set, ci, card_ext);
         try entries.append(arena, .{ .name = name, .data = pngs[ci] });
         if (mf) |m| try m.addBytes(.{
             .path = name,
@@ -890,6 +903,8 @@ fn manifestJson(arena: Allocator, m: *const y.manifest.Manifest, project_name: [
 /// What goes on the sheets besides the cards.
 const SheetSource = struct {
     spec: y.sheetplan.Spec,
+    /// The sheets' name without number and extension; null: the set's.
+    file: ?[]const u8 = null,
     /// The back card of `last: "back"`.
     back: ?*const y.raster.Bitmap = null,
     /// The card of `last: "card:ID"`.
@@ -944,7 +959,7 @@ fn sheetEntries(gpa: Allocator, arena: Allocator, set: *const y.project.Set, src
             if (p.slot == .front) cards += 1;
         }
         const s = &(sheet orelse continue);
-        const name = try y.raster.Sheet.fileName(arena, set.name, n, many, format);
+        const name = try y.raster.Sheet.fileName(arena, src.file orelse set.name, n, many, format);
         const data = try sheetFile(gpa, arena, s, format, lossy);
         try entries.append(arena, .{ .name = name, .data = data });
         if (mf) |m| {

@@ -38,6 +38,7 @@ export const TOP_KEYS = [
 	"languages",
 	"utc_offset",
 	"discover",
+	"output_name",
 	"sets",
 ] as const;
 export const SET_KEYS = [
@@ -46,6 +47,7 @@ export const SET_KEYS = [
 	"design",
 	"cards",
 	"group",
+	"output_name",
 	"canvas",
 	"params",
 	"sheet",

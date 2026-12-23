@@ -65,7 +65,8 @@ function cliUsage() {
 		out.push(m[1]);
 	}
 	// The first line is "yoshida {s} (format {d})", filled in at run time.
-	return out.slice(1).join('\n').trim();
+	// The text is a format string: its braces are doubled.
+	return out.slice(1).join('\n').replace(/\{\{|\}\}/g, (m) => m[0]).trim();
 }
 
 /** `| 3002 | error | Unknown name |` rows of the diagnostics page. */

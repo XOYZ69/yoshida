@@ -38,6 +38,7 @@ Usage:
                             [--now YYYY-MM-DDTHH:MM:SSZ] [--utc-offset HOURS]
                             [--lang CODE] [--jobs N]
   yoshida render <project>  [--set NAME] [--card ID] [--out DIR] [--lang CODE]
+                            [--name TEMPLATE]
                             [--date YYYY-MM-DD] [--now YYYY-MM-DDTHH:MM:SSZ]
                             [--utc-offset HOURS] [--16bit] [--preview]
                             [--offline] [--pdf] [--crop-marks] [--svg]
@@ -56,6 +57,10 @@ check   loads every design and card file and evaluates every card
         changed since their approval or not reviewed are warnings.
         render ignores the review.
 render  writes <out>/<set>/<card id>.png (default out: <project>/out).
+        --name "{set}_{id}_{lang}" names the files instead (default: the
+        project's "output_name"); "/" makes folders. {project}, {set},
+        {set_title}, {design}, {id}, {n} (the card's number), {lang} and
+        params of the design. Two files of one name are an error.
         Images given as https:// URLs are downloaded (once per run);
         --offline turns that off. --pdf writes <out>/<set>.pdf instead,
         one page per card; --crop-marks adds a margin with crop marks
@@ -131,8 +136,9 @@ Exit status: 0 no errors, 1 errors were reported, 2 usage error.
   - `targets` ([lang_code, ...]): The languages the project is translated into, each once and not the source
   - `note` (string)
 - `utc_offset` (number): Hours from UTC for render.date and render.time (default 0).
+- `output_name` (string): The names of the written files, without the extension, as a template like "{set}_{id}_{lang}"; / makes folders. {project}, {set}, {set_title}, {design}, {id}, {n} (the card's number), {lang} and text, number, bool and enum params of the design. Default: {set}/{id}.
 - `discover` (boolean): Find sets by file ending (default true). false: only the sets listed in sets are used.
-- `sets` ([{ name, title, design, cards, canvas, params, group, sheet, back }, ...])
+- `sets` ([{ name, title, design, cards, canvas, params, output_name, group, sheet, back }, ...])
   - `name` (string)
   - `title` (string): A name for people, shown in the editor's set lists. name stays the identifier.
   - `design` (string, required)
@@ -144,6 +150,7 @@ Exit status: 0 no errors, 1 errors were reported, 2 usage error.
     - `dpi` (number)
     - `bleed` (number)
   - `params` (object): Replaces the default of a param of the design for this set: param name to value.
+  - `output_name` (string): Names the files of this set instead of the project's output_name.
   - `group` (string): Heading of the set in the editor's set picker. Default: the design name.
   - `sheet` ({ note, cols, rows, last }): The deck sheets of the set (yoshida render --sheet auto, the editor's sheet export): cards tiled left to right, top to bottom.
     - `note` (string)
@@ -744,6 +751,7 @@ Reported as `file:line:column: severity[code]: message`; `yoshida check --format
 - 1122 error: A language code in `languages` or a strings file is not valid or is listed twice, a strings file's `lang` does not match its name, or `--lang` names a language the project does not have (or the project has no `languages`); see Translation
 - 1123 warning: A string in a strings file matches no text of the project (unknown card file, card or layer, or a field that is not translated), or a target language has no strings file
 - 1124 hint: `check --lang`: a text has no string in that language, so it is drawn in the source language
+- 1125 warning: `output_name` in yoshida.json gives two cards the same file name, so they cannot be exported together; add `{id}`, `{n}` or `{set}`. See File names
 - 1201 error: File not found
 - 1202 error: CSV syntax error (also a missing header row, or a row with the wrong number of fields)
 - 1203 error: Path escapes the project root

@@ -42,6 +42,7 @@ type Msg = { id: number } & (
 	| { op: "remove"; path: string }
 	| { op: "check"; lang?: string }
 	| { op: "strings"; lang?: string }
+	| { op: "names"; args: object }
 	| { op: "memory" }
 	| { op: "render"; args: object }
 	| { op: "encode"; args: object; encodings: Encoding[] }
@@ -269,6 +270,8 @@ async function handle(
 					...(msg.lang ? { lang: msg.lang } : {}),
 				}).json,
 			};
+		case "names":
+			return { result: request({ op: "names", ...msg.args }).json };
 		case "memory":
 			// The engine's memory never shrinks: this is the most any request needed.
 			return { result: { bytes: wasm?.memory.buffer.byteLength ?? 0 } };

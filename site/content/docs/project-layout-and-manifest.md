@@ -57,6 +57,7 @@ Optional. Needed for CSV card data and for naming sets explicitly.
 | `sets` | no | Array of sets, below |
 | `discover` | no | `true` (default) finds sets by file ending, as listed under [Sets](#sets). `false` uses only the sets listed in `sets`: a card file or design that is not listed is not a set |
 | `utc_offset` | no | Hours from UTC for `render.date` and `render.time`: a number from -14 to 14, fractions allowed. Default `0`. See [Time zone](#time-zone) |
+| `output_name` | no | A template for the names of the written files, such as `"{set}_{id}_{lang}"`. Default: `{set}/{id}`. See [File names](#file-names) |
 | `languages` | no | `{ "source": "de", "targets": ["en"] }`: the languages the cards are made in, with the texts of each target in `lang/<code>.strings.json`. See [Translation](@/docs/translation.md) |
 
 | Set field | Required | Meaning |
@@ -68,12 +69,37 @@ Optional. Needed for CSV card data and for naming sets explicitly.
 | `canvas` | no | Replaces canvas fields of the design for this set only: any of `width`, `height`, `dpi`, `bleed` (plain numbers) and `background` (a color string). See [Set overrides](#set-overrides) |
 | `params` | no | Replaces param defaults of the design for this set only: an object of param name to value. See [Set overrides](#set-overrides) |
 | `group` | no | Heading of the set in the editor's **Design** picker. Default: the design's name, so the sets of one design sit together. Has no effect on rendering or output |
+| `output_name` | no | Names this set's files instead of the project's `output_name`. See [File names](#file-names) |
 | `sheet` | no | The set's deck sheets: `{ "cols": 10, "rows": 7, "last": "back" }`. See [Sheets and backs](#sheets-and-backs) |
 | `back` | no | The set's back card: `"SET"` (the first card of that set) or `"SET:ID"`. See [Sheets and backs](#sheets-and-backs) |
 
 With `"discover": false` rules 2 and 4 above are off, so a project with a manifest can keep spare designs and card files that are not rendered. A `discover` that is not `true` or `false` is error 1103.
 
 Unknown manifest fields are error 1101 with a "did you mean" hint. A path that leaves the project is 1203; a missing file is 1201.
+
+## File names
+
+`output_name` names the files a render or an export writes, without the extension. The project's applies to every set; a set's own replaces it, and [`--name`](@/docs/command-line.md#where-the-files-go) replaces both for one run. A `/` makes folders. Without a template a card is `<set>/<card id>` and a PDF or sheet is `<set>`.
+
+```json
+{ "format": 1, "output_name": "{set}_{id}_{lang}" }
+```
+
+| Placeholder | Stands for |
+| --- | --- |
+| `{project}` | The manifest's `name` |
+| `{set}`, `{set_title}` | The set's name; its `title`, or its name without one |
+| `{design}` | The design's name |
+| `{id}` | The card's id |
+| `{n}` | The card's number in the set from 1, padded with zeros to the same length (`01` to `12`) |
+| `{lang}` | The language the cards are drawn in; empty in a project without `languages` |
+| any other name | That param of the design: text, number, bool or enum |
+
+- An empty value takes the `_`, `-`, `.` or space before it along (or the one after it, at the start of a name): `{set}_{id}_{lang}` is `forge_fire` in a project without languages.
+- A PDF or a sheet holds many cards, so `{id}`, `{n}` and params are empty for it. A template without `{set}` or `{set_title}` leaves it the set's name. Sheets add `-1`, `-2` and so on when a set takes several.
+- Characters that file systems refuse (`/ \ : * ? " < > |`) become `-` in a value, a name Windows reserves (`con`, `nul`, `com1`) gets a `_`, and a name longer than 150 bytes is cut. A name never leaves the output folder: `..`, `\` and a leading `/` in the template are error 1103, like an unknown placeholder.
+- Two cards with the same name are an error before anything is written (upper and lower case count as the same); `yoshida check` warns about them [1125].
+- With `--lang`, files go into a folder named after the language, unless the template has `{lang}`.
 
 ## Set overrides
 

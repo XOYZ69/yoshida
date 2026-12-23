@@ -33,6 +33,7 @@ pub const pdf417 = @import("pdf417.zig");
 pub const pathdata = @import("pathdata.zig");
 pub const sheetplan = @import("sheetplan.zig");
 pub const manifest = @import("manifest.zig");
+pub const outname = @import("outname.zig");
 
 pub const version = @import("build_options").version;
 /// "dev" for a preview build from the dev branch, empty for a release build.

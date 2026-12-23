@@ -45,6 +45,7 @@ src/core/        the I/O-free core (module "yoshida")
   api.zig          JSON project summary and layer layout shared by WASM and server
   sheetplan.zig    which card goes into which cell of a sheet (reserved last cell)
   manifest.zig     the JSON list of written files (--manifest)
+  outname.zig      the names of the written files (output_name, --name)
   lang.zig         translation: the languages, strings files and a project drawn in a language
   limits.zig       the size limits and how a front end raises them
   symbol.zig       what every barcode encoder returns; barcode.zig picks one

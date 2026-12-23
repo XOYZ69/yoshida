@@ -221,6 +221,24 @@ export type StringsResult = {
 	diagnostics: Diagnostic[];
 };
 
+/** A file whose name the core gives (the `names` op): a card, or without `card` a whole set. */
+export type NamedFile = {
+	set: string;
+	card?: number;
+	ext: string;
+	/** Which of a set's several sheets, from 1. */
+	sheet?: number;
+};
+
+export type NamesResult = {
+	/** One path below the output folder per file. */
+	names: string[];
+	/** Which come from a template (`output_name`), not from the default names. */
+	custom: boolean[];
+	/** A wrong template, or two files of one name. */
+	problem: { message: string; hint: string | null } | null;
+};
+
 /** The file type of a sheet, with the quality (1 to 100) and the `#rrggbb` background of a JPEG or WebP. */
 export type SheetFile = {
 	format: "png" | "jpg" | "webp";
@@ -438,6 +456,23 @@ export class Engine {
 	 */
 	strings(lang?: string) {
 		return this.call<StringsResult>({ op: "strings", lang });
+	}
+
+	/**
+	 * The paths of exported files, as `yoshida render` names them.
+	 * `template` stands in for the project's `output_name` ("" for the
+	 * default names); files in `lang` go into a folder of that name unless
+	 * the template has {lang}.
+	 */
+	names(files: NamedFile[], template?: string, lang?: string) {
+		return this.call<NamesResult>({
+			op: "names",
+			args: {
+				files,
+				...(template === undefined ? {} : { output_name: template }),
+				...(lang ? { lang, folder: true } : {}),
+			},
+		});
 	}
 
 	/**

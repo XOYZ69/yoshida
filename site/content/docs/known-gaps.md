@@ -53,7 +53,6 @@ Not planned or implemented yet:
 - Mixed sizes and colors in text.
 - A strict mode for components, in which a component sees only its own params, constants and functions.
 - **Card merging in the files:** a card file that takes cards from another one (`"import": "cards/extra.cards.json"`, or `yoshida import`), with a rule for cards that have the same id. The editor can [import cards](@/docs/builder-data.md#import) into a set's card file, but the format has no such reference and the command line no import.
-- **Output templates:** naming the written files and folders (`"output": "{set}/{card.id}-{rarity}.png"`) instead of the fixed `<out>/<set>/<card id>.png`. Card ids are checked to be safe as file names for this reason, so a template would have to keep every part safe and unique, and report a clash as an error before anything is written.
 - Named time zones and month and day names in other languages.
 
 These are candidates for a later 1.x or 2 format. See [Limits and Versioning](@/docs/limits-and-versioning.md).

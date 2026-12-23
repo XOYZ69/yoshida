@@ -18,7 +18,8 @@ yoshida render <project>  [--set NAME] [--card ID] [--out DIR]
                           [--sheet COLSxROWS|auto] [--sheet-last none|blank|back|card:ID]
                           [--page a4|letter|...|WxH] [--gap MM] [--margin MM]
                           [--back SET[:ID]] [--duplex long|short]
-                          [--manifest FILE] [--format text|json] [--jobs N]
+                          [--name TEMPLATE] [--manifest FILE] [--format text|json]
+                          [--jobs N]
 yoshida fmt    <project or file>...  [--check]
 yoshida version
 ```
@@ -51,6 +52,7 @@ Renders cards to PNG files at `<out>/<set>/<card id>.png`, or to [JPEG or WebP f
 | `--set NAME`        | Render only this set. An unknown name lists the available sets and exits with status 2                                                                                                |
 | `--card ID`         | Render only the card with this id (the card's `id` in the card data, such as `road-trip`, not its title or index). Combine it with `--set` when several sets have a card with that id |
 | `--out DIR`         | Output folder. Default: `<project>/out`                                                                                                                                               |
+| `--name TEMPLATE`   | Names the files, without the extension, for example `"{set}_{id}_{lang}"`; `/` makes folders. Replaces every `output_name` in `yoshida.json`. A wrong template exits with status 2, two files of one name with status 1, both before anything is written. See [File names](@/docs/project-layout-and-manifest.md#file-names) |
 | `--lang CODE`       | Draw the cards in this language of the project's [`languages`](@/docs/translation.md): the strings of `lang/CODE.strings.json` replace the source texts, and the files go into `<out>/CODE/` |
 | `--date YYYY-MM-DD` | Pins the date when `--now` is not given: `render.date` is this date, `render.time` is `00:00:00`, and `render.now` is that date at `00:00:00Z`. The utc offset is not applied. Ignored when `--now` is given. Pass it to make a render reproducible |
 | `--now YYYY-MM-DDTHH:MM:SSZ` | The UTC instant of the render. `render.now` is this instant, and `render.date` and `render.time` are it shifted by the offset. Overrides `--date`. Default: the clock when the command starts. Pass it to make a render reproducible |
@@ -79,6 +81,8 @@ Renders cards to PNG files at `<out>/<set>/<card id>.png`, or to [JPEG or WebP f
 | `--format json`     | Print one JSON document (diagnostics, sets, written files, files with errors) instead of text                                                                                         |
 
 ### Where the files go
+
+The names below are the defaults; [`output_name` or `--name`](@/docs/project-layout-and-manifest.md#file-names) replaces them.
 
 The output folder is named after the **set**. For a JSON card file that is not listed in `yoshida.json`, the set name is the card file's name up to the first dot (`cards/boards.cards.json` is set `boards`; `deck.v2.cards.json` is set `deck`). The `name` field inside the card file does not change it. A set listed in the manifest uses its `name` there. See [Project Layout and Manifest](@/docs/project-layout-and-manifest.md#sets).
 
