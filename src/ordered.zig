@@ -39,6 +39,8 @@ pub fn Ordered(comptime Source: type) type {
         count: usize,
         limits: Limits,
         threads: []std.Thread = &.{},
+        /// What `threads` is the used part of.
+        thread_memory: []std.Thread = &.{},
         /// The worker of the asking thread, when there are no threads.
         own: ?Source.Worker = null,
         mutex: Io.Mutex = .init,
@@ -76,8 +78,8 @@ pub fn Ordered(comptime Source: type) type {
                 made += 1;
             }
             if (made == 0) return s.gpa.free(threads);
-            // Fewer than asked for: `deinit` frees what was allocated.
-            s.threads = s.gpa.realloc(threads, made) catch threads[0..made];
+            s.thread_memory = threads;
+            s.threads = threads[0..made];
         }
 
         pub fn deinit(s: *Self) void {
@@ -87,7 +89,7 @@ pub fn Ordered(comptime Source: type) type {
                 s.mutex.unlock(s.io);
                 s.room.broadcast(s.io);
                 for (s.threads) |t| t.join();
-                s.gpa.free(s.threads);
+                s.gpa.free(s.thread_memory);
             }
             for (s.slots) |*slot| if (slot.*) |*r| s.source.drop(r);
             s.gpa.free(s.slots);

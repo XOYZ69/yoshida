@@ -4507,7 +4507,8 @@ pub fn cardPixels(set: *const project.Set, index: usize, scale: f64) ?u64 {
     const max = limitF(limits.canvas_side);
     // Out of range (NaN too): nothing is drawn.
     if (!(w >= 0 and h >= 0 and w <= max and h <= max)) return 0;
-    return @intFromFloat(w * h);
+    // Without a limit on the canvas the product can be past a u64.
+    return std.math.lossyCast(u64, w * h);
 }
 
 /// Renders card `index` of `set`. Returns null when nothing could be drawn

@@ -104,7 +104,7 @@ fn latinALower(cp: u21) u21 {
 }
 
 /// Appends `m`, the mapping of code point `cp` whose source bytes are `bytes`.
-fn emit(arena: Allocator, list: *std.ArrayList(u8), bytes: []const u8, cp: u21, m: u21) Error!void {
+fn emit(arena: Allocator, list: *std.ArrayList(u8), bytes: []const u8, cp: u21, m: u21) Allocator.Error!void {
     if (m == cp) {
         try list.appendSlice(arena, bytes);
     } else {
@@ -122,6 +122,26 @@ fn caseMap(arena: Allocator, t: []const u8, upper_case: bool) Error![]const u8 {
         const bytes = t[i .. i + d.len];
         const m = if (!d.valid) d.cp else if (upper_case) toUpper(d.cp) else toLower(d.cp);
         try emit(arena, &list, bytes, d.cp, m);
+        i += d.len;
+    }
+    return list.items;
+}
+
+/// `t` for comparing file names as Windows and macOS do: without the
+/// difference between upper and lower case. The dotted capital and the
+/// dotless small i of Turkish stay letters of their own, as they do there.
+pub fn foldCase(arena: Allocator, t: []const u8) Allocator.Error![]const u8 {
+    var list: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < t.len) {
+        const d = decodeAt(t, i);
+        const m: u21 = if (!d.valid) d.cp else switch (d.cp) {
+            0x130, 0x131 => d.cp,
+            // The final sigma: the same capital as the other one.
+            0x3C2 => 0x3C3,
+            else => toLower(d.cp),
+        };
+        try emit(arena, &list, t[i .. i + d.len], d.cp, m);
         i += d.len;
     }
     return list.items;

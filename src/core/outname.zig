@@ -21,6 +21,7 @@ const value = @import("value.zig");
 const diag = @import("diag.zig");
 const project = @import("project.zig");
 const design = @import("design.zig");
+const text_fns = @import("builtins/text.zig");
 const Allocator = std.mem.Allocator;
 const Value = value.Value;
 
@@ -300,7 +301,7 @@ pub const Taken = struct {
         const e = try t.map.getOrPut(t.arena, path);
         if (e.found_existing) return e.value_ptr.*;
         e.value_ptr.* = owner;
-        const f = try t.folded.getOrPut(t.arena, try std.ascii.allocLowerString(t.arena, path));
+        const f = try t.folded.getOrPut(t.arena, try text_fns.foldCase(t.arena, path));
         if (f.found_existing) return if (loose or f.value_ptr.loose) f.value_ptr.owner else null;
         f.value_ptr.* = .{ .owner = owner, .loose = loose };
         return null;
@@ -486,6 +487,15 @@ test "two files of one name are found" {
     try testing.expectEqualStrings("3", (try t.claim("Mix/x.png", .{ .set = "s", .card = "4" }, true)).?.card.?);
     try testing.expectEqualStrings("3", (try t.claim("mix/x.png", .{ .set = "s", .card = "5" }, true)).?.card.?);
     try testing.expectEqualStrings("1", (try t.claim("a/x.PNG", .{ .set = "s", .card = "6" }, false)).?.card.?);
+    // Not only ASCII letters have a case.
+    try testing.expect((try t.claim("Äiti Жук Σ.png", .{ .set = "s", .card = "7" }, true)) == null);
+    try testing.expectEqualStrings("7", (try t.claim("äiti жук ς.png", .{ .set = "s", .card = "8" }, true)).?.card.?);
+    // Turkish: four letters, two of which are a pair.
+    try testing.expect((try t.claim("i.png", .{ .set = "s", .card = "9" }, true)) == null);
+    try testing.expect((try t.claim("\u{130}.png", .{ .set = "s", .card = "10" }, true)) == null);
+    try testing.expect((try t.claim("\u{131}.png", .{ .set = "s", .card = "11" }, true)) == null);
+    // A name that is not UTF-8 is compared as it is.
+    try testing.expect((try t.claim("\xff.png", .{ .set = "s", .card = "12" }, true)) == null);
     var mem = project.MemFs.init(testing.allocator);
     defer mem.deinit();
     var diags = diag.List.init(a);
