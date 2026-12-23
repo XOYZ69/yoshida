@@ -1,0 +1,199 @@
+// Backups and snapshots (src/lib/backup/): which snapshots are dropped for
+// the bounds (per project, total bytes with shared files counted once, the
+// new one never), content keys, what a restore changes, and backup files:
+// the project with its browser-only data in .yoshida/editor/ read back by
+// "Open project file", and a backup of many projects.
+//
+//   node --experimental-strip-types tests/backup.mjs
+import { unzipSync } from "fflate";
+import {
+	backupName,
+	backupZip,
+	browserDataFiles,
+	projectsInZip,
+	projectsZip,
+	readBrowserData,
+	uniqueNames,
+} from "../src/lib/backup/archive.ts";
+import {
+	contentKey,
+	prunePlan,
+	restoreDiff,
+	sameFiles,
+	storedBytes,
+} from "../src/lib/backup/snapshots.ts";
+import { filesFromZip, projectZip } from "../src/lib/project.ts";
+
+let failed = 0;
+const ok = (name, cond, extra = "") => {
+	if (!cond) failed++;
+	console.log(`${cond ? "PASS" : "FAIL"} ${name} ${extra}`);
+};
+const eq = (name, got, want) =>
+	ok(
+		name,
+		JSON.stringify(got) === JSON.stringify(want),
+		JSON.stringify(got) === JSON.stringify(want)
+			? ""
+			: `got ${JSON.stringify(got)} want ${JSON.stringify(want)}`,
+	);
+const enc = (s) => new TextEncoder().encode(s);
+
+// ------------------------------------------------------------ bounds
+
+{
+	const snap = (id, project, at, files) => ({ id, project, at, files });
+	const big = ["img.png", "h-img", 100];
+	const list = [
+		snap("a1", "A", 1, [big, ["d.json", "h1", 10]]),
+		snap("a2", "A", 2, [big, ["d.json", "h2", 10]]),
+		snap("a3", "A", 3, [big, ["d.json", "h3", 10]]),
+		snap("b1", "B", 4, [["x", "hx", 50]]),
+	];
+	eq("stored bytes count a shared file once", storedBytes(list), 100 + 30 + 50);
+	eq("per project: the oldest go", prunePlan(list, "", 2).sort(), ["a1"]);
+	eq("under both bounds: nothing goes", prunePlan(list, "", 20, 1000), []);
+	eq(
+		"bytes: oldest of all first, until under",
+		prunePlan(list, "", 20, 165).sort(),
+		["a1", "a2"],
+	);
+	eq("the new one is never dropped", prunePlan(list, "b1", 20, 10).sort(), [
+		"a1",
+		"a2",
+		"a3",
+	]);
+	ok("same files", sameFiles(list[0].files, [["d.json", "h1", 10], big]));
+	ok("not the same files", !sameFiles(list[0].files, list[1].files));
+}
+
+// ------------------------------------------------------------ content keys and restore
+
+{
+	const a = await contentKey(enc("hello"));
+	ok(
+		"content key: SHA-256 with the length",
+		/^s256:[0-9a-f]{64}:5$/.test(a),
+		a,
+	);
+	ok(
+		"content key: same bytes, same key",
+		a === (await contentKey(enc("hello"))),
+	);
+	ok(
+		"content key: other bytes, other key",
+		a !== (await contentKey(enc("hellp"))),
+	);
+	const from = new Map([
+		["a", enc("1")],
+		["b", enc("2")],
+		["c", enc("3")],
+	]);
+	const to = new Map([
+		["a", enc("1")],
+		["b", enc("two")],
+		["d", enc("4")],
+	]);
+	eq("restore: changed, added back, deleted", restoreDiff(from, to), {
+		changed: ["b"],
+		added: ["d"],
+		removed: ["c"],
+	});
+}
+
+// ------------------------------------------------------------ backup files
+
+{
+	const files = new Map([
+		["yoshida.json", enc('{"format": 1}\n')],
+		["qa.json", enc('{"format": 2, "cards": {}}\n')],
+		["assets/a.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])],
+	]);
+	const browser = {
+		pins: { heroes: ["h1", "h2"] },
+		pictures: [
+			{
+				hash: "abc",
+				set: "heroes",
+				id: "h1",
+				values: { name: "Ann" },
+				print: "p",
+				width: 2,
+				height: 3,
+				scale: 0.5,
+				at: 5,
+				type: "image/webp",
+				bytes: new Uint8Array([1, 2, 3, 4]),
+			},
+		],
+	};
+	const zip = backupZip("My Game", files, browser);
+	const names = Object.keys(unzipSync(zip)).sort();
+	eq("backup: one folder with the files and the editor data", names, [
+		"my-game/.yoshida/editor/approved/1.webp",
+		"my-game/.yoshida/editor/backup.json",
+		"my-game/assets/a.png",
+		"my-game/qa.json",
+		"my-game/yoshida.json",
+	]);
+	const back = filesFromZip(zip);
+	eq("open: the project files only", [...back.files.keys()].sort(), [
+		"assets/a.png",
+		"qa.json",
+		"yoshida.json",
+	]);
+	eq("open: name from the folder", back.name, "my-game");
+	const data = readBrowserData(back.editor);
+	eq("open: pins back", data?.pins, browser.pins);
+	eq(
+		"open: picture back",
+		[data?.pictures[0].hash, [...(data?.pictures[0].bytes ?? [])]],
+		["abc", [1, 2, 3, 4]],
+	);
+	eq("open: picture fields", data?.pictures[0].values, { name: "Ann" });
+	eq(
+		"a plain project file has no editor data",
+		readBrowserData(filesFromZip(projectZip("x", files)).editor),
+		null,
+	);
+	eq(
+		"without browser data: the same as a project file",
+		Object.keys(unzipSync(backupZip("x", files, null))).sort(),
+		Object.keys(unzipSync(projectZip("x", files))).sort(),
+	);
+	eq(
+		"editor data files",
+		[...browserDataFiles({ pins: {}, pictures: [] }).keys()],
+		["backup.json"],
+	);
+
+	const many = projectsZip([
+		{ name: "Game", data: zip, updated: 0 },
+		{ name: "game", data: projectZip("game", files), updated: 0 },
+	]);
+	const inner = projectsInZip(many);
+	eq(
+		"many: names from the index",
+		inner?.map((p) => p.name),
+		["Game", "game"],
+	);
+	eq(
+		"many: each a project file",
+		inner?.map((p) => filesFromZip(p.data).files.size),
+		[3, 3],
+	);
+	eq("a single project is not many", projectsInZip(zip), null);
+	eq("unique names", uniqueNames(["A b", "a-b", "c"]), [
+		"a-b.yoshida",
+		"a-b-2.yoshida",
+		"c.yoshida",
+	]);
+	eq(
+		"backup name",
+		backupName("My Game", new Date(2026, 11, 3)),
+		"my-game-backup-2026-12-03.yoshida",
+	);
+}
+
+console.log(failed ? `\n${failed} failed` : "\nall passed");
+process.exit(failed ? 1 : 0);

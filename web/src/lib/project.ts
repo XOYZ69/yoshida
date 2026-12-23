@@ -529,13 +529,19 @@ export function projectZip(name: string, files: Files): Uint8Array {
 	return zipSync(out, { level: 6 });
 }
 
+/** Where a backup keeps what only the browser had (lib/backup/archive.ts), inside the project folder. */
+export const EDITOR_DATA_DIR = ".yoshida/editor/";
+
 /**
  * Files of a project file (`.yoshida`, or a plain zip from older exports).
  * A single top folder (as projectZip writes) is removed and becomes the name.
+ * `editor`: the files under `.yoshida/editor/` (a backup's browser data),
+ * by their path below it; they are not project files.
  */
 export function filesFromZip(data: Uint8Array): {
 	name: string | null;
 	files: Files;
+	editor: Files;
 } {
 	const all = unzipSync(data);
 	const paths = Object.keys(all).filter(
@@ -550,12 +556,18 @@ export function filesFromZip(data: Uint8Array): {
 			? first.length + 1
 			: 0;
 	const files: Files = new Map();
+	const editor: Files = new Map();
 	for (const p of paths) {
 		const rel = p.slice(strip);
-		if (rel.split("/").some((x) => skipDirs.has(x) || x === "..")) continue;
+		if (rel.split("/").includes("..")) continue;
+		if (rel.startsWith(EDITOR_DATA_DIR)) {
+			editor.set(rel.slice(EDITOR_DATA_DIR.length), all[p]);
+			continue;
+		}
+		if (rel.split("/").some((x) => skipDirs.has(x))) continue;
 		files.set(rel, all[p]);
 	}
-	return { name: strip ? first : null, files };
+	return { name: strip ? first : null, files, editor };
 }
 
 // ---------------------------------------------------------------- manifest settings

@@ -195,3 +195,26 @@ export async function forgetPictures(project: string): Promise<void> {
 		// Nothing kept.
 	}
 }
+
+/** Every picture kept for a project (for a backup), under any of its keys. */
+export async function listPictures(
+	projects: readonly string[],
+): Promise<ApprovedPicture[]> {
+	const out: ApprovedPicture[] = [];
+	try {
+		const db = await open();
+		const s = db.transaction(STORE, "readonly").objectStore(STORE);
+		const seen = new Set<string>();
+		for (const project of projects)
+			for (const p of (await done(
+				s.index("project").getAll(project),
+			)) as ApprovedPicture[])
+				if (!seen.has(p.hash)) {
+					seen.add(p.hash);
+					out.push(p);
+				}
+	} catch {
+		// None kept.
+	}
+	return out;
+}
