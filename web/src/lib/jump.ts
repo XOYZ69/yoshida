@@ -122,7 +122,7 @@ export type JumpSource = {
 	/** The layers of the design shown. */
 	layers: readonly { id: string; type?: string }[];
 	files: readonly string[];
-	commands: readonly { id: string; label: string; keywords?: string }[];
+	commands: readonly { id: string; label: string; detail?: string; keywords?: string }[];
 };
 
 // A card's own name, when it has one, is shown and matched beside its id.
