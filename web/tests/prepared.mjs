@@ -1,18 +1,20 @@
 // Checks what the render workers rely on, through the core (yoshida.wasm)
 // without a browser: a PDF or sheet put together from cards drawn by another
 // instance has the same bytes as one drawn in one go, and pictures known by
-// name only are asked for and give the same picture.
+// name only are asked for and give the same picture. A card check in parts
+// finds what one of the whole set finds (in a project of your own, too).
 //
-//   node tests/prepared.mjs [path/to/yoshida.wasm]
+//   node --experimental-strip-types tests/prepared.mjs [path/to/yoshida.wasm] [project folder]
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { joinDiagnostics } from "../src/lib/diagnostics.ts";
 
 const wasmPath =
 	process.argv[2] ??
 	fileURLToPath(new URL("../public/yoshida.wasm", import.meta.url));
 const module = new WebAssembly.Module(readFileSync(wasmPath));
-const root = fileURLToPath(new URL("../../examples/", import.meta.url));
+const examples = fileURLToPath(new URL("../../examples/", import.meta.url));
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
@@ -25,7 +27,7 @@ const same = (a, b) =>
 	a.length > 0 && a.length === b.length && a.every((v, i) => v === b[i]);
 
 const isPicture = (p) => /\.(png|svg)$/.test(p);
-const files = (example) =>
+const files = (example, root = examples) =>
 	readdirSync(join(root, example), { recursive: true, withFileTypes: true })
 		.filter((e) => e.isFile())
 		.map((e) => {
@@ -204,6 +206,58 @@ for (const [example, set, cards, scale] of [
 		).rc === 1,
 	);
 }
+
+/** Every set of a project checked whole, and in parts of `size` by instances that take turns. */
+function sameChecks(name, list, size) {
+	const one = open(list);
+	const others = [open(list, true), open(list, true)];
+	const sets = one.call({ op: "check" }).json.project.sets;
+	let differ = 0;
+	let found = 0;
+	let turn = 0;
+	for (const s of sets) {
+		const whole = one.call({ op: "check_cards", set: s.name, ...clock });
+		const parts = [];
+		for (let from = 0; from === 0 || from < s.cards.length; from += size) {
+			const to = from + size < s.cards.length ? { to: from + size } : {};
+			const at = others[turn++ % 2];
+			const req = { op: "check_cards", set: s.name, ...clock, from, ...to };
+			let r = at.call(req);
+			while (r.json.missing_files?.length) {
+				for (const p of r.json.missing_files)
+					at.put(p, list.find(([q]) => q === p)[1], at.x.vfs_fill);
+				r = at.call(req);
+			}
+			at.x.trim(2 ** 26);
+			parts.push(r.json.diagnostics);
+		}
+		found += whole.json.diagnostics.filter((d) => d.card).length;
+		if (
+			JSON.stringify(joinDiagnostics(parts)) !==
+			JSON.stringify(whole.json.diagnostics)
+		)
+			differ++;
+	}
+	ok(
+		`${name}: a card check in parts finds the same`,
+		differ === 0,
+		`${sets.length} sets, ${found} problems of cards`,
+	);
+	return found;
+}
+const forge = files("forge");
+sameChecks("forge", forge, 1);
+sameChecks("cocktails", files("cocktails"), 2);
+ok(
+	"also with pictures missing",
+	sameChecks(
+		"forge without pictures",
+		forge.filter(([p]) => !isPicture(p)),
+		2,
+	) > 0,
+);
+if (process.argv[3])
+	sameChecks(process.argv[3], files("", process.argv[3]), 16);
 
 console.log(failed ? `${failed} check(s) failed` : "all checks passed");
 process.exit(failed ? 1 : 0);
