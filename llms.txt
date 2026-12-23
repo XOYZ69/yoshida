@@ -13,6 +13,7 @@ To write or change yoshida files, read the reference first: it is one page with 
 - [defs.schema.json](https://github.com/XOYZ69/yoshida/blob/master/schema/defs.schema.json): JSON Schema of shared params and constants
 - [yoshida.schema.json](https://github.com/XOYZ69/yoshida/blob/master/schema/yoshida.schema.json): JSON Schema of the project manifest
 - [qa.schema.json](https://github.com/XOYZ69/yoshida/blob/master/schema/qa.schema.json): JSON Schema of the card review file
+- [strings.schema.json](https://github.com/XOYZ69/yoshida/blob/master/schema/strings.schema.json): JSON Schema of a language's strings file
 
 ## Docs: Start
 
@@ -60,6 +61,7 @@ To write or change yoshida files, read the reference first: it is one page with 
 - [List lookup](https://yoshida.xoyz.dev/docs/expressions-list-lookup/): Read list params by key instead of by position.
 - [Constants and functions](https://yoshida.xoyz.dev/docs/expressions-constants-and-functions/): Name a value or formula once and reuse it in every layer.
 - [Card Data](https://yoshida.xoyz.dev/docs/card-data/): The table of values that fills a design, as JSON or CSV.
+- [Translation](https://yoshida.xoyz.dev/docs/translation/): Make the same cards in several languages: languages in yoshida.json, one strings file per language, render --lang.
 - [Rendering Model](https://yoshida.xoyz.dev/docs/rendering-model/): How a card becomes pixels, step by step.
 - [Diagnostics](https://yoshida.xoyz.dev/docs/diagnostics/): How problems are reported, and every error code with its fix.
 - [Formatting and Schemas](https://yoshida.xoyz.dev/docs/formatting-and-schemas/): How every tool writes JSON, and the JSON Schemas for editors.

@@ -3,6 +3,7 @@
 //   node --experimental-strip-types tests/qa.mjs
 import {
 	cardHash,
+	qaKey,
 	contentHash,
 	designFingerprint,
 	hashText,
@@ -137,6 +138,14 @@ ok("removing the mark drops the look", !parseQa(writeQa(withMark(looked, "k", "1
 
 const t = tally(["approved", "stale", "stale", "unreviewed"]);
 ok("tally counts", t.approved === 1 && t.stale === 2 && t.unreviewed === 1 && t["needs-changes"] === 0);
+
+// Languages: each language is its own review.
+ok("no language, the hash it always had", cardHash(card, inputs, undefined) === h);
+ok("a language changes the hash", cardHash(card, inputs, "en") !== h);
+ok("two languages, two hashes", cardHash(card, inputs, "en") !== cardHash(card, inputs, "fr"));
+ok("same language, same hash", cardHash(card, inputs, "en") === cardHash({ id: "1", values: { n: 2, title: "Hi" } }, inputs, "en"));
+ok("qa key of the source is the set key", qaKey("cards/a.cards.json", "de", "de") === "cards/a.cards.json" && qaKey("cards/a.cards.json") === "cards/a.cards.json");
+ok("qa key of a target", qaKey("cards/a.cards.json", "en", "de") === "cards/a.cards.json#en");
 
 if (failed) {
 	console.log(`${failed} FAILED`);

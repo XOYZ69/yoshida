@@ -408,7 +408,7 @@ pub fn apply(arena: Allocator, diags: *diag.List, vfs: project.Vfs, proj: *const
         var cards: ?[]project.Card = null;
         for (entries) |*e| {
             if (e.kind != .card or e.set != si) continue;
-            const hit = if (strings) |*s| lookupCard(s, e, &set.cards[e.index]) else null;
+            const hit = if (strings) |*s| lookupCard(s, e) else null;
             if (hit) |n| {
                 try used.put(arena, @intFromPtr(n), {});
                 if (cards == null) cards = try arena.dupe(project.Card, set.cards);
@@ -431,9 +431,8 @@ pub fn apply(arena: Allocator, diags: *diag.List, vfs: project.Vfs, proj: *const
         for (entries) |*e| {
             if (e.kind != .design or e.set != si) continue;
             const l = &d.layers[e.index];
-            const hit = if (strings) |*s| (if (s.designs) |dn| (if (dn.get(e.file)) |fnode| fnode.get(e.key) else null) else null) else null;
+            const hit = if (strings) |*s| lookupDesign(s, e) else null;
             if (hit) |n| {
-                if (n.data != .string) continue;
                 try used.put(arena, @intFromPtr(n), {});
                 const t = (try compileText(arena, diags, &strings.?, d, l, n)) orelse continue;
                 if (texts == null) {
@@ -467,10 +466,11 @@ fn collectAll(arena: Allocator, proj: *const project.Project) Allocator.Error![]
 
 /// The string node of a card text: by its key, or for a list item by
 /// `param.<key>.field` (the item's key in the source language).
-fn lookupCard(s: *const Strings, e: *const Entry, card: *const project.Card) ?*const Node {
+fn lookupCard(s: *const Strings, e: *const Entry) ?*const Node {
     const cn = s.cards orelse return null;
     const fnode = cn.get(e.file) orelse return null;
-    const idn = fnode.get(card.id) orelse return null;
+    const idn = fnode.get(e.card.?) orelse return null;
+    if (idn.data != .object) return null;
     if (idn.get(e.key)) |n| return if (n.data == .string) n else null;
     // A list item by its key: `param.<key>.field`.
     const key = e.item_key orelse return null;
@@ -483,6 +483,22 @@ fn lookupCard(s: *const Strings, e: *const Entry, card: *const project.Card) ?*c
         if (std.mem.eql(u8, k[dot + 1 .. dot + 1 + key.len], key) and f.value.data == .string) return &f.value;
     }
     return null;
+}
+
+fn lookupDesign(s: *const Strings, e: *const Entry) ?*const Node {
+    const dn = s.designs orelse return null;
+    const fnode = dn.get(e.file) orelse return null;
+    const n = fnode.get(e.key) orelse return null;
+    return if (n.data == .string) n else null;
+}
+
+/// The string of `e` in `s`, if the strings file has one.
+pub fn lookup(s: *const Strings, e: *const Entry) ?[]const u8 {
+    const n = switch (e.kind) {
+        .card => lookupCard(s, e),
+        .design => lookupDesign(s, e),
+    } orelse return null;
+    return n.data.string;
 }
 
 fn putCardText(arena: Allocator, card: *project.Card, d: *const Design, e: *const Entry, text: []const u8) Allocator.Error!void {
@@ -546,9 +562,13 @@ fn missingHint(arena: Allocator, diags: *diag.List, vfs: project.Vfs, e: *const 
     else
         try diags.fmt("no '{s}' string for '{s}': the source text is drawn", .{ code, e.key });
     const hint = try std.fmt.allocPrint(arena, "add it to {s} under \"{s}\"", .{ try stringsPath(arena, code), e.file });
+    var d: diag.Diagnostic = .{ .severity = .hint, .code = 1124, .file = e.at_file, .path = e.at_path, .message = msg, .hint = hint, .card = e.card };
     if (vfs.read(e.at_file)) |text| {
-        try diags.at(.hint, 1124, .{ .file = e.at_file, .text = text }, e.at_pos, e.at_path, msg, hint);
-    } else try diags.add(.{ .severity = .hint, .code = 1124, .file = e.at_file, .path = e.at_path, .message = msg, .hint = hint, .card = e.card });
+        const lc = json.lineCol(text, e.at_pos);
+        d.line = lc.line;
+        d.col = lc.col;
+    }
+    try diags.add(d);
 }
 
 /// Strings that no text of the project used [1123].

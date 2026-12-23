@@ -36,6 +36,7 @@ Schemas for editors live in `schema/` of the repository (JSON Schema draft 2020-
 | `schema/cards.schema.json` | `*.cards.json` |
 | `schema/yoshida.schema.json` | `yoshida.json` |
 | `schema/qa.schema.json` | `qa.json`, see [Card review](@/docs/project-layout-and-manifest.md#card-review-qa-json) |
+| `schema/strings.schema.json` | `lang/<code>.strings.json`, see [Translation](@/docs/translation.md) |
 
 Add a `$schema` key at the top of a file (adjust the relative path):
 

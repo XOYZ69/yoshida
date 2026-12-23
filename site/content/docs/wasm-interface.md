@@ -33,6 +33,8 @@ Typical use: put the project files with `vfs_put`, call `request` with a UTF-8 J
 { "op": "scope", "set": "name", "path": "/layers/3/fill" }
 { "op": "eval", "set": "name", "card": 0, "date": "2026-10-07",
   "path": "/layers/3/fill", "src": "kind == 'dare' ? c_dare : c_plain" }
+{ "op": "look", "set": "name", "card": 0, "date": "2026-10-07" }
+{ "op": "strings", "lang": "en" }
 ```
 
 ### `info`
@@ -164,6 +166,43 @@ Evaluates `src` in place of the field at `path` while the card is rendered witho
 - `hits` counts how often the card evaluated the field (repeat iterations, function calls and layout passes); 0 when it never did, for example in a hidden layer or an unused constant. The value and trace come from the first evaluation.
 - `trace` holds the value of every syntax tree node in pre-order (the node ids of `expr.wasm`'s `parse`), `null` for nodes that were not evaluated, such as the branch not taken.
 - `problems` lists parse and type errors of `src` in this field, or the error that stopped the evaluation. Spans are UTF-16 offsets into `src`.
+
+### `look`
+
+`{ "op": "look", "set", "card", "date", "now", "utc_offset" }` renders the card at scale 1 without preview placeholders and returns `{ "look": "<16 hex digits>", "diagnostics": [...] }`, a hash of its pixels: two renders with the same pixels have the same look. `look` is `""` when the card is not drawn. The review can store it in `qa.json` to tell a refactor that draws the same card from a real change.
+
+### Languages
+
+In a project with [languages](@/docs/translation.md), every request that draws or evaluates cards (`render`, `svg`, `look`, `check_cards`, `pdf`, `pdf_page`, `pdf_back`, `sheet_card`, `scope`, `eval`) takes `"lang": "en"` and is answered in that language: card texts and text layers come from `lang/en.strings.json`, and the name `lang` is `"en"`. The translated project is made once per language and kept until a file changes. Without `"lang"` the cards are in the source language. A language the project does not have is error 1122 in the diagnostics, and the cards are drawn in the source language. A component on its own (`component:<path>`) gets `lang` but keeps its texts.
+
+`check` with `"lang"` adds a hint [1124] for every text without a string in that language. Without `"lang"` it reads the strings file of every target and reports its problems, without hints.
+
+`{ "op": "strings", "lang": "en" }` lists every text the strings file can translate, for a translation view:
+
+```json
+{
+	"languages": { "source": "de", "targets": ["en", "fr"] },
+	"lang": "en",
+	"file": "lang/en.strings.json",
+	"entries": [
+		{ "kind": "card", "file": "cards/drinks.cards.json", "card": "a", "key": "title",
+		  "source": "Apfel", "text": "Apple", "needed": true,
+		  "at": { "file": "cards/drinks.cards.json", "path": "/cards/0/title" }, "set": "drinks", "index": 0 },
+		{ "kind": "design", "file": "designs/d.design.json", "card": null, "key": "label.text",
+		  "source": "STÄRKE {len(steps)}", "text": null, "needed": true,
+		  "at": { "file": "designs/d.design.json", "path": "/layers/1/text" }, "set": "drinks", "index": 1 }
+	],
+	"diagnostics": []
+}
+```
+
+- `file`, `card` and `key` are where the string goes in the strings file: `cards` → `file` → `card` → `key`, or `designs` → `file` → `key`. A list item field is keyed by index, `steps.0.name`.
+- `source` is the text in the source language (for a design text the template as written), `text` the string of the strings file, `null` when it has none.
+- `needed` is false for a text without letters (numbers, symbols, only `{…}`), which needs no string.
+- `at` is where the source text is written: the card data, or the param's `default` for a card that leaves it out, or the layer's `text`.
+- `set` is the set's name, `index` the card (card texts) or the layer (design texts). A design text drawn by several sets is listed once.
+- Without `"lang"` (or with the source language) every `text` is `null`. `languages` is `null` in a project without languages; the texts are listed all the same.
+- `diagnostics` has the problems of the project and of the strings file, among them strings that match no text [1123].
 
 ### `https://` images
 

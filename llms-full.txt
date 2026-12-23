@@ -36,7 +36,8 @@ A **project** is a folder. A **design** (`designs/<name>.design.json`) is a canv
 Usage:
   yoshida check  <project>...  [--set NAME] [--card ID] [--format text|json]
                             [--now YYYY-MM-DDTHH:MM:SSZ] [--utc-offset HOURS]
-  yoshida render <project>  [--set NAME] [--card ID] [--out DIR]
+                            [--lang CODE]
+  yoshida render <project>  [--set NAME] [--card ID] [--out DIR] [--lang CODE]
                             [--date YYYY-MM-DD] [--now YYYY-MM-DDTHH:MM:SSZ]
                             [--utc-offset HOURS] [--16bit] [--preview]
                             [--offline] [--pdf] [--crop-marks] [--svg]
@@ -91,6 +92,11 @@ clock   --now is the UTC instant the cards are rendered at (render.now,
         render.date, render.time). Without --now or --date it is the
         current UTC time; --date alone pins the local date at midnight.
         --utc-offset (-14 to 14 hours) replaces the project's utc_offset.
+lang    --lang CODE draws the cards in that language of the project's
+        "languages": the strings of lang/CODE.strings.json replace the
+        source texts, and render writes into <out>/CODE/. check --lang
+        also gives a hint for every text without a string; check
+        without --lang checks every strings file.
 fmt     rewrites JSON files in the canonical layout; --check only lists
         the files that are not formatted (exit status 1 if any).
         check and fmt take several projects (or files) in one run.
@@ -113,6 +119,10 @@ Exit status: 0 no errors, 1 errors were reported, 2 usage error.
 - `format` (1, required)
 - `name` (string)
 - `note` (string)
+- `languages` ({ source, targets, note }): The languages the cards are made in. Each target has its texts in lang/<code>.strings.json. See https://yoshida.xoyz.dev/docs/translation/
+  - `source` (lang_code, required): The language the designs and card data are written in
+  - `targets` ([lang_code, ...]): The languages the project is translated into
+  - `note` (string)
 - `utc_offset` (number): Hours from UTC for render.date and render.time (default 0).
 - `discover` (boolean): Find sets by file ending (default true). false: only the sets listed in sets are used.
 - `sets` ([{ name, design, cards, canvas, params, group, sheet, back }, ...])
@@ -182,6 +192,17 @@ Written by the editor. The command line does not read it. An approval stays vali
 - `format` (1 | 2, required): The editor writes 2. Format 1 has a single "note" per card instead of "comments".
 - `cards` ({ name: { name: { status, hash, look, by, at, note, comments, content } } }): Reviews by card file path, then by card id. A card without an entry is unreviewed.
 
+### `lang/<code>.strings.json`, the texts of one target language
+
+lang/<code>.strings.json: the texts of a project in one of its target languages, see https://yoshida.xoyz.dev/docs/translation/. A text without a string here is drawn in the source language.
+
+- `$schema` (string)
+- `format` (1, required)
+- `lang` (string, required): The language of the file; must match <code> in its name
+- `note` (string)
+- `cards` ({ name: { name: { name: string } } }): Card texts: card file (the design file for a set without card data), then card id, then field to text. A text param is keyed by its name, a text field of a list item by param.<index>.field or param.<key>.field (the key is the item's first text field in the source language).
+- `designs` ({ name: { name: string } }): The text of text layers: design or component file the layer is written in, then "<layer id>.text" to text. The text is a template like the source, with {expressions}.
+
 ### `*.design.json`, a design
 
 - `$schema` (string)
@@ -227,8 +248,9 @@ Each entry of a design's `params` declares one value a card can set. Card data i
 - `min` (number)
 - `max` (number)
 - `max_length` (integer)
+- `translate` (boolean): Text params: false keeps the text the same in every language (ids, URLs, codes); default true. See https://yoshida.xoyz.dev/docs/translation/
 - `options` ([string, ...])
-- `item` ({ name: "number" | "integer" | "text" | "bool" | "color" | { type, options, default } })
+- `item` ({ name: "number" | "integer" | "text" | "bool" | "color" | { type, options, default, translate } })
 
 ## Layers
 
@@ -603,6 +625,7 @@ Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.
 - `render.time` (text): Render time, HH:MM:SS local time.
 - `render.now` (text): Render date-time in UTC, YYYY-MM-DDTHH:MM:SSZ.
 - `pi` (number): The number pi, 3.14159…, for angles in radians: sin(pi / 2) is 1. A design param, const or local named pi takes its place.
+- `lang` (text): The language the card is drawn in, like "en" (render --lang); the source language without --lang, "" when the project has no languages. A design param, const or local named lang takes its place.
 
 ### Text templates
 
@@ -710,6 +733,9 @@ Reported as `file:line:column: severity[code]: message`; `yoshida check --format
 - 1119 error: Two shared files (definitions files or components) define a function or font of the same name differently; names both files
 - 1120 error: A path layer's `d` (without `{…}` placeholders) is not valid SVG path data; the message gives the byte where reading stopped
 - 1121 error: A set's `back` or `sheet.last` in yoshida.json names a set or card that does not exist (or a back set without cards), `last: "back"` with no `back`, or a reserved `last` on a 1x1 sheet
+- 1122 error: A language code in `languages` or a strings file is not valid or is listed twice, a strings file's `lang` does not match its name, or `--lang` names a language the project does not have (or the project has no `languages`); see Translation
+- 1123 warning: A string in a strings file matches no text of the project (unknown card file, card or layer, or a field that is not translated), or a target language has no strings file
+- 1124 hint: `check --lang`: a text has no string in that language, so it is drawn in the source language
 - 1201 error: File not found
 - 1202 error: CSV syntax error (also a missing header row, or a row with the wrong number of fields)
 - 1203 error: Path escapes the project root

@@ -201,10 +201,23 @@ function fileInfo(bytes: Uint8Array): FileInfo {
 export function cardHash(
 	card: { id: string; values: Record<string, unknown> },
 	inputs: DesignInputs,
+	lang?: string,
 ): string {
-	return hashText(
-		`${inputs.print}\0${stableJson(inputs.usesId ? [card.id, card.values] : [card.values])}`,
-	);
+	// A card in a language of the project (`lang`, with its values and the
+	// design's print in that language) hashes the language too, so that
+	// approving it in one language does not approve it in another. Without
+	// a language the hash is the one it always was.
+	const values = stableJson(inputs.usesId ? [card.id, card.values] : [card.values]);
+	return hashText(lang ? `${inputs.print}\0lang:${lang}\0${values}` : `${inputs.print}\0${values}`);
+}
+
+/**
+ * The key of a set's reviews in qa.json: the set's key, or for a project
+ * with languages `key#lang` for every language but the source, so each
+ * language is reviewed on its own and the source keeps the reviews it had.
+ */
+export function qaKey(setKey: string, lang?: string, source?: string): string {
+	return lang && lang !== source ? `${setKey}#${lang}` : setKey;
 }
 
 /** The hash of the card without its id: what stays the same when the card is renamed. */

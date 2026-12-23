@@ -188,6 +188,7 @@ async function full() {
 		['schema/defs.schema.json', '`*.defs.json`, params and consts shared through a design\'s `import`'],
 		['schema/component.schema.json', '`*.component.json`, layers shared through a group\'s `include`'],
 		['schema/qa.schema.json', '`qa.json`, the card review state written by the editor'],
+		['schema/strings.schema.json', '`lang/<code>.strings.json`, the texts of one target language'],
 	]) {
 		const s = json(file);
 		p(`### ${title}`, '', ...(s.description ? [s.description, ''] : []), ...fields(s.properties, s.required), '');
@@ -269,6 +270,7 @@ function index() {
 		`- [defs.schema.json](${REPO}/blob/master/schema/defs.schema.json): JSON Schema of shared params and constants`,
 		`- [yoshida.schema.json](${REPO}/blob/master/schema/yoshida.schema.json): JSON Schema of the project manifest`,
 		`- [qa.schema.json](${REPO}/blob/master/schema/qa.schema.json): JSON Schema of the card review file`,
+		`- [strings.schema.json](${REPO}/blob/master/schema/strings.schema.json): JSON Schema of a language's strings file`,
 		'',
 	];
 	for (const group of docsNav()) {

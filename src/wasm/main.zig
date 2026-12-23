@@ -77,6 +77,14 @@
 //! *.component.json, params as in the sets; ok is false when the component
 //! has errors on its own (it uses names of the design that includes it).
 //!
+//! Languages: in a project with "languages" in yoshida.json, every request
+//! that draws or evaluates cards takes "lang":"en" and is answered in that
+//! language (`core/lang.zig`: the strings of lang/en.strings.json in place
+//! of the source texts, and `lang` in expressions). check with "lang" adds
+//! a hint for every text without a string [1124]; without it, check reads
+//! every strings file. {"op":"strings","lang":"en"} lists the translatable
+//! texts with their strings (see stringsOp).
+//!
 //! The render clock is set by the optional "now" (a UTC instant,
 //! `YYYY-MM-DDTHH:MM:SSZ`) and "utc_offset" (hours, -14 to 14; other values
 //! are ignored) fields of render, svg, pdf, check_cards, pdf_page and eval. With
@@ -181,6 +189,13 @@ const Loaded = struct {
     arena: std.heap.ArenaAllocator,
     project: y.project.Project,
     diags: y.diag.List,
+    /// The project in other languages ("lang" of a request), made once.
+    langs: std.StringHashMapUnmanaged(Translated) = .empty,
+};
+const Translated = struct {
+    project: y.project.Project,
+    /// Its problems, hints for missing strings [1124] included.
+    diags: []const y.diag.Diagnostic,
 };
 var loaded: ?*Loaded = null;
 
@@ -207,6 +222,26 @@ fn loadProject(diags: *y.diag.List) !y.project.Project {
     }
     try diags.items.appendSlice(diags.arena, loaded.?.diags.items.items);
     return loaded.?.project;
+}
+
+/// The project in the language `code` (`lang.apply`), made once per
+/// language until the files change. Its problems go to `diags`; the hints
+/// for texts without a string [1124] only when `hints` is set.
+fn translatedProject(code: []const u8, diags: *y.diag.List, hints: bool) !y.project.Project {
+    var scratch = y.diag.List.init(diags.arena);
+    _ = try loadProject(&scratch);
+    const l = loaded.?;
+    const a = l.arena.allocator();
+    if (!l.langs.contains(code)) {
+        // The code outlives this request: it is the sets' `lang`.
+        const kept = try a.dupe(u8, code);
+        var ld = y.diag.List.init(a);
+        const p = try y.lang.apply(a, &ld, fs.vfs(), &l.project, kept, .{ .hints = true });
+        try l.langs.put(a, kept, .{ .project = p, .diags = ld.items.items });
+    }
+    const t = l.langs.get(code).?;
+    for (t.diags) |d| if (hints or d.code != 1124) try diags.items.append(diags.arena, d);
+    return t.project;
 }
 
 fn getAssets() *y.render.Assets {
@@ -352,9 +387,79 @@ fn resolveSet(arena: std.mem.Allocator, req: *const y.json.Node, proj: *const y.
     const path = name[y.project.component_prefix.len..];
     var set = (try y.project.componentSet(arena, fs.vfs(), diags, path, opts)) orelse return null;
     set.utc_offset = proj.utc_offset;
+    // `lang` works in a component on its own; its texts stay as written.
+    if (proj.sets.len > 0) set.lang = proj.sets[0].lang else if (proj.languages) |l| {
+        set.lang = l.source;
+    }
     const out = try arena.create(y.project.Set);
     out.* = set;
     return out;
+}
+
+/// {"op":"strings","lang":"en"}: every translatable text of the project
+/// (`lang.collect`) with its string in that language, for the editor's
+/// Translate stage:
+///   {"languages":{"source":"de","targets":["en"]}|null,"lang":"en"|null,
+///    "file":"lang/en.strings.json"|null,
+///    "entries":[{"kind":"card"|"design","file","card"|null,"key","source",
+///      "text"|null,"needed","at":{"file","path"},"set","index"}],
+///    "diagnostics":[...]}
+/// "text" is the string of the strings file (null: none, the source text
+/// is drawn); "needed" is false for texts without letters (numbers,
+/// symbols, only {…}). "set" is the set's name and "index" the card (card
+/// texts) or layer index (design texts). Without "lang" (or with the
+/// source language) every "text" is null. Strings that match no text are
+/// in the diagnostics [1123].
+fn stringsOp(arena: std.mem.Allocator, w: *std.Io.Writer, proj: *const y.project.Project, code: ?[]const u8, diags: *y.diag.List) !i32 {
+    const base = loaded.?.project;
+    const entries = try y.lang.collect(arena, &base);
+    var strings: ?y.lang.Strings = null;
+    if (code) |c| if (base.languages) |l| if (!std.mem.eql(u8, c, l.source) and l.has(c)) {
+        var scratch = y.diag.List.init(arena);
+        var missing = false;
+        strings = try y.lang.loadStrings(arena, &scratch, fs.vfs(), c, &missing);
+    };
+    _ = proj;
+    try w.writeAll("{\"languages\":");
+    if (base.languages) |l| {
+        try w.writeAll("{\"source\":");
+        try y.json.writeString(w, l.source);
+        try w.writeAll(",\"targets\":[");
+        for (l.targets, 0..) |t, i| {
+            if (i > 0) try w.writeAll(",");
+            try y.json.writeString(w, t);
+        }
+        try w.writeAll("]}");
+    } else try w.writeAll("null");
+    try w.writeAll(",\"lang\":");
+    if (code) |c| try y.json.writeString(w, c) else try w.writeAll("null");
+    try w.writeAll(",\"file\":");
+    if (code) |c| try y.json.writeString(w, try y.lang.stringsPath(arena, c)) else try w.writeAll("null");
+    try w.writeAll(",\"entries\":[");
+    for (entries, 0..) |*e, i| {
+        if (i > 0) try w.writeAll(",");
+        try w.print("{{\"kind\":\"{s}\",\"file\":", .{@tagName(e.kind)});
+        try y.json.writeString(w, e.file);
+        try w.writeAll(",\"card\":");
+        if (e.card) |c| try y.json.writeString(w, c) else try w.writeAll("null");
+        try w.writeAll(",\"key\":");
+        try y.json.writeString(w, e.key);
+        try w.writeAll(",\"source\":");
+        try y.json.writeString(w, e.source);
+        try w.writeAll(",\"text\":");
+        if (if (strings) |*s| y.lang.lookup(s, e) else null) |t| try y.json.writeString(w, t) else try w.writeAll("null");
+        try w.print(",\"needed\":{},\"at\":{{\"file\":", .{e.needed});
+        try y.json.writeString(w, e.at_file);
+        try w.writeAll(",\"path\":");
+        try y.json.writeString(w, e.at_path);
+        try w.writeAll("},\"set\":");
+        try y.json.writeString(w, base.sets[e.set].name);
+        try w.print(",\"index\":{d}}}", .{e.index});
+    }
+    try w.writeAll("],\"diagnostics\":");
+    try diags.writeJson(w);
+    try w.writeAll("}");
+    return 0;
 }
 
 fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
@@ -430,9 +535,22 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
     }
 
     var diags = y.diag.List.init(arena);
-    const proj = try loadProject(&diags);
+    // "lang": the request is answered in that language of the project
+    // (`lang.apply`). check then lists every text without a string as a
+    // hint [1124]; without "lang", check reads every strings file.
+    const req_lang: ?[]const u8 = if (req.get("lang")) |n| (if (n.data == .string and n.data.string.len > 0) n.data.string else null) else null;
+    var proj = try loadProject(&diags);
+    if (req_lang) |code| proj = try translatedProject(code, &diags, std.mem.eql(u8, op, "check"));
+
+    if (std.mem.eql(u8, op, "strings")) return try stringsOp(arena, w, &proj, req_lang, &diags);
 
     if (std.mem.eql(u8, op, "check")) {
+        // Without "lang": the problems of every strings file (as
+        // `lang.checkAll`, but with the translated projects kept).
+        if (req_lang == null) if (proj.languages) |l| for (l.targets) |code| {
+            if (fs.vfs().read(try y.lang.stringsPath(arena, code)) == null) continue;
+            _ = try translatedProject(code, &diags, false);
+        };
         try w.writeAll("{\"diagnostics\":");
         try diags.writeJson(w);
         try w.writeAll(",\"project\":");

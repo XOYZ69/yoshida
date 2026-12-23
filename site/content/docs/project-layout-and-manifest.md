@@ -57,6 +57,7 @@ Optional. Needed for CSV card data and for naming sets explicitly.
 | `sets` | no | Array of sets, below |
 | `discover` | no | `true` (default) finds sets by file ending, as listed under [Sets](#sets). `false` uses only the sets listed in `sets`: a card file or design that is not listed is not a set |
 | `utc_offset` | no | Hours from UTC for `render.date` and `render.time`: a number from -14 to 14, fractions allowed. Default `0`. See [Time zone](#time-zone) |
+| `languages` | no | `{ "source": "de", "targets": ["en"] }`: the languages the cards are made in, with the texts of each target in `lang/<code>.strings.json`. See [Translation](@/docs/translation.md) |
 
 | Set field | Required | Meaning |
 | --- | --- | --- |

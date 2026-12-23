@@ -73,6 +73,8 @@ function nameKind(
 	if (names.params.has(w)) return { kind: "param" };
 	if (names.consts?.has(w)) return { kind: "param", note: "Constant" };
 	if (w === "pi") return { kind: "builtin", note: "The built-in constant pi" };
+	if (w === "lang")
+		return { kind: "builtin", note: "The language the card is drawn in" };
 	// A bare name never calls a function, so a function name here is not a value.
 	if (FN_BY_NAME.has(w))
 		return {

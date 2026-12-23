@@ -105,6 +105,9 @@ The [Problems panel](@/docs/builder-problems.md) collects them, groups identical
 | 1119 | error | Two shared files (definitions files or components) define a function or font of the same name differently; names both files |
 | 1120 | error | A path layer's `d` (without `{…}` placeholders) is not valid SVG path data; the message gives the byte where reading stopped |
 | 1121 | error | A set's `back` or `sheet.last` in yoshida.json names a set or card that does not exist (or a back set without cards), `last: "back"` with no `back`, or a reserved `last` on a 1x1 sheet |
+| 1122 | error | A language code in `languages` or a strings file is not valid or is listed twice, a strings file's `lang` does not match its name, or `--lang` names a language the project does not have (or the project has no `languages`); see [Translation](@/docs/translation.md) |
+| 1123 | warning | A string in a strings file matches no text of the project (unknown card file, card or layer, or a field that is not translated), or a target language has no strings file |
+| 1124 | hint | `check --lang`: a text has no string in that language, so it is drawn in the source language |
 | 1201 | error | File not found |
 | 1202 | error | CSV syntax error (also a missing header row, or a row with the wrong number of fields) |
 | 1203 | error | Path escapes the project root |
