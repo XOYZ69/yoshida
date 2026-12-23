@@ -1,6 +1,7 @@
 <script lang="ts">
 // The two things saving a file shows: the choice of a folder for the
 // exports of a linked project, and the line that says where a file went.
+import { isDesktop } from "../desktop.ts";
 import Icon from "../ui/Icon.svelte";
 import { saver } from "./saver.svelte";
 
@@ -18,13 +19,17 @@ $effect(() => {
 	own?.focus();
 });
 
-// The line goes after a while, not while the pointer or the focus is on it.
+// The line goes after a while (sooner with nothing to do in it), not while the
+// pointer or the focus is on it.
 $effect(() => {
 	if (!n || held) return;
 	const id = n.id;
-	const timer = setTimeout(() => {
-		if (saver.notice?.id === id) saver.notice = null;
-	}, 12_000);
+	const timer = setTimeout(
+		() => {
+			if (saver.notice?.id === id) saver.notice = null;
+		},
+		n.reveal || n.change ? 12_000 : 5_000,
+	);
 	return () => clearTimeout(timer);
 });
 
@@ -76,7 +81,7 @@ function onkeydown(e: KeyboardEvent) {
     {#if n.where}
       <span class="where">Saved {n.where}</span>
     {:else}
-      <span class="where">{n.name} went to this browser's downloads</span>
+      <span class="where">{n.name} went to {isDesktop() ? "the downloads folder" : "this browser's downloads"}</span>
     {/if}
     {#if n.reveal}<button onclick={saver.reveal} data-testid="save-reveal">Open folder</button>{/if}
     {#if n.change}<button onclick={saver.change} title="Choose another folder for the next exports" data-testid="save-change">Change…</button>{/if}

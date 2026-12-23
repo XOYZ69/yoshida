@@ -12,7 +12,6 @@ import { isDesktop } from "../desktop.ts";
 import type { FolderLink } from "../folder/backend";
 import { download } from "../project";
 import type { Project } from "../state/project.svelte";
-import { newProjectId } from "../store";
 import {
 	type ExportRecord,
 	forgetRecord,
@@ -71,6 +70,12 @@ export type Chooser = {
 	cancel: () => void;
 };
 
+/** A file's own name without what file systems refuse: a project may be called "a/b". */
+export const safeName = (name: string) =>
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: they are what is replaced
+	name.replace(/[\u0000-\u001f/\\:*?"<>|]/g, "-").replace(/^[. ]+/, "") ||
+	"export";
+
 const fresh: ExportRecord = { place: null, last: null };
 
 class Saver {
@@ -86,12 +91,10 @@ class Saver {
 		this.#host = host;
 	}
 
-	/** The project's key; a project never saved gets its id now. */
+	/** The open project's key. An example has no id, and exporting it does not make it a saved project. */
 	#key(): string {
 		const p = this.#host?.project;
-		if (!p) return "";
-		p.id ??= newProjectId();
-		return p.id;
+		return p ? (p.id ?? `name:${p.name}`) : "";
 	}
 
 	/** The linked folder, when this window can write to it. */
@@ -104,7 +107,7 @@ class Saver {
 		this.record = fresh;
 		const key = this.#key();
 		const rec = await loadRecord(key);
-		if (this.#host?.project.id === key) this.record = rec;
+		if (this.#key() === key) this.record = rec;
 	}
 
 	/** Where the next export goes, for the export dialog. */
@@ -122,19 +125,20 @@ class Saver {
 	}
 
 	/**
-	 * Finds out where `name` goes, asking when needed; null when cancelled.
+	 * Finds out where `file` goes, asking when needed; null when cancelled.
 	 * An "export" uses the folder of a linked project; a "file" (a project
 	 * file, a backup) always asks. `remember` is off for what is not of the
 	 * open project.
 	 */
 	async open(
-		name: string,
+		file: string,
 		kind: "export" | "file",
 		remember = true,
 	): Promise<Destination | null> {
 		if (this.#opening) return null;
 		this.#opening = true;
 		this.notice = null;
+		const name = safeName(file);
 		try {
 			const b = saveBackend();
 			if (!b) return this.#downloads();
@@ -163,6 +167,14 @@ class Saver {
 					// The browser refused the dialog (an embedded page, a click too long ago).
 					return this.#downloads();
 				}
+			// The app stays usable behind the system's dialog.
+			if (target && remember && this.#key() !== key) {
+				await target.cancel?.();
+				this.#host?.project.say(
+					`${name} was not saved: another project was opened meanwhile.`,
+				);
+				return null;
+			}
 			return target && this.#into(target, b, remember ? key : "", silent);
 		} catch (e) {
 			this.#host?.project.say(
@@ -198,7 +210,7 @@ class Saver {
 					data instanceof Blob
 						? new Uint8Array(await data.arrayBuffer())
 						: data;
-				const at = await target.write(path ?? name, bytes, type);
+				const at = await target.write(path ?? safeName(name), bytes, type);
 				saved = true;
 				if (key) {
 					const rec = {
@@ -206,7 +218,7 @@ class Saver {
 						last: { ...at, at: Date.now() },
 					};
 					await saveRecord(key, rec);
-					if (this.#host?.project.id === key) this.record = rec;
+					if (this.#key() === key) this.record = rec;
 				}
 				this.#tell({
 					name: at.where.split(/[\\/]/).pop() || name,
@@ -262,7 +274,7 @@ class Saver {
 							const now = { ...(await loadRecord(key)) };
 							now.place = remember ? place : null;
 							await saveRecord(key, now);
-							if (this.#host?.project.id === key) this.record = now;
+							if (this.#key() === key) this.record = now;
 							done(target);
 						} catch (e) {
 							show(

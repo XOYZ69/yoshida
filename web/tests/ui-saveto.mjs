@@ -141,6 +141,8 @@ ok("the dialog says where the last export went", /Asks; last time .*Prints/.test
 await p.keyboard.press("Escape");
 await set({ file: undefined });
 
+ok("exporting an example does not make it a saved project", (await p.textContent(".project-btn")).includes("example"));
+
 await menu(p, "Export project file");
 said = await notice(p);
 ok("a project file asks too", /Prints\/.+\.yoshida$/.test(said), said);
@@ -280,6 +282,45 @@ const [dl] = await Promise.all([d.waitForEvent("download"), quick(d, "PNG")]);
 said = await notice(d);
 ok("download: told that it went to the downloads", said === `${dl.suggestedFilename()} went to this browser's downloads`, said);
 ok("download: the file", (await readFile(await dl.path())).length > 1000);
+
+// ------------------------------------------- a project called "a/b", and a switch
+const n = await open(() => {
+	window.calls = [];
+	window.__TAURI_INTERNALS__ = {
+		async invoke(cmd, args) {
+			if (!/export/.test(cmd)) return null;
+			window.calls.push(cmd);
+			if (cmd === "pick_export_file") {
+				if (window.wait) await new Promise((r) => (window.answer = r));
+				return `/tmp/${args.name}`;
+			}
+			return cmd === "write_export" ? "/tmp/x" : true;
+		},
+	};
+	const invoke = window.__TAURI_INTERNALS__.invoke;
+	window.__TAURI_INTERNALS__.invoke = (cmd, args, o) => {
+		if (cmd === "pick_export_file") window.name1 = args.name;
+		return invoke(cmd, args, o);
+	};
+});
+await menu(n, "Rename…");
+await n.fill("[role=dialog] input", "Red/Blue: 2");
+await n.keyboard.press("Enter");
+await n.waitForFunction(() => document.querySelector(".project-btn")?.textContent.includes("Red/Blue: 2"));
+await quick(n, "ZIP");
+await notice(n);
+ok("a project's name makes no folders and no refused names", /^Red-Blue- 2-[^/:]+\.zip$/.test(await n.evaluate(() => window.name1)), await n.evaluate(() => window.name1));
+const before = await n.evaluate(() => window.calls.filter((c) => c === "write_export").length);
+await n.evaluate(() => (window.wait = true));
+await quick(n, "PNG");
+await n.waitForFunction(() => window.answer);
+await menu(n, "forge");
+await n.waitForFunction(() => /forge/.test(document.querySelector(".project-btn")?.textContent));
+await n.waitForFunction(() => /rendered in/.test(document.querySelector(".status")?.textContent ?? ""));
+await n.evaluate(() => window.answer());
+await n.waitForFunction(() => /another project was opened/.test(document.querySelector(".status")?.textContent ?? ""));
+ok("another project opened behind the dialog: nothing is exported", (await n.evaluate(() => window.calls.filter((c) => c === "write_export").length)) === before);
+await n.context().close();
 
 await b.close();
 console.log(failed ? `${failed} FAILED` : "all passed");
