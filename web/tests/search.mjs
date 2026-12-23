@@ -22,6 +22,7 @@ import {
 	expand,
 	jsonPathAt,
 	kindOf,
+	matchesIn,
 	planReplace,
 	searchFiles,
 	spotAt,
@@ -456,6 +457,7 @@ ok("compile: bad regex", "error" in compile(q({ text: "(", regex: true })));
 }
 
 // ------------------------------------------------------------ review fixes
+
 {
 	// An empty match before a character outside the BMP (an emoji is two
 	// UTF-16 units) must step past the whole character, not into it: in u
@@ -497,5 +499,57 @@ ok("compile: bad regex", "error" in compile(q({ text: "(", regex: true })));
 	);
 	ok("exactly the limit is not capped", !exact.capped && exact.total === 3);
 }
+{
+	// CRLF applies to the typed text only, not to what was captured.
+	const text = "x\r\na\nb";
+	const m = /(a\nb)/.exec(text);
+	eq(
+		"expand: CRLF leaves captured line ends",
+		expand({ regex: true, replace: "[$1]\\n" }, m, true),
+		"[a\nb]\r\n",
+	);
+	eq(
+		"expand: $& keeps its line ends",
+		expand({ regex: true, replace: "$&" }, m, true),
+		"a\nb",
+	);
+	const m2 = /b/.exec("abc");
+	eq(
+		"expand: $` and $'",
+		expand({ regex: true, replace: "[$`|$']" }, m2, false),
+		"[a|c]",
+	);
+	eq(
+		"expand: $<x> without named groups is literal",
+		expand({ regex: true, replace: "$<x>" }, m2, false),
+		"abc".replace(/b/, "$<x>").slice(1, -1),
+	);
+	eq(
+		"expand: $<x> with other named groups is empty",
+		expand({ regex: true, replace: "[$<x>]" }, /(?<y>b)/.exec("abc"), false),
+		"[]",
+	);
+	eq(
+		"expand: as String.replace",
+		["$`", "$'", "$<y>", "$<", "$0", "$01", "$00", "$9"].map((r) =>
+			expand({ regex: true, replace: r }, /(?<y>b)/.exec("abc"), false),
+		),
+		["$`", "$'", "$<y>", "$<", "$0", "$01", "$00", "$9"].map((r) =>
+			"abc".replace(/(?<y>b)/, r).slice(1, -1),
+		),
+	);
+	const files = new Map([["notes.md", enc("x\r\na\nb\r\n")]]);
+	const plan = planReplace(
+		files,
+		q({ text: "(a\\nb)", regex: true, replace: "<$1>" }),
+	);
+	eq(
+		"replace: a captured lone LF stays LF in a CRLF file",
+		new TextDecoder().decode(plan.changes[0]?.data),
+		"x\r\n<a\nb>\r\n",
+	);
+	void matchesIn;
+}
+
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 process.exit(failed ? 1 : 0);
