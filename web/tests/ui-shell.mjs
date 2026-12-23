@@ -113,12 +113,9 @@ const h0 = await historyLength();
 await p.keyboard.press("3");
 ok("key 3 shows Data", (await stage()) === "data");
 ok(
-	"Data says it is not built and where to go today",
+	"Data shows the cards of the set in a grid",
 	(await p.locator("[data-testid=stage-data]").isVisible()) &&
-		/not built yet/i.test(
-			await p.locator("[data-testid=stage-data]").innerText(),
-		) &&
-		/Card data/.test(await p.locator("[data-testid=stage-data]").innerText()),
+		(await p.locator("[data-testid=data-grid]").isVisible()),
 );
 ok(
 	"Design is out of reach under another stage",

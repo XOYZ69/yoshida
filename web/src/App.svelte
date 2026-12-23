@@ -163,7 +163,6 @@
 		parseCsv,
 		projectFileRe,
 		projectZip,
-		setCardValue,
 		slug,
 		textOf,
 		UTC_OFFSET_LIMIT,
@@ -293,6 +292,9 @@
 	import Window from "./lib/ui/Window.svelte";
 	import JumpPalette from "./lib/ui/JumpPalette.svelte";
 	import StageSoon from "./lib/ui/StageSoon.svelte";
+	import DataStage from "./lib/data/DataStage.svelte";
+	import { hasBom, setCardValueById } from "./lib/data/cardsfile";
+	import { DataUi } from "./lib/data/state.svelte";
 	import StageTabs from "./lib/ui/StageTabs.svelte";
 	import { type JumpItem, jumpItems } from "./lib/jump";
 	import { type Place as Spot, STAGES, type Stage as StageName } from "./lib/place";
@@ -746,6 +748,8 @@
 	/** The box of the component's layers in the host card, for dimming the rest. */
 	const hostFocus = $derived(inHost ? focusBox(layout) : null);
 
+	/** The Data stage's view state, kept while other stages are shown. */
+	const dataUi = new DataUi();
 	const review = new Review({
 		project,
 		write: (next) => writeQaDoc(next),
@@ -2346,7 +2350,7 @@
 		if (!cf) return;
 		const text = currentText(cf);
 		try {
-			const next = setCardValue(cf, text, project.cardIndex, param, value);
+			const next = setCardValueById(cf, text, { id: currentCard?.id ?? "", index: project.cardIndex }, param, value, hasBom(project.files.get(cf)));
 			history.record(cf, text, `card:${project.cardIndex}:${param}`);
 			updateFile(cf, next, true);
 		} catch (e) {
@@ -2466,9 +2470,12 @@
 			: [],
 	);
 
-	function onJump(item: JumpItem) {
+	function onJump(item: JumpItem, how?: { alt: boolean }) {
 		if (item.kind === "command") return runCommand(item.id);
-		setStage("design");
+		// Designs, sets and cards open in Data with Ctrl+Enter, and stay in
+		// Data when picked there; everything else is Design's.
+		const cardish = item.kind === "design" || item.kind === "set" || item.kind === "card";
+		setStage(cardish && (how?.alt || project.stage === "data") ? "data" : "design");
 		if (item.kind === "design") {
 			const s =
 				sets.find((x) => x.design === item.id && x.name === project.setName) ??
@@ -3067,7 +3074,7 @@
 		if (!cf) return;
 		const text = currentText(cf);
 		try {
-			const next = setCardValue(cf, text, project.hostCard, param, value);
+			const next = setCardValueById(cf, text, { id: project.hostCardInfo?.id ?? "", index: project.hostCard }, param, value, hasBom(project.files.get(cf)));
 			history.record(cf, text, `card:${project.hostCard}:${param}`);
 			updateFile(cf, next, true);
 		} catch (e) {
@@ -4122,9 +4129,17 @@
 			return;
 		}
 		const digit = "12345".indexOf(e.key);
-		if (e.key.length === 1 && digit >= 0 && !typing && !mod && !e.altKey && !overlayOpen()) {
+		// A grid (data-keys="own") types digits into its cells; Alt+1 to 5 works there too.
+		const ownKeys = !!t?.closest("[data-keys=own]");
+		if (e.key.length === 1 && digit >= 0 && !typing && !ownKeys && !mod && !e.altKey && !overlayOpen()) {
 			e.preventDefault();
 			setStage(STAGES[digit]);
+			return;
+		}
+		const altDigit = /^Digit[1-5]$/.test(e.code) ? Number(e.code[5]) - 1 : -1;
+		if (altDigit >= 0 && e.altKey && !mod && !e.shiftKey && !typing) {
+			e.preventDefault();
+			setStage(STAGES[altDigit]);
 			return;
 		}
 		// The keys below are Design's.
@@ -5539,18 +5554,33 @@
 			/>
 		</footer>
 		</div>
-		{#if project.stage !== "design"}
+		{#if project.stage === "data"}
+			<DataStage
+				{project}
+				{review}
+				ui={dataUi}
+				text={currentText}
+				write={(path, text, key) => {
+					history.record(path, currentText(path), key ?? "");
+					updateFile(path, text, true);
+				}}
+				undo={() => history.undo()}
+				redo={() => history.redo()}
+				{goToCard}
+				renamed={(set, from, to) => watch.renamePin(set, from, to)}
+				{imageFiles}
+				upload={uploadImage}
+				{image}
+				{stale}
+				createCards={createSampleCards}
+				createPath={sampleCardsPath}
+			/>
+		{:else if project.stage !== "design"}
 			<StageSoon
 				stage={project.stage}
 				actions={[
 					{ label: "Back to Design", run: () => setStage("design") },
-					...(project.stage === "data"
-						? [{ label: "Open Card data in Design", run: () => {
-								setStage("design");
-								if (mode !== "build") switchMode("build");
-								leftTab = "card";
-							} }]
-						: project.stage === "review"
+					...(project.stage === "review"
 							? [{ label: "Open the QA overview", run: () => {
 									setStage("design");
 									review.overviewOpen = true;

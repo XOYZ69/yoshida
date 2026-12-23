@@ -6,11 +6,13 @@ import type { Stage } from "../place";
 
 type Action = { label: string; run: () => void };
 
-let { stage, actions }: { stage: Exclude<Stage, "design">; actions: Action[] } =
-	$props();
+let {
+	stage,
+	actions,
+}: { stage: Exclude<Stage, "design" | "data">; actions: Action[] } = $props();
 
 const TEXT: Record<
-	Exclude<Stage, "design">,
+	Exclude<Stage, "design" | "data">,
 	{ title: string; later: string; today: string[] }
 > = {
 	project: {
@@ -20,15 +22,6 @@ const TEXT: Record<
 		today: [
 			"The project menu (the project name, top left) opens, saves, renames and exports projects.",
 			"The Design picker in Design lists every design and set; Check all cards in Problems checks a whole set.",
-		],
-	},
-	data: {
-		title: "Data",
-		later:
-			"All cards of a set in one grid, a full-width editor for list params, and card import.",
-		today: [
-			"In Design, the Card data tab on the left edits the card shown, with search and Browse for the whole set.",
-			"Advanced (JSON) shows the cards file itself.",
 		],
 	},
 	translate: {
