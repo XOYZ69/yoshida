@@ -411,6 +411,25 @@ ok(
 	Number(hc[4]) > Number(before === "–" ? 0 : before),
 	`${before} -> ${hc[4]}`,
 );
+// Checking another set keeps each problem with its own set.
+const summary = () => p.locator("[data-testid=project-summary]").innerText();
+const afterOne = await summary();
+await setRow("villains").click();
+await p.locator("[data-testid=project-detail-check]").click();
+await until(
+	() =>
+		document
+			.querySelector('[data-testid=project-row-set][data-set="villains"]')
+			?.textContent.includes("checked"),
+	15000,
+);
+ok(
+	"a second card check does not count the first set's problems again",
+	(await summary()) === afterOne &&
+		JSON.stringify(await cells("heroes")) === JSON.stringify(hc),
+	`${afterOne} -> ${await summary()}`,
+);
+await setRow("heroes").click();
 const problem = p
 	.locator("[data-testid=project-detail] [data-testid=project-problem]")
 	.filter({ hasText: /fit/i })
@@ -672,6 +691,48 @@ ok(
 await p.click("[data-testid=project-section-settings]");
 await p.locator("[data-testid=settings-locked] button").click();
 ok("Open in JSON shows the file", (await stage()) === "design");
+
+// A key given twice, or bytes that are not UTF-8, would change on a rewrite.
+const twice = '{ "format": 1, "name": "One", "name": "Two" }\n';
+await openZip("twice-test", { ...project, "yoshida.json": twice }, false);
+await p.keyboard.press("1");
+await p.click("[data-testid=project-section-settings]");
+ok(
+	"a manifest with a key given twice locks the settings",
+	(await p.locator("[data-testid=settings-locked]").isVisible()) &&
+		(await p.locator("[data-testid=setting-name]").isDisabled()),
+);
+const latin1 = new Uint8Array([
+	...new TextEncoder().encode('{ "format": 1, "name": "Caf'),
+	0xe9,
+	...new TextEncoder().encode('" }\n'),
+]);
+await openZip("latin1-test", { ...project, "yoshida.json": latin1 }, false);
+await p.keyboard.press("1");
+await p.click("[data-testid=project-section-settings]");
+ok(
+	"a manifest that is not UTF-8 locks the settings",
+	(await p.locator("[data-testid=settings-locked]").isVisible()) &&
+		(await p.locator("[data-testid=setting-name]").isDisabled()),
+);
+
+// A change that makes yoshida.json is undone by removing it again.
+const { "yoshida.json": _, ...noManifest } = project;
+await openZip("nomanifest-test", noManifest, false);
+await p.keyboard.press("1");
+await p.click("[data-testid=project-section-settings]");
+await p.fill("[data-testid=setting-name]", "Named");
+await p.press("[data-testid=setting-name]", "Tab");
+m = await manifest((d) => d.name === "Named");
+ok("a change makes yoshida.json", m?.name === "Named");
+await blur();
+await p.keyboard.press("Control+z");
+let gone = false;
+for (let i = 0; i < 30 && !gone; i++) {
+	await p.waitForTimeout(200);
+	gone = (await stored("yoshida.json")) === null;
+}
+ok("undoing it removes the file, not leaves it empty", gone);
 
 // ------------------------------------------------------------ dark theme
 
