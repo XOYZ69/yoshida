@@ -285,7 +285,12 @@ pub const Taken = struct {
     /// By name in lower case: the first file, and whether its name is loose.
     folded: std.StringHashMapUnmanaged(struct { owner: Owner, loose: bool }) = .empty,
 
-    pub const Owner = struct { set: []const u8, card: ?[]const u8 = null };
+    pub const Owner = struct {
+        set: []const u8,
+        card: ?[]const u8 = null,
+        /// The language of an export in several, or "".
+        lang: []const u8 = "",
+    };
 
     /// Gives `path` to `owner`; the owner it already has when it is taken.
     /// Names from a template (`loose`) that differ only in upper and lower
@@ -307,6 +312,10 @@ pub fn clash(arena: Allocator, path: []const u8, a: Taken.Owner, b: Taken.Owner)
     const both = "would both be written as";
     const same_set = std.mem.eql(u8, a.set, b.set);
     const ids = a.card != null and b.card != null;
+    if (!std.mem.eql(u8, a.lang, b.lang)) return .{
+        .message = try std.fmt.allocPrint(arena, "files in '{s}' and '{s}' {s} '{s}'", .{ a.lang, b.lang, both, path }),
+        .hint = "write {lang} as a folder: \"{lang}/{set}/{id}\"",
+    };
     return .{
         .message = if (ids and same_set and !std.mem.eql(u8, a.card.?, b.card.?))
             try std.fmt.allocPrint(arena, "cards '{s}' and '{s}' of set '{s}' {s} '{s}'", .{ a.card.?, b.card.?, a.set, both, path })

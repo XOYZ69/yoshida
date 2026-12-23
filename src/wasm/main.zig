@@ -54,15 +54,22 @@
 //!   a slot ("cards") and the filled cells ("filled"); "full" is true when
 //!   every cell holds a card.
 //!   {"op":"names","files":[{"set":"name","card":0,"ext":"png"},{"set":"name","ext":"pdf"},
-//!   {"set":"name","ext":"png","sheet":2}],"output_name":"{set}_{id}","folder":true,"lang":"en"}:
+//!   {"set":"name","ext":"png","sheet":2,"lang":"en"}],"output_name":"{set}_{id}","folder":true,"lang":"en"}:
 //!   {"names":[...],"custom":[true,...],"problem":null|{"message","hint"}}, the paths
 //!   of files below an output folder as `yoshida render` names them
 //!   (core/outname.zig). A file without "card" holds the whole set; "sheet"
 //!   is the number of a sheet when the set takes several. "output_name"
 //!   stands in for the project's ("" for the default names; sets keep their
 //!   own). With "folder", files in "lang" go into a folder of that name
-//!   unless the template has {lang}. "custom" is true for names from a
+//!   unless the template has {lang}. A file's own "lang" does the same for
+//!   that file, so an export in several languages is named (and checked for
+//!   names given twice) in one request. "custom" is true for names from a
 //!   template. "problem" is a wrong template, or two files of one name.
+//!   {"op":"check_langs","set":"name","card":0,"langs":["en","fr"],"date":"..."}:
+//!   {"langs":[{"lang":"en","diagnostics":[...]},...]}, the card evaluated in
+//!   the source language and in each of these: the problems that only the
+//!   language has, as `yoshida check` finds them, among them text drawn much
+//!   smaller than in the source language [3217].
 //!   {"op":"barcode","format":"ean13","text":"...","check":"auto","level":"medium","mode":"auto","ecc":23,"modules":false}:
 //!   the size, the encoded text and the problem (if any) of a barcode, for
 //!   the editor's info line; "modules" adds the grid as a string of 0 and 1.
@@ -666,6 +673,15 @@ fn stringsOp(arena: std.mem.Allocator, w: *std.Io.Writer, proj: *const y.project
     return 0;
 }
 
+/// Evaluates a card without drawing it (as check_cards); the sizes of its texts.
+fn evaluate(arena: std.mem.Allocator, a: *y.render.Assets, set: *const y.project.Set, card: usize, date: []const u8, clock: Clock, diags: *y.diag.List) ![]const y.langfit.Size {
+    if (!set.ok or card >= set.cards.len) return &.{};
+    var outline: y.render.Outline = .{ .arena = arena };
+    var bmp = (try y.render.renderCard(gpa, a, set, card, .{ .date = date, .now = clock.now, .utc_offset = clock.utc_offset, .preview = true, .dry = true, .outline = &outline }, diags)) orelse return &.{};
+    bmp.deinit(gpa);
+    return y.langfit.sizes(arena, outline.items.items);
+}
+
 /// {"op":"names"}: the paths of the files an export writes (see the top).
 fn namesOp(arena: std.mem.Allocator, w: *std.Io.Writer, base: *const y.project.Project, req: *const y.json.Node, lang: ?[]const u8) !i32 {
     var proj = base.*;
@@ -678,21 +694,36 @@ fn namesOp(arena: std.mem.Allocator, w: *std.Io.Writer, base: *const y.project.P
         }
     };
     const folder = if (req.get("folder")) |f| f.data == .bool and f.data.bool else false;
-    const names: y.outname.Names = .{ .proj = &proj, .folder = if (folder) lang else null };
+    const own_names: y.outname.Names = .{ .proj = &proj, .folder = if (folder) lang else null };
     const list: []const y.json.Node = if (req.get("files")) |f| (if (f.data == .array) f.data.array else &.{}) else &.{};
     var taken: y.outname.Taken = .{ .arena = arena };
     const custom = try arena.alloc(bool, list.len);
+    // The files of an export in several languages: each in its own project.
+    var others: std.StringHashMapUnmanaged(*const y.project.Project) = .empty;
     try w.writeAll("{\"names\":[");
     for (list, custom, 0..) |*f, *own, i| {
+        var names = own_names;
+        if (f.get("lang")) |l| if (l.data == .string and l.data.string.len > 0) {
+            const code = l.data.string;
+            const slot = try others.getOrPut(arena, code);
+            if (!slot.found_existing) {
+                var ignored = y.diag.List.init(arena);
+                const p = try arena.create(y.project.Project);
+                p.* = try translatedProject(code, &ignored, false);
+                p.output_name = proj.output_name;
+                slot.value_ptr.* = p;
+            }
+            names = .{ .proj = slot.value_ptr.*, .folder = code };
+        };
         const set_name = if (f.get("set")) |s| (if (s.data == .string) s.data.string else "") else "";
         const ext = if (f.get("ext")) |e| (if (e.data == .string) e.data.string else "png") else "png";
-        const set = proj.findSet(set_name) orelse {
+        const set = names.proj.findSet(set_name) orelse {
             w.end = 0;
             try w.writeAll("{\"error\":\"unknown set\"}");
             return 1;
         };
         own.* = names.template(set) != null;
-        var owner: y.outname.Taken.Owner = .{ .set = set.name };
+        var owner: y.outname.Taken.Owner = .{ .set = set.name, .lang = names.folder orelse "" };
         const path = if (f.get("card") != null) blk: {
             const index = cardOf(f);
             if (index >= set.cards.len) {
@@ -990,6 +1021,45 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
         const card_index = cardOf(&req);
         const date = if (req.get("date")) |d| (if (d.data == .string) d.data.string else "1970-01-01") else "1970-01-01";
         try y.exprapi.writeEval(gpa, arena, w, getAssets(), set, field, src, .{ .card = card_index, .date = date, .now = clock.now, .utc_offset = clock.utc_offset });
+        return 0;
+    }
+
+    if (std.mem.eql(u8, op, "check_langs")) {
+        const set_name = if (req.get("set")) |s| (if (s.data == .string) s.data.string else "") else "";
+        const card_index = cardOf(&req);
+        const date = if (req.get("date")) |d| (if (d.data == .string) d.data.string else "1970-01-01") else "1970-01-01";
+        const source_set = proj.findSet(set_name) orelse {
+            try w.writeAll("{\"error\":\"unknown set\"}");
+            return 1;
+        };
+        const a = getAssets();
+        // The card in the source language: its problems and text sizes.
+        var in_source = y.diag.List.init(arena);
+        const source_sizes = try evaluate(arena, a, source_set, card_index, date, clock, &in_source);
+        const langs: []const y.json.Node = if (req.get("langs")) |l| (if (l.data == .array) l.data.array else &.{}) else &.{};
+        try w.writeAll("{\"langs\":[");
+        for (langs, 0..) |*l, i| {
+            const code = if (l.data == .string) l.data.string else "";
+            var ignored = y.diag.List.init(arena);
+            const p = try translatedProject(code, &ignored, false);
+            var found = y.diag.List.init(arena);
+            try found.items.appendSlice(arena, in_source.items.items);
+            const before = found.items.items.len;
+            if (p.findSet(set_name)) |set| {
+                const sizes = try evaluate(arena, a, set, card_index, date, clock, &found);
+                if (card_index < set.cards.len) try y.langfit.compare(&found, set, set.cards[card_index].id, source_set.lang, source_sizes, sizes);
+            }
+            const new: y.diag.List = .{ .arena = arena, .items = .fromOwnedSlice(found.items.items[before..]) };
+            if (i > 0) try w.writeByte(',');
+            try w.writeAll("{\"lang\":");
+            try y.json.writeString(w, code);
+            try w.writeAll(",\"diagnostics\":");
+            try new.writeJson(w);
+            try w.writeByte('}');
+        }
+        try w.writeAll("]");
+        try writeMissingFiles(w);
+        try w.writeAll("}");
         return 0;
     }
 

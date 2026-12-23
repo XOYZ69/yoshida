@@ -144,6 +144,24 @@ put(
 	ok("eval with lang", JSON.stringify(ev).includes("en:Apple"), JSON.stringify(ev).slice(0, 300));
 }
 {
+	// Files of an export in several languages: folders like --lang, unless
+	// the template has {lang}.
+	const files = [
+		{ set: "s", card: 0, ext: "png" },
+		{ set: "s", card: 0, ext: "png", lang: "de" },
+		{ set: "s", card: 0, ext: "png", lang: "en" },
+		{ set: "s", ext: "pdf", lang: "fr" },
+		{ set: "s", ext: "png", sheet: 2, lang: "en" },
+	];
+	const names = (output_name, list = files) => call({ op: "names", files: list, ...(output_name === undefined ? {} : { output_name }) })[1];
+	ok("names: a folder per language", names().names.join() === "s/a.png,de/s/a.png,en/s/a.png,fr/s.pdf,en/s-2.png" && names().problem === null, JSON.stringify(names()));
+	const t = names("{title}-{lang}", files.slice(1, 3));
+	ok("names: {lang} and the translated text", t.names.join() === "Apfel-de.png,Apple-en.png" && t.problem === null, JSON.stringify(t));
+	const c = names("x", files.slice(1, 3));
+	ok("names: a fixed name is one file per language", c.names.join() === "de/x.png,en/x.png" && c.problem === null, JSON.stringify(c));
+	ok("names: a clash inside a language is found", names("{lang}", [files[2], { ...files[2], card: 1 }]).problem?.message.includes("'en.png'"));
+}
+{
 	// A new strings file between two requests: the project is loaded again
 	// and the next answer has the new string, never one of the old file.
 	const evalEn = () => {
@@ -215,6 +233,27 @@ put(
 	ok("strings: a string by the item's key", by["steps.1.name"]?.text === "Mix");
 	ok("strings: item_key is null for a design text", by["t.text"]?.item_key === null);
 	ok("strings: a key of digits names no item (it reads as an index)", by["steps.2.note"]?.item_key === null);
+}
+{
+	// check_langs: what only a language does to a card.
+	put("d2.design.json", JSON.stringify({
+		format: 1,
+		name: "d2",
+		canvas: { width: 200, height: 40 },
+		params: { title: { type: "text", default: "" } },
+		layers: [{ id: "t", type: "text", text: "{title}", at: { x: 0, y: 0 }, size: 20, max_width: 100, min_size: 8 }],
+	}));
+	put("c2.cards.json", JSON.stringify({ format: 1, design: "d2.design.json", cards: [{ id: "k", title: "Ei" }, { id: "long", title: "W".repeat(60) }] }));
+	put("yoshida.json", JSON.stringify({ format: 1, name: "t", languages: { source: "de", targets: ["en", "fr"] }, sets: [{ name: "s2", design: "d2.design.json", cards: "c2.cards.json" }] }));
+	put("lang/en.strings.json", JSON.stringify({ format: 1, lang: "en", cards: { "c2.cards.json": { k: { title: "One egg, boiled" }, long: { title: "M".repeat(60) } } } }));
+	const langs = (card) => call({ op: "check_langs", set: "s2", card, langs: ["en", "fr"] })[1].langs;
+	const k = langs(0);
+	ok("check_langs: one answer per language", k.map((l) => l.lang).join() === "en,fr", JSON.stringify(k));
+	ok("check_langs: text much smaller than in the source", k[0].diagnostics.length === 1 && k[0].diagnostics[0].code === 3217 && k[0].diagnostics[0].card === "k", JSON.stringify(k[0]));
+	ok("check_langs: nothing for the untranslated language", k[1].diagnostics.length === 0);
+	ok("check_langs: a problem the source has too is not repeated", langs(1).every((l) => l.diagnostics.length === 0), JSON.stringify(langs(1)));
+	ok("check_langs: no such set", call({ op: "check_langs", set: "zz", card: 0, langs: ["en"] })[0] === 1);
+	ok("check_langs: no such card", langs(99).every((l) => l.diagnostics.length === 0));
 }
 
 if (failed > 0) {

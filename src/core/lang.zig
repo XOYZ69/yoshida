@@ -465,6 +465,13 @@ pub fn apply(arena: Allocator, diags: *diag.List, vfs: project.Vfs, proj: *const
                 try used.put(arena, @intFromPtr(n), {});
                 if (cards == null) cards = try arena.dupe(project.Card, set.cards);
                 try putCardText(arena, &cards.?[e.index], set.design, e, n.data.string);
+                // The source text of such a length is an error; a string
+                // is still drawn.
+                if (e.item == null) if (try design_mod.checkRange(arena, &set.design.params[e.param], .{ .text = n.data.string })) |msg| {
+                    const s = &strings.?;
+                    const lc = json.lineCol(s.src.text, n.pos);
+                    try diags.add(.{ .severity = .warning, .code = 2002, .file = s.src.file, .path = try json.pointerTo(arena, &s.root, n.pos), .line = lc.line, .col = lc.col, .message = try diags.fmt("'{s}': {s}", .{ e.key, msg }), .card = e.card });
+                };
             } else if ((opts.hints or opts.missing != null) and e.needed) {
                 const k = try std.fmt.allocPrint(arena, "{s}\x00{s}\x00{s}", .{ e.file, e.card.?, e.key });
                 if ((try without.getOrPut(arena, k)).found_existing) continue;
@@ -963,4 +970,45 @@ test "render in a language: card and design texts, and lang" {
     defer want.deinit(gpa);
     try std.testing.expectEqual(@as(usize, 0), diags.errorCount());
     try std.testing.expectEqual(want.lookHash(), got.lookHash());
+}
+
+test "a string over max_length is a warning; texts without a string are counted once" {
+    const gpa = std.testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var fs = project.MemFs.init(gpa);
+    defer fs.deinit();
+    // Two sets of the same cards.
+    try fs.put("yoshida.json",
+        \\{ "format": 1, "name": "t", "languages": { "source": "de", "targets": ["en", "fr"] },
+        \\  "sets": [{ "name": "s", "design": "d.design.json", "cards": "c.cards.json" },
+        \\           { "name": "s2", "design": "d.design.json", "cards": "c.cards.json" }] }
+    );
+    try fs.put("d.design.json",
+        \\{ "format": 1, "name": "d", "canvas": { "width": 100, "height": 50 },
+        \\  "params": { "title": { "type": "text", "default": "", "max_length": 6 } },
+        \\  "layers": [ { "id": "t", "type": "text", "text": "{title}", "at": { "x": 0, "y": 0 } },
+        \\              { "id": "l", "type": "text", "text": "STARK", "at": { "x": 0, "y": 20 } } ] }
+    );
+    try fs.put("c.cards.json",
+        \\{ "format": 1, "design": "d.design.json", "cards": [{ "id": "a", "title": "Apfel" }, { "id": "b", "title": "Birne" }] }
+    );
+    try fs.put("lang/en.strings.json",
+        \\{ "format": 1, "lang": "en", "cards": { "c.cards.json": { "a": { "title": "An apple" } } } }
+    );
+    var diags = diag.List.init(a);
+    const proj = try project.load(a, fs.vfs(), &diags);
+    const in = try checkAll(a, &diags, fs.vfs(), &proj);
+    // Only en has a file to evaluate the cards with.
+    try std.testing.expectEqual(@as(usize, 1), in.len);
+    try std.testing.expectEqual(@as(usize, 3), diags.items.items.len);
+    const long = diags.items.items[0];
+    try std.testing.expectEqual(@as(u16, 2002), long.code);
+    try std.testing.expectEqual(diag.Severity.warning, long.severity);
+    try std.testing.expectEqualStrings("/cards/c.cards.json/a/title", long.path);
+    try std.testing.expectEqualStrings("a", long.card.?);
+    try std.testing.expectEqual(@as(u16, 1124), diags.items.items[1].code);
+    try std.testing.expect(std.mem.startsWith(u8, diags.items.items[1].message, "2 text(s) have no 'en' string:"));
+    try std.testing.expect(std.mem.startsWith(u8, diags.items.items[2].message, "3 text(s) have no 'fr' string (there is no strings file):"));
 }
