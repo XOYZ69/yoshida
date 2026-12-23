@@ -8,7 +8,7 @@ description = "The HTTP API of yoshida-server."
 | Method and path         | Request                                                                    | Response                                                                               |
 | ----------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | `GET /api/capabilities` |                                                                            | `{ "version", "channel", "format", "render", "max_cards", "max_body_mb", "limits": { "layers", "repeat", "canvas", "image_mp", "set_cards" } }`; a limit is a number or `null` for unlimited, see [Limits](@/docs/limits-and-versioning.md#raising-a-limit) |
-| `POST /api/render`      | `{ "files": { path: base64 }, "set", "date", "now", "utc_offset", "format": "png" \| "png16" \| "jpg" \| "webp" \| "pdf" \| "svg", "vector", "scale", "crop_marks", "compression", "quality", "background", "sheet", "back", "manifest" }` | `application/zip` with `<set>/<card id>.png` (`.jpg`, `.webp`, `.svg` for those formats), or `application/pdf` for `pdf`, or 422 with `{ "error", "diagnostics" }` |
+| `POST /api/render`      | `{ "files": { path: base64 }, "set", "date", "now", "utc_offset", "lang", "format": "png" \| "png16" \| "jpg" \| "webp" \| "pdf" \| "svg", "vector", "scale", "crop_marks", "compression", "quality", "background", "sheet", "back", "manifest" }` | `application/zip` with `<set>/<card id>.png` (`.jpg`, `.webp`, `.svg` for those formats), or `application/pdf` for `pdf`, or 422 with `{ "error", "diagnostics" }` |
 | `GET /api/render/progress?job=<id>` |                                                               | `{ "found", "stage", "done", "total" }` for a render sent with `x-yoshida-job: <id>` |
 | `POST /api/telemetry/ping` | `{ "level": "basic" \| "advanced" }` | `204`. See [Usage Statistics](@/docs/telemetry.md) |
 | `POST /api/telemetry/events` | `{ "events": [{ "k": "feature" \| "export" \| "error", "n": name }] }` | `204` |
@@ -53,6 +53,7 @@ Request body (JSON):
 | `date`   | Used when `now` is not sent: `render.date` is this date, `render.time` is `00:00:00` and `render.now` is that date at midnight UTC. With neither `date` nor `now`, the server's current UTC instant is used. Format `YYYY-MM-DD` |
 | `now`    | UTC instant `YYYY-MM-DDTHH:MM:SSZ`: `render.now`. `render.date` and `render.time` are it shifted by `utc_offset`. Overrides `date`. A malformed value is **400** |
 | `utc_offset` | Hours from UTC, -14 to 14, fractions allowed. Replaces the project's `utc_offset`. Outside that range is **400** |
+| `lang` | Optional. A language of the project's [`languages`](@/docs/translation.md): the cards are drawn with the strings of `lang/<code>.strings.json`, like `render --lang`. The source language draws the texts as written. A code that is not one of the project's, or a strings file with errors, is **422** with the diagnostics; not a text is **400** |
 | `format` | `png` (8-bit, default), `png16`, `jpg`, `webp` (see [JPEG and WebP](@/docs/command-line.md#jpeg-and-webp)), `pdf` (one PDF, one page per card) or `svg` (one [SVG file](@/docs/command-line.md#svg) per card). Anything else is **400** |
 | `vector` | Optional. `true` with `"format": "pdf"` draws the pages as vectors instead of images (see [Command Line: PDF](@/docs/command-line.md#pdf)). Default `false`. Not a boolean, or `true` with another format, is **400** |
 | `scale`  | Optional, a number from 1 to 4. For `png`, `png16` and the image `pdf`: render at this many times the canvas size (default 1); the PNG dpi grows with it and PDF pages keep their size, and a side over 10000 pixels is a 422 with error 5001. For `svg` and the vector `pdf`: pixels per canvas pixel for the parts that stay pixels (layers with a convolution filter), default 2. Anything else is **400** |
@@ -73,7 +74,7 @@ Other statuses (all with `{ "error": "..." }`):
 
 | Status | When                                                                                                      |
 | ------ | --------------------------------------------------------------------------------------------------------- |
-| 400    | Body is not JSON, `files` is missing or not an object, a file is not base64, a path leaves the project, or `format`, `now`, `utc_offset`, `vector`, `scale`, `crop_marks`, `sheet`, `back`, `manifest`, `compression`, `quality` or `background` is invalid |
+| 400    | Body is not JSON, `files` is missing or not an object, a file is not base64, a path leaves the project, or `format`, `now`, `utc_offset`, `lang`, `vector`, `scale`, `crop_marks`, `sheet`, `back`, `manifest`, `compression`, `quality` or `background` is invalid |
 | 403    | Rendering is disabled (`--no-render`)                                                                     |
 | 404    | Unknown set, unknown `/api/...` path                                                                      |
 | 405    | `POST /api/render` with another method; non-GET/HEAD for static files                                     |
