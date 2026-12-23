@@ -107,7 +107,7 @@ The [Problems panel](@/docs/builder-problems.md) collects them, groups identical
 | 1121 | error | A set's `back` or `sheet.last` in yoshida.json names a set or card that does not exist (or a back set without cards), `last: "back"` with no `back`, or a reserved `last` on a 1x1 sheet |
 | 1122 | error | A language code in `languages` or a strings file is not valid or is listed twice, a strings file's `lang` does not match its name, or `--lang` names a language the project does not have (or the project has no `languages`); see [Translation](@/docs/translation.md) |
 | 1123 | warning | A string in a strings file matches no text of the project (unknown card file, card or layer, or a field that is not translated), or a target language has no strings file |
-| 1124 | hint | `check --lang`: a text has no string in that language, so it is drawn in the source language |
+| 1124 | hint | `check --lang`: a text has no string in that language, so it is drawn in the source language. `check` without `--lang`: how many such texts a language has |
 | 1125 | warning | `output_name` in yoshida.json gives two cards the same file name, so they cannot be exported together; add `{id}`, `{n}` or `{set}`. See [File names](@/docs/project-layout-and-manifest.md#file-names) |
 | 1201 | error | File not found |
 | 1202 | error | CSV syntax error (also a missing header row, or a row with the wrong number of fields) |
@@ -118,7 +118,7 @@ The [Problems panel](@/docs/builder-problems.md) collects them, groups identical
 | Code | Severity | Meaning |
 | --- | --- | --- |
 | 2001 | warning | Card sets an unknown param |
-| 2002 | error | Value outside `min` / `max` / `max_length` |
+| 2002 | error | Value outside `min` / `max` / `max_length`. A warning for a string in a strings file that is longer than `max_length`: it is still drawn |
 | 2003 | error | Required param missing |
 | 2004 | error | Duplicate card id |
 | 2005 | error | Card id not safe as a file name |
@@ -161,6 +161,7 @@ The [Problems panel](@/docs/builder-problems.md) collects them, groups identical
 | 3214 | warning | A 1D code's label is wider than its bars, or the box is too short for bars and label (the label is left out) |
 | 3215 | warning | A repeat grid has more iterations than `columns` x `rows` cells; the rest are left out |
 | 3216 | warning | An image layer's `source` rectangle has nothing of the picture in it; nothing is drawn |
+| 3217 | warning | A text is drawn below 80 % of its size in the source language, because auto-shrink had to make a longer string fit (`check`, and the editor's [language check](@/docs/translation.md#language-check)) |
 
 ### 4xxx: assets
 

@@ -40,6 +40,7 @@ Typical use: put the project files with `vfs_put`, call `request` with a UTF-8 J
 { "op": "look", "set": "name", "card": 0, "date": "2026-10-07" }
 { "op": "strings", "lang": "en" }
 { "op": "names", "files": [{ "set": "name", "card": 0, "ext": "png" }] }
+{ "op": "check_langs", "set": "name", "card": 0, "langs": ["en"], "date": "2026-10-07" }
 ```
 
 ### `info`
@@ -189,7 +190,7 @@ Evaluates `src` in place of the field at `path` while the card is rendered witho
 
 ### `names`
 
-The paths of files below an output folder, as [`output_name`](@/docs/project-layout-and-manifest.md#file-names) and the default names give them. A file is `{ "set", "card", "ext" }` for a card, `{ "set", "ext" }` for a PDF or the only sheet of a set, and with `"sheet": 2` for one of several sheets. `"output_name"` stands in for the project's template (`""` for the default names; a set's own stays), and `"folder": true` puts files in `"lang"` into a folder of that name, like `--lang`.
+The paths of files below an output folder, as [`output_name`](@/docs/project-layout-and-manifest.md#file-names) and the default names give them. A file is `{ "set", "card", "ext" }` for a card, `{ "set", "ext" }` for a PDF or the only sheet of a set, and with `"sheet": 2` for one of several sheets. `"output_name"` stands in for the project's template (`""` for the default names; a set's own stays), and `"folder": true` puts files in `"lang"` into a folder of that name, like `--lang`. A file with its own `"lang"` is named the same way in that language, so one request names (and checks for equal names) an export in several languages.
 
 Returns `{ "names": ["forge_fire.png"], "custom": [true], "problem": null }`: `custom` says which names come from a template, and `problem` is `{ "message", "hint" }` for a wrong template or two files of one name.
 
@@ -197,7 +198,9 @@ Returns `{ "names": ["forge_fire.png"], "custom": [true], "problem": null }`: `c
 
 In a project with [languages](@/docs/translation.md), every request that draws or evaluates cards (`render`, `svg`, `look`, `check_cards`, `pdf`, `pdf_page`, `pdf_back`, `sheet_card`, `scope`, `eval`) takes `"lang": "en"` and is answered in that language: card texts and text layers come from `lang/en.strings.json`, and the name `lang` is `"en"`. The translated project is made once per language and kept until a file changes. Without `"lang"` the cards are in the source language. A language the project does not have is error 1122 in the diagnostics, and the cards are drawn in the source language. A component on its own (`component:<path>`) gets `lang` but keeps its texts.
 
-`check` with `"lang"` adds a hint [1124] for every text without a string in that language. Without `"lang"` it reads the strings file of every target and reports its problems, without hints.
+`check` with `"lang"` adds a hint [1124] for every text without a string in that language. Without `"lang"` it reads the strings file of every target and reports its problems, with one hint per language for the number of texts without a string.
+
+`{ "op": "check_langs", "set", "card", "langs": ["en", "fr"], "date", "now", "utc_offset" }` evaluates one card in the source language and in each of these without drawing it, and returns `{ "langs": [{ "lang": "en", "diagnostics": [...] }] }`: only the problems the source does not have, among them text drawn much smaller than in the source [3217], as `yoshida check` finds them.
 
 `{ "op": "strings", "lang": "en" }` lists every text the strings file can translate, for a translation view:
 

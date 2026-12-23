@@ -47,6 +47,7 @@ src/core/        the I/O-free core (module "yoshida")
   manifest.zig     the JSON list of written files (--manifest)
   outname.zig      the names of the written files (output_name, --name)
   lang.zig         translation: the languages, strings files and a project drawn in a language
+  langfit.zig      text sizes in a language compared with the source language
   limits.zig       the size limits and how a front end raises them
   symbol.zig       what every barcode encoder returns; barcode.zig picks one
   qr.zig, linear.zig, datamatrix.zig, aztec.zig, pdf417.zig (pdf417_table.zig)   the barcode encoders
@@ -110,7 +111,7 @@ The C code (`stb_image`, `stb_truetype`, `simplewebp`) is compiled freestanding 
 - `lib/builder/`: layer tree, stage (canvas overlay), inspector, params panel, fields.
 - `lib/data/`: the Data stage (card grid, record view, list editor, card import).
 - `lib/projectstage/`: the Project stage (what is still to do per design and set, stats with the render cost per design, the settings of `yoshida.json`).
-- `lib/translate/`: the Translate stage (the project's languages, every text beside its string in a language from the core's `strings` op, filters, keyboard editing, the card in both languages with what the language does to it, the CSV/TSV table for translators, copy and paste for a translation tool, export in a language, the review of a card in a language; `strings.ts` writes `lang/<code>.strings.json` and refuses files the core cannot read).
+- `lib/translate/`: the Translate stage (the project's languages, every text beside its string in a language from the core's `strings` op, filters, keyboard editing, the card in both languages with what the language does to it, the CSV/TSV table for translators, copy and paste for a translation tool, export in a language, the review of a card in a language, the language check's list of all languages (`langcheck.ts`, `LangCheckWindow.svelte`); `strings.ts` writes `lang/<code>.strings.json` and refuses files the core cannot read).
 - `lib/review/`: the Review stage (every card as a thumbnail with its review status, filters, keyboard review, export, the before/after of a card changed since its approval; the pictures kept at approval live in this browser's IndexedDB, not in `qa.json`).
 - `lib/search/`: search and replace across the project (`find.ts`: matches, replacements, where a match leads; `check.ts`: the core's JSON and CSV rules, so a replace never writes a file the core cannot read; `SearchWindow.svelte`).
 - `lib/backup/`: backups and snapshots (`snapshots.ts`: snapshots in IndexedDB, each file content stored once, bounded per project and in bytes; `archive.ts`: backup files with the browser's own data in `.yoshida/editor/`, and the backup of all projects; the Project stage's Backup section).
