@@ -10,6 +10,9 @@ On macOS use <kbd>Cmd</kbd> where the table says <kbd>Ctrl</kbd>. Shortcuts that
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Undo |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd> | Redo |
 | <kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>X</kbd> / <kbd>V</kbd> | Copy, cut, paste layers (system clipboard) |
+| <kbd>Ctrl</kbd>+<kbd>K</kbd> | Jump to a design, set, card, layer, file or command |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> | [Search and replace in the whole project](@/docs/search-and-backup.md) (in an expression field: format the expression) |
+| <kbd>Ctrl</kbd>+<kbd>F</kbd> | Search the open file (JSON view) |
 | <kbd>Ctrl</kbd>+<kbd>A</kbd> | Select all unlocked top-level layers |
 | <kbd>Ctrl</kbd>+<kbd>D</kbd> | Duplicate the selection |
 | <kbd>Ctrl</kbd>+<kbd>G</kbd> | Group the selection |

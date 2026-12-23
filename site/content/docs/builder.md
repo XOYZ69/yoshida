@@ -69,7 +69,7 @@ Hovering a button or a field shows what it does in a tooltip drawn like the expr
 - Fields a layer inherits through [`extends`](@/docs/extends.md) are marked with ↳; editing one adds an override to this layer.
 - Renaming a layer updates every `@id` reference and `extends`. Renaming a param updates every layer field and every card file of the design, in one undo step.
 - While the design has errors, the last good picture stays on the canvas, dimmed, and the problems show next to the fields they belong to.
-- Undo and redo cover builder, card form and text edits. A drag, a scrub or a run of nudges is one step, and a param rename across several files is one step too.
+- Undo and redo cover builder, card form and text edits. A drag, a scrub or a run of nudges is one step, and a param rename across several files is one step too, as is a [replace across the project](@/docs/search-and-backup.md).
 
 ## Pages
 
@@ -84,6 +84,7 @@ Hovering a button or a field shows what it does in a tooltip drawn like the expr
 - [Problems](@/docs/builder-problems.md): the problems panel
 - [Expression editor](@/docs/builder-expression-editor.md): highlighting, completion, reference
 - [Card review](@/docs/qa-review.md): approve cards and track what changed
+- [Search, replace and backups](@/docs/search-and-backup.md): search and replace in every file, backups, snapshots
 - [Shortcuts](@/docs/builder-shortcuts.md)
 
 <img class="only-light" src="../images/editor-project-menu-light.png" alt="The project menu" width="509" height="596">

@@ -78,6 +78,7 @@ To write or change yoshida files, read the reference first: it is one page with 
 - [Files](https://yoshida.xoyz.dev/docs/builder-files/): The project's files as a folder tree: add, rename, move and delete.
 - [Problems](https://yoshida.xoyz.dev/docs/builder-problems/): Every error, warning and hint in one panel, with jump-to-source.
 - [Expression editor](https://yoshida.xoyz.dev/docs/builder-expression-editor/): Suggestions, signatures, hover info, formatting and the formula window for expression fields.
+- [Search, replace and backups](https://yoshida.xoyz.dev/docs/search-and-backup/): Search and replace across every file of a project, download backups, and go back to a snapshot.
 - [Shortcuts](https://yoshida.xoyz.dev/docs/builder-shortcuts/): Keyboard shortcuts for the editor.
 - [Saving, Images and Privacy](https://yoshida.xoyz.dev/docs/saving-images-and-privacy/): Where the editor keeps your work, and what leaves your machine.
 

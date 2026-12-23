@@ -9,7 +9,8 @@ Every change is saved automatically in the browser's storage (IndexedDB), with *
 
 - Closing the tab loses nothing. The last project opens again on the next visit, and the **project menu** lists every saved project.
 - An example is only saved once you change it, and opening an example from the menu always gives a fresh copy.
-- The editor asks the browser to keep this storage (`navigator.storage.persist()`), but **clearing site data still deletes it**. Use **Export project file** (project menu) to keep a copy.
+- The editor asks the browser to keep this storage (`navigator.storage.persist()`), but **clearing site data still deletes it**. Use **Export project file** or **Backup and snapshots…** (project menu) to keep a copy; **Back up all projects** saves every project of the browser in one file (see [Search, replace and backups](@/docs/search-and-backup.md#backups)).
+- Before a change that touches many files (a replace across the project, an import that deletes cards, a restore, a reload from the linked folder) the editor keeps a [snapshot](@/docs/search-and-backup.md#snapshots) of the project in the same storage, so you can go back after a reload too.
 
 <img class="only-light" src="../images/editor-project-menu-light.png" alt="The project menu" width="509" height="596">
 <img class="only-dark" src="../images/editor-project-menu-dark.png" alt="The project menu" width="509" height="596">
@@ -19,7 +20,7 @@ Every change is saved automatically in the browser's storage (IndexedDB), with *
 The project's name in the top bar opens the menu, in sections:
 
 - **Start**: new project, open a folder, open a project file (`.yoshida`).
-- **This project**: new design (with its own card file), add files, link to a folder, export the project file, rename, delete from this browser.
+- **This project**: new design (with its own card file), add files, link to a folder, export the project file, backup and snapshots, rename, delete from this browser.
 - **Saved in this browser** and **Examples**.
 
 Next to it the editor shows whether the project is saved in this browser.
@@ -44,7 +45,7 @@ The project is also kept in this browser, as always, so a linked folder is a sec
 
 **Export project file** (project menu) downloads the whole project as `<name>.yoshida`, a zip with one folder inside, files at their project paths (images and fonts as files, not base64). It opens again with *Open project file…* (or by dropping it on the window); unpacked, it is a normal project folder for the CLI and the server.
 
-The project file is an ordinary zip with the media type `application/vnd.yoshida+zip`, so renaming it to `.zip` lets any archive tool open it. When opening, the editor removes a single top folder and uses its name as the project name. *Open project file…* also accepts a plain `.zip` of a project folder, such as an older export.
+The project file is an ordinary zip with the media type `application/vnd.yoshida+zip`, so renaming it to `.zip` lets any archive tool open it. When opening, the editor removes a single top folder and uses its name as the project name. *Open project file…* also accepts a plain `.zip` of a project folder, such as an older export, and a backup of all projects (each project in it is added as a new one). A backup may carry what only the browser had (pictures of approved cards, watch pins) in `.yoshida/editor/`; opening it puts them back, and the command line ignores that folder.
 
 ## Images
 

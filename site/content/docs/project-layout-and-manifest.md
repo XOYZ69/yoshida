@@ -159,7 +159,7 @@ The project menu's **Add set…** adds a card file for a design and lists it in 
 
 ## `.yoshida/`
 
-Reserved for caches. Do not commit it.
+Reserved for caches. Do not commit it. A backup downloaded from the editor keeps what only the browser had (pictures of approved cards, watch pins) in `.yoshida/editor/`; the command line ignores it (see [Search, replace and backups](@/docs/search-and-backup.md#backups)).
 
 ## Card review: `qa.json`
 

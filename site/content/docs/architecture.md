@@ -97,6 +97,8 @@ The C code (`stb_image`, `stb_truetype`, `simplewebp`) is compiled freestanding 
 - `lib/data/`: the Data stage (card grid, record view, list editor, card import).
 - `lib/projectstage/`: the Project stage (what is still to do per design and set, stats with the render cost per design, the settings of `yoshida.json`).
 - `lib/review/`: the Review stage (every card as a thumbnail with its review status, filters, keyboard review, export, the before/after of a card changed since its approval; the pictures kept at approval live in this browser's IndexedDB, not in `qa.json`).
+- `lib/search/`: search and replace across the project (`find.ts`: matches, replacements, where a match leads; `check.ts`: the core's JSON and CSV rules, so a replace never writes a file the core cannot read; `SearchWindow.svelte`).
+- `lib/backup/`: backups and snapshots (`snapshots.ts`: snapshots in IndexedDB, each file content stored once, bounded per project and in bytes; `archive.ts`: backup files with the browser's own data in `.yoshida/editor/`, and the backup of all projects; the Project stage's Backup section).
 - `lib/expr/`: the expression editor (highlighting, completion, signature help, reference, breadcrumb, formula panel, rewrites). `core.ts` loads `expr.wasm` on the main thread for tokens, syntax trees and formatting; `live.ts` describes the live values the panel asks the worker for.
 - `lib/fonts/`: the Fonts window's data. `sfnt.ts` reads font files, `catalog.ts` the Google Fonts catalog and its downloads, `project.ts` the project's fonts and their licenses.
 - `lib/fonts/FontsWindow.svelte`: the [Fonts window](@/docs/builder-fonts.md).

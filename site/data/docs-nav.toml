@@ -181,6 +181,9 @@ path = "docs/builder-problems.md"
 title = "Expression editor"
 path = "docs/builder-expression-editor.md"
 [[group.item]]
+title = "Search, replace and backups"
+path = "docs/search-and-backup.md"
+[[group.item]]
 title = "Shortcuts"
 path = "docs/builder-shortcuts.md"
 [[group.item]]
