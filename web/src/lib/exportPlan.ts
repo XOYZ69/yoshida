@@ -283,7 +283,9 @@ export function cleanSettings(raw: unknown): ExportSettings {
 		langs: Array.isArray(r.langs)
 			? [
 					...new Set(
-						r.langs.filter((l): l is string => typeof l === "string" && l !== ""),
+						r.langs.filter(
+							(l): l is string => typeof l === "string" && l !== "",
+						),
 					),
 				]
 			: d.langs,
@@ -838,7 +840,8 @@ export function planExport(
 					!(sheet && !imageFormats.length && !pdf && noSheet.includes(x.set)),
 			) ?? targets[0];
 		const id = sets.find((x) => x.name === t.set)?.cards[t.cards[0]] ?? "";
-		if (imageFormats.length) fileName = `${id}${tail}.${extensions[imageFormats[0]]}`;
+		if (imageFormats.length)
+			fileName = `${id}${tail}.${extensions[imageFormats[0]]}`;
 		else if (sheet)
 			fileName = `${project}-${t.set}${tail}.${extensions[s.sheetFormat ?? "png"]}`;
 		else if (s.scope === "card") fileName = `${id}${tail}.pdf`;

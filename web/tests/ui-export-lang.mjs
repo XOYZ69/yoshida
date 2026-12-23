@@ -94,8 +94,8 @@ async function download(click) {
 		p.waitForEvent("download", { timeout: 60000 }),
 		click(),
 	]);
-	// Keys and buttons wait until the export is done.
-	await p.waitForTimeout(400);
+	// Keys and buttons wait until the progress window is gone.
+	await p.waitForSelector(".progress", { state: "detached", timeout: 15000 });
 	return {
 		name: dl.suggestedFilename(),
 		data: new Uint8Array(await readFile(await dl.path())),
@@ -153,8 +153,7 @@ const openDialog = async () => {
 };
 const lang = (l) => id("export-langs").locator(`input[value="${l}"]`);
 const setLangs = async (...on) => {
-	for (const l of ["de", "en", "fr"])
-		await lang(l).setChecked(on.includes(l));
+	for (const l of ["de", "en", "fr"]) await lang(l).setChecked(on.includes(l));
 };
 const formats = async (...on) => {
 	for (const f of ["PNG", "JPEG", "WebP", "SVG", "PDF", "Sheet"]) {
@@ -235,7 +234,13 @@ d = await run();
 		same(got["de/drinks/a.png"], de["drinks/a.png"]) &&
 			same(got["en/drinks/a.png"], en["en/drinks/a.png"]),
 	);
-	for (const f of ["drinks.png", "drinks/a.svg", "drinks/a.jpg", "drinks/a.webp", "drinks.pdf"])
+	for (const f of [
+		"drinks.png",
+		"drinks/a.svg",
+		"drinks/a.jpg",
+		"drinks/a.webp",
+		"drinks.pdf",
+	])
 		ok(
 			`${f} is another file in each language`,
 			!same(got[`de/${f}`], got[`en/${f}`]) &&
@@ -282,8 +287,7 @@ ok(
 d = await run();
 ok(
 	"and in the ZIP",
-	paths(d) ===
-		"Apple 2_en.png,Apple_en.png,Pomme 2_fr.png,Pomme_fr.png",
+	paths(d) === "Apple 2_en.png,Apple_en.png,Pomme 2_fr.png,Pomme_fr.png",
 	paths(d),
 );
 await openDialog();
@@ -311,9 +315,7 @@ ok(
 		same(unzipSync(d.data)["en/drinks/a.png"], en["en/drinks/a.png"]),
 	`${d.name} ${paths(d)}`,
 );
-d = await download(() =>
-	p.locator('.exports button:text-is("ZIP")').click(),
-);
+d = await download(() => p.locator('.exports button:text-is("ZIP")').click());
 ok(
 	"the top bar's stays the source",
 	d.name === "tongues-drinks.zip" &&
@@ -350,8 +352,7 @@ ok(
 		["de", "en", "fr"]
 			.flatMap((l) => [`${l}/drinks/a.png`, `${l}/drinks/b.png`])
 			.join() &&
-		new TextDecoder().decode(unzipSync(d.data)["fr/drinks/a.png"]) ===
-			'"a fr"',
+		new TextDecoder().decode(unzipSync(d.data)["fr/drinks/a.png"]) === '"a fr"',
 	paths(d),
 );
 
