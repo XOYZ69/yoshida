@@ -3,10 +3,14 @@
 // still to do in each (problems, review, missing files, empty values),
 // and beside it the selected entry in detail, where every line leads to
 // the place that fixes it.
+
 import type { Diagnostic } from "../engine";
 import type { QaStatus } from "../qa";
+import { Panel, winW } from "../state/layout.svelte";
 import type { Project } from "../state/project.svelte";
+import FoldAll from "../ui/FoldAll.svelte";
 import Icon from "../ui/Icon.svelte";
+import PanelSplit from "../ui/PanelSplit.svelte";
 import { filterWord, type Go } from "./go";
 import type { ProjectStageUi, Selection } from "./state.svelte";
 import {
@@ -181,6 +185,12 @@ $effect(() => {
 	void current;
 	showAll = false;
 });
+
+const detailW = new Panel("project.detail", {
+	size: 340,
+	min: 240,
+	room: () => winW() - 340,
+});
 </script>
 
 {#snippet qabar(qa: QaCounts, cards: number)}
@@ -217,10 +227,10 @@ $effect(() => {
   {/if}
 {/snippet}
 
-<div class="ov">
+<div class="ov" style:grid-template-columns="minmax(0, 1fr) 1px {detailW.css()}">
   <div class="tablewrap" bind:this={table} role="grid" tabindex="0" aria-label="Designs and sets" aria-rowcount={rows.length + 1} onkeydown={onkey} data-testid="project-table">
     <div class="tr th" role="row">
-      <span role="columnheader" class="c-name">Design / set</span>
+      <span role="columnheader" class="c-name"><FoldAll what="designs" total={todo.designs.length} shut={todo.designs.filter((d) => ui.collapsed.has(d.design)).length} oncollapse={() => ui.collapse(todo.designs.map((d) => d.design))} onexpand={() => ui.collapse([])} />Design / set</span>
       <span role="columnheader" class="c-n">Cards</span>
       <span role="columnheader" class="c-qa">Review</span>
       <span role="columnheader" class="c-n" title="Errors">Errors</span>
@@ -289,6 +299,7 @@ $effect(() => {
     {/each}
   </div>
 
+  <PanelSplit panel={detailW} label="Details width" after />
   <aside class="detail" data-testid="project-detail">
     {#if current.kind === 'project'}
       <header><h2>Project files</h2><p class="sub">yoshida.json, components and shared files</p></header>
@@ -412,7 +423,6 @@ $effect(() => {
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 340px;
   }
   .tablewrap {
     min-height: 0;
@@ -468,6 +478,7 @@ $effect(() => {
     background: var(--bg-bar);
     font-weight: 600;
   }
+  .th .c-name,
   .design .c-name,
   .set .c-name,
   .proj .c-name {
@@ -526,7 +537,7 @@ $effect(() => {
     background: var(--line-strong);
   }
   .dot.ok {
-    background: var(--tag-green);
+    background: var(--ok);
   }
   .badge {
     font-size: 10px;
@@ -598,7 +609,7 @@ $effect(() => {
   }
   .bar .ap,
   .sw.approved {
-    background: var(--tag-green);
+    background: var(--ok);
   }
   .bar .nc,
   .sw.needs-changes {
@@ -653,7 +664,6 @@ $effect(() => {
   .detail {
     min-height: 0;
     overflow: auto;
-    border-left: 1px solid var(--line);
     background: var(--bg);
     font-size: 12.5px;
   }

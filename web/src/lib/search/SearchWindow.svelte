@@ -6,7 +6,9 @@
 // Design, else the line in the JSON view). Replacing writes every changed
 // file as one undo step, after a snapshot (the caller does both); a file
 // that would no longer be readable is left as it is and named.
+
 import { formatSize } from "../store";
+import FoldAll from "../ui/FoldAll.svelte";
 import Window from "../ui/Window.svelte";
 import {
 	decodeText,
@@ -289,6 +291,7 @@ const fileSize = (p: string) => formatSize(files.get(p)?.byteLength ?? 0);
         No matches.
       {:else}
         {plural(result.total, 'match')} in {plural(result.files.length, 'file')}{result.capped ? ` (the first ${SEARCH_LIMIT.toLocaleString('en')}; Replace all replaces every one)` : ''}{refused.size ? ` · ${plural(refused.size, 'file')} would not be readable and stay as they are` : ''}
+        <span class="folds"><FoldAll what="files" total={result.files.length} shut={result.files.filter((f) => ui.folded.has(f.path)).length} oncollapse={() => ui.foldAll(result!.files.map((f) => f.path))} onexpand={() => ui.foldAll([])} /></span>
       {/if}
     </div>
     {#if result?.skipped.length}
@@ -333,6 +336,10 @@ const fileSize = (p: string) => formatSize(files.get(p)?.byteLength ?? 0);
 </Window>
 
 <style>
+  .folds {
+    float: right;
+    margin: -1px 0;
+  }
   .ps {
     display: flex;
     flex-direction: column;
@@ -563,7 +570,7 @@ const fileSize = (p: string) => formatSize(files.get(p)?.byteLength ?? 0);
     color: inherit;
   }
   ins {
-    background: color-mix(in srgb, var(--tag-green, #3a3) 26%, transparent);
+    background: color-mix(in srgb, var(--ok) 26%, transparent);
     color: inherit;
     text-decoration: none;
   }

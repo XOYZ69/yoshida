@@ -6,6 +6,7 @@ import ListEditor from "./data/ListEditor.svelte";
 import { paramSections } from "./design";
 import type { CardInfo, Param } from "./engine";
 import ColorPicker from "./ui/ColorPicker.svelte";
+import FoldAll from "./ui/FoldAll.svelte";
 import Icon from "./ui/Icon.svelte";
 import ImagePicker from "./ui/ImagePicker.svelte";
 import Select from "./ui/Select.svelte";
@@ -42,6 +43,7 @@ const sections = $derived(
 		(p) => (p.group ?? "").trim(),
 	),
 );
+const named = $derived(sections.map((x) => x.group).filter(Boolean));
 let folded = $state(new Set<string>());
 /** The field being edited shows its note below it. */
 let focused: string | null = $state(null);
@@ -95,6 +97,9 @@ function set(p: Param, raw: string | boolean) {
     {:else}
       <p class="note">This design has no card data file, so values cannot be saved. Add a <code>*.cards.json</code> file that names this design.</p>
     {/if}
+  {/if}
+  {#if named.length}
+    <div class="folds"><span>{named.length} group{named.length === 1 ? '' : 's'}</span><FoldAll what="groups" total={named.length} shut={named.filter((g) => folded.has(g)).length} oncollapse={() => (folded = new Set(named))} onexpand={() => (folded = new Set())} /></div>
   {/if}
   {#each sections as sec (sec.group)}
     {#if sec.group}
@@ -182,6 +187,15 @@ function set(p: Param, raw: string | boolean) {
   }
   .name b {
     color: var(--err);
+  }
+  .folds {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: -5px -4px -5px 0;
+    font-size: 11px;
+    color: var(--muted);
   }
   .section {
     all: unset;

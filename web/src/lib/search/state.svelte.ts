@@ -91,6 +91,11 @@ export class SearchUi {
 		this.folded = next;
 	}
 
+	/** Folds these files and opens every other. */
+	foldAll(paths: string[]) {
+		this.folded = new Set(paths);
+	}
+
 	/** Another project is shown. */
 	reset() {
 		this.excluded = new Set();

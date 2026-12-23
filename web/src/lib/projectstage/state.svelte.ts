@@ -123,6 +123,11 @@ export class ProjectStageUi {
 		this.collapsed = next;
 	}
 
+	/** Folds these designs and opens every other. */
+	collapse(designs: string[]) {
+		this.collapsed = new Set(designs);
+	}
+
 	/** The card checks as the to-do list reads them. */
 	cardChecks(files: Files): Map<string, CardCheck> {
 		const out = new Map<string, CardCheck>();

@@ -11,6 +11,7 @@ let revealed = 0;
 // layer's `visible`; the lock only stops canvas selection in the editor.
 // Dividers are titled rules that only organise the list. Right-click on
 // empty space opens the menu for adding layers.
+import FoldAll from "../ui/FoldAll.svelte";
 import { tick, untrack } from "svelte";
 import { componentLabel, includeOf } from "../components";
 import { childrenOf, isDivider, isGroup, type Obj } from "../design";
@@ -309,8 +310,28 @@ function finish() {
 	dragIds = [];
 	drop = null;
 }
+
+/** Every group of the tree, folded or not. */
+const groupIds = $derived.by(() => {
+	const out: string[] = [];
+	const walk = (list: Obj[]) => {
+		for (const l of list) {
+			if (!isGroup(l)) continue;
+			out.push(String(l.id));
+			walk(childrenOf(l));
+		}
+	};
+	walk(layers);
+	return [...new Set(out)];
+});
 </script>
 
+{#if groupIds.length}
+  <div class="bar">
+    <span>{groupIds.length} group{groupIds.length === 1 ? '' : 's'}</span>
+    <FoldAll what="groups" total={groupIds.length} shut={groupIds.filter((g) => folded.has(g)).length} oncollapse={() => (folded = new Set(groupIds))} onexpand={() => (folded = new Set())} />
+  </div>
+{/if}
 <ul
   bind:this={tree}
   class="tree"
@@ -432,6 +453,19 @@ function finish() {
 </ul>
 
 <style>
+  .bar {
+    position: sticky;
+    top: var(--bar-h);
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 1px 8px 1px 12px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--line);
+    font-size: 11px;
+    color: var(--muted);
+  }
   .tree {
     list-style: none;
     margin: 0;

@@ -19,7 +19,9 @@ const b = await chromium.launch();
 const ctx = await b.newContext({ viewport: { width: 1500, height: 950 } });
 // The tests assume no server: a server on the preview proxy would add its
 // telemetry notice on top of the editor.
-await ctx.route("**/api/capabilities", (r) => r.fulfill({ status: 404, body: "" }));
+await ctx.route("**/api/capabilities", (r) =>
+	r.fulfill({ status: 404, body: "" }),
+);
 const p = await ctx.newPage();
 const logs = [];
 let failed = 0;
@@ -125,7 +127,7 @@ ok(
 );
 ok(
 	"no reset button at the root",
-	(await p.locator(".browser .target button").count()) === 0,
+	(await p.locator(".browser .target .reset").count()) === 0,
 );
 await row("assets/fonts").locator(".row").click();
 ok(

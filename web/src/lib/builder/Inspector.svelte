@@ -8,7 +8,9 @@ let handled = 0;
 // is selected. Every field accepts a literal or an expression; fields a
 // layer inherits through `extends` are marked and editing them adds an
 // override to this layer.
-import { setContext, tick } from "svelte";
+import FoldAll from "../ui/FoldAll.svelte";
+import { Folds } from "../ui/folds.svelte";
+import { flushSync, setContext, tick } from "svelte";
 import {
 	type AlignMode,
 	ancestorsOf,
@@ -449,6 +451,11 @@ $effect(() => {
 			`[data-goto="${CSS.escape(f.key)}"]`,
 		);
 		if (!el) return;
+		const fold = el
+			.closest("section")
+			?.querySelector<HTMLElement>("[data-fold]")?.dataset.fold;
+		if (fold) folds.open(fold);
+		flushSync();
 		el.scrollIntoView({ block: "center" });
 		el.classList.remove("goto-flash");
 		void el.offsetWidth;
@@ -1071,6 +1078,25 @@ function commitConstJson() {
 	constJson = null;
 }
 let newFunction = $state("");
+
+/** The sections that fold; which are folded is kept for every layer. */
+const SECTIONS = [
+	"layer",
+	"effects",
+	"repeat",
+	"layout",
+	"group",
+	"args",
+	"origin",
+	"position",
+	"appearance",
+	"component",
+	"design",
+	"constants",
+	"functions",
+	"fonts",
+];
+const folds = new Folds("inspector");
 </script>
 
 {#snippet nameHead(kind: 'font' | 'function', name: string, suffix: string)}
@@ -1089,9 +1115,14 @@ let newFunction = $state("");
   {/if}
 {/snippet}
 
+{#snippet head(key: string, title: string, all = false)}
+  {@const shut = folds.shut(key)}
+  <h3 class="hd" class:shut data-fold={key}><button type="button" class="hdb" aria-label={title} aria-expanded={!shut} onclick={() => folds.toggle(key)}><Icon name={shut ? 'chevron-right' : 'chevron-down'} /></button>{title}{#if all}<span class="hall"><FoldAll {folds} ids={SECTIONS} /></span>{/if}</h3>
+{/snippet}
+
 {#snippet effectsSection()}
   <section>
-    <h3>Effects</h3>
+    {@render head('effects', 'Effects')}
     {#each effects as fx, i}
       <div class="effect">
         <div class="effect-head">
@@ -1122,7 +1153,7 @@ let newFunction = $state("");
 
 {#snippet repeatSection()}
     <section data-goto="repeat">
-      <h3>Repeat</h3>
+      {@render head('repeat', 'Repeat')}
       <div class="field-like">
         <span class="lbl">mode</span>
         <Select
@@ -1181,7 +1212,7 @@ let newFunction = $state("");
 {#snippet layoutSection()}
   {@const dir = layoutDirection}
   <section data-goto="layout">
-    <h3>Layout</h3>
+    {@render head('layout', 'Layout')}
     <div class="field-like">
       <span class="lbl">direction</span>
       <Select
@@ -1265,6 +1296,7 @@ let newFunction = $state("");
       <button class="back" onclick={onback} title="Back to the design settings (Esc)">‹ Design settings</button>
       <span class="sep" aria-hidden="true">/</span>
       <span class="here" title={ids.join(', ')}>{ids.length === 1 ? ids[0] : `${ids.length} layers`}</span>
+      {#if ids.length === 1}<span class="spacer"></span><FoldAll {folds} ids={SECTIONS} />{/if}
     </nav>
   {/if}
   {#if ids.length > 1}
@@ -1281,7 +1313,7 @@ let newFunction = $state("");
     </section>
   {:else if id && own && eff}
     <section>
-      <h3>{type === 'group' || type === 'divider' ? type : `${type} layer`}</h3>
+      {@render head('layer', type === 'group' || type === 'divider' ? type : `${type} layer`)}
       <div class="field-like">
         <span class="lbl">id</span>
         <input class="mono" value={id} onchange={(e) => renameTo(e.currentTarget.value.trim())} />
@@ -1305,7 +1337,7 @@ let newFunction = $state("");
     </section>
   {:else if ids.length === 1 && id && own && eff && isGroupLayer}
     <section>
-      <h3>Group contents</h3>
+      {@render head('group', 'Group contents')}
       {#if typeof eff.include === 'string'}
         <div class="component-note">
           <p><strong><Icon name="component" /> Component.</strong> The layers inside are shared: they live in <code>{eff.include}</code> ({usedBy(String(eff.include))}). Select one in the layer list or double-click it on the card to change it; the change shows in every design that includes the component. Moving, hiding, repeating or laying out this group only affects this design, and its args (below) give the component's params their values here.</p>
@@ -1333,7 +1365,7 @@ let newFunction = $state("");
     {#if typeof eff.include === 'string'}
       {@const inc = String(eff.include)}
       <section data-goto="args">
-        <h3>Args</h3>
+        {@render head('args', 'Args')}
         <ComponentArgs
           params={componentInfo(inc)?.params ?? null}
           args={own.args}
@@ -1354,7 +1386,7 @@ let newFunction = $state("");
       </section>
     {/if}
     <section>
-      <h3>Origin</h3>
+      {@render head('origin', 'Origin')}
       <Field label="translate.x" kind="number" optional value={ownVal(['translate', 'x'])} fallback={0} title="Moves everything inside; coordinates inside the group are relative to this point" bindings={numberParams} error={errorAt(['translate', 'x'])} path={pathOf(['translate', 'x'])} onchange={(v) => set(['translate', 'x'], v)} />
       <Field label="translate.y" kind="number" optional value={ownVal(['translate', 'y'])} fallback={0} bindings={numberParams} error={errorAt(['translate', 'y'])} path={pathOf(['translate', 'y'])} onchange={(v) => set(['translate', 'y'], v)} />
       <p class="hint">With a translate, the layers inside use coordinates relative to it, and moving the group on the canvas changes only the translate.</p>
@@ -1365,7 +1397,7 @@ let newFunction = $state("");
   {:else if ids.length === 1 && id && own && eff}
 
     <section>
-      <h3>Position and size</h3>
+      {@render head('position', 'Position and size')}
       {@render alignBar(true)}
       {#if type === 'polygon'}
         <div class="field-like">
@@ -1475,7 +1507,7 @@ let newFunction = $state("");
     </section>
 
     <section>
-      <h3>Appearance</h3>
+      {@render head('appearance', 'Appearance')}
       {#if type === 'text'}
         <Field label="text" kind="template" value={ownVal(['text']) ?? effVal(['text'])} bindings={textParams} error={errorAt(['text'])} path={pathOf(['text'])} onchange={(v) => set(['text'], v)} />
         {@const fontNow = String(effVal(['font']) ?? 'default')}
@@ -1660,7 +1692,7 @@ let newFunction = $state("");
   {:else if !ids.length}
     {#if component}
     <section>
-      <h3>Component</h3>
+      {@render head('component', 'Component', true)}
       <Field label="name" kind="text" value={doc.name} error={errorAt(['name'])} onchange={(v) => setDoc(['name'], v ?? '')} />
       <Field label="note" kind="text" optional value={doc.note} onchange={(v) => setDoc(['note'], v)} />
       {#if host}
@@ -1672,7 +1704,7 @@ let newFunction = $state("");
     </section>
     {:else}
     <section>
-      <h3>Design</h3>
+      {@render head('design', 'Design', true)}
       <Field label="name" kind="text" value={doc.name} error={errorAt(['name'])} onchange={(v) => setDoc(['name'], v ?? '')} />
       <Field label="width" kind="number" value={getPath(doc, ['canvas', 'width'])} bindings={numberParams} error={errorAt(['canvas', 'width'])} path={pathOf(['canvas', 'width'])} onchange={(v) => setDoc(['canvas', 'width'], v)} />
       <Field label="height" kind="number" value={getPath(doc, ['canvas', 'height'])} bindings={numberParams} error={errorAt(['canvas', 'height'])} path={pathOf(['canvas', 'height'])} onchange={(v) => setDoc(['canvas', 'height'], v)} />
@@ -1683,7 +1715,7 @@ let newFunction = $state("");
       {@render problemChip()}
     </section>
     <section>
-      <h3>Constants</h3>
+      {@render head('constants', 'Constants')}
       {#each consts as [name, v] (name)}
         {@const shape = constShape(v)}
         <div class="const" data-goto="const:{name}">
@@ -1729,7 +1761,7 @@ let newFunction = $state("");
     </section>
     {/if}
     <section>
-      <h3>Functions</h3>
+      {@render head('functions', 'Functions')}
       {#each functions as [name, fn]}
         <div class="effect" data-goto="function:{name}">
           <div class="effect-head">
@@ -1761,7 +1793,7 @@ let newFunction = $state("");
     </section>
     <section>
       <div class="section-head">
-        <h3>Fonts</h3>
+        {@render head('fonts', 'Fonts')}
         <span class="spacer"></span>
         <label class="toggle" title="Show a note field on every font, for example to tell 50 fonts apart"><input type="checkbox" checked={fontNotes} onchange={toggleFontNotes} /> Notes</label>
       </div>
@@ -1861,6 +1893,40 @@ let newFunction = $state("");
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--muted);
+  }
+  /* A heading folds its section. The button lies over the whole heading. */
+  .hd {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: -4px;
+  }
+  .hdb {
+    all: unset;
+    display: inline-flex;
+    cursor: pointer;
+  }
+  .hdb::after {
+    content: '';
+    position: absolute;
+    inset: -8px 0 -4px;
+  }
+  .hall {
+    position: relative;
+    z-index: 1;
+    margin: -4px 0 -4px auto;
+  }
+  .hd:hover {
+    color: var(--fg);
+  }
+  .hd.shut {
+    margin-bottom: 0;
+  }
+  section:has(> .hd.shut) > :global(:not(.hd)),
+  section:has(> .section-head > .hd.shut) > :global(:not(.section-head)),
+  .section-head:has(> .hd.shut) > :global(:not(.hd)) {
+    display: none;
   }
   .field-like {
     display: grid;
