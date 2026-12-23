@@ -45,6 +45,8 @@ export type BackupHost = {
 	listChanged: () => Promise<void>;
 	/** Opens a project saved in this browser. */
 	openSaved: (id: string) => Promise<boolean>;
+	/** The linked folder's name, or null: a restore writes there too. */
+	linked?: () => string | null;
 };
 
 const PREF = "yoshida.backup.browser-data";
@@ -250,6 +252,8 @@ export class Backups {
 			d.added.length && `${d.added.length} brought back`,
 			d.removed.length && `${d.removed.length} deleted (added since)`,
 		].filter(Boolean);
+		const linked = this.#host.linked?.();
+		if (linked) parts.push(`written to the folder '${linked}' too`);
 		const ok = await confirmAction({
 			title: `Restore the snapshot of ${when(meta.at)}?`,
 			message: `${parts.join(", ")}. The project as it is now is kept as a snapshot first, and Undo (Ctrl+Z) takes the restore back.`,

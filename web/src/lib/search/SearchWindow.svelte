@@ -153,6 +153,11 @@ async function run(all: boolean) {
 }
 
 function onkey(e: KeyboardEvent) {
+	// The editor's own keys (nudge, delete, stage digits, review letters)
+	// must not act on what is behind the window; undo and redo still do.
+	const k = e.key.toLowerCase();
+	if (!((e.ctrlKey || e.metaKey) && (k === "z" || k === "y")))
+		e.stopPropagation();
 	if (e.key === "Escape") {
 		e.preventDefault();
 		ui.close();

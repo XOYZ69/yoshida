@@ -774,6 +774,7 @@
 		blocked: () => folderBlocked(),
 		listChanged: () => autosave.list(),
 		openSaved: (id) => openSaved(id),
+		linked: () => sync.link?.name ?? null,
 	});
 	const review = new Review({
 		project,
