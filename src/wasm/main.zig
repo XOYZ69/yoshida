@@ -1347,7 +1347,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
         if (sheet_now) |*s| {
             const filled = sheet_used.count();
             if (filled > 0) result_bin = switch (format) {
-                .png => try s.encodePng(gpa),
+                .png => try s.encodePng(gpa, .serial),
                 .rgba => try gpa.dupe(u8, s.px),
                 .jpg => y.raster.encodeJpegRgba8(gpa, s.w, s.h, s.px, s.dpi, lossy) catch |e| switch (e) {
                     error.OutOfMemory => return error.OutOfMemory,

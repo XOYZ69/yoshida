@@ -1363,11 +1363,29 @@ pub fn encodePngLevel(gpa: Allocator, b: *const Bitmap, sixteen: bool, compressi
             }
         }
     };
-    return encodeRows(gpa, b.w, b.h, sixteen, b.dpi, compression, Rows{ .b = b, .sixteen = sixteen });
+    return encodeRows(gpa, b.w, b.h, sixteen, b.dpi, compression, Rows{ .b = b, .sixteen = sixteen }, @max(1, b.h), .serial);
 }
 
-/// Encodes straight-alpha 8-bit RGBA pixels (`w` x `h`, row-major) as PNG.
-pub fn encodePngRgba8(gpa: Allocator, w: u32, h: u32, rgba: []const u8, dpi: f64) ![]u8 {
+/// Runs jobs that do not depend on each other. The core starts no threads;
+/// a shell that has some gives its own (src/crew.zig).
+pub const Runner = struct {
+    ptr: ?*anyopaque = null,
+    /// Calls `job(jobs, i)` once for every i below `count`, on any thread
+    /// and in any order, and returns when all are done.
+    runFn: *const fn (ptr: ?*anyopaque, count: usize, jobs: *anyopaque, job: Job) void = oneByOne,
+
+    pub const Job = *const fn (jobs: *anyopaque, i: usize) void;
+    pub const serial: Runner = .{};
+
+    pub fn oneByOne(_: ?*anyopaque, count: usize, jobs: *anyopaque, job: Job) void {
+        for (0..count) |i| job(jobs, i);
+    }
+};
+
+/// Encodes straight-alpha 8-bit RGBA pixels (`w` x `h`, row-major) as PNG,
+/// a block of rows at a time. The blocks are the same whoever runs them, so
+/// the file is too.
+pub fn encodePngRgba8(gpa: Allocator, w: u32, h: u32, rgba: []const u8, dpi: f64, runner: Runner) ![]u8 {
     const Rows = struct {
         px: []const u8,
         w: usize,
@@ -1376,40 +1394,118 @@ pub fn encodePngRgba8(gpa: Allocator, w: u32, h: u32, rgba: []const u8, dpi: f64
             @memcpy(cur, r.px[y * r.w * 4 ..][0 .. r.w * 4]);
         }
     };
-    return encodeRows(gpa, w, h, false, dpi, .default, Rows{ .px = rgba, .w = w });
+    return encodeRows(gpa, w, h, false, dpi, .default, Rows{ .px = rgba, .w = w }, @max(1, png_block / (@as(usize, w) * 4 + 1)), runner);
 }
 
-/// PNG from rows that `src.row(y, out)` writes, RGBA at 8 or 16 bits.
-fn encodeRows(gpa: Allocator, width: u32, height: u32, sixteen: bool, dpi: f64, compression: Compression, src: anytype) ![]u8 {
-    const bpp: usize = if (sixteen) 8 else 4;
-    const stride = @as(usize, width) * bpp;
-    // Raw scanlines with a filter byte each (Paeth for every row).
-    const raw = try gpa.alloc(u8, (stride + 1) * height);
-    defer gpa.free(raw);
-    const prev = try gpa.alloc(u8, stride);
-    defer gpa.free(prev);
-    const cur = try gpa.alloc(u8, stride);
-    defer gpa.free(cur);
-    @memset(prev, 0);
-    for (0..height) |y| {
-        src.row(y, cur);
-        const row = raw[y * (stride + 1) ..][0 .. stride + 1];
-        row[0] = 4; // Paeth
-        for (0..stride) |i| {
-            const left: i16 = if (i >= bpp) cur[i - bpp] else 0;
-            const up: i16 = prev[i];
-            const ul: i16 = if (i >= bpp) prev[i - bpp] else 0;
-            const pp = left + up - ul;
-            const pa = @abs(pp - left);
-            const pb = @abs(pp - up);
-            const pc = @abs(pp - ul);
-            const pred: i16 = if (pa <= pb and pa <= pc) left else if (pb <= pc) up else ul;
-            row[1 + i] = cur[i] -% @as(u8, @intCast(pred));
-        }
-        @memcpy(prev, cur);
-    }
+/// Bytes of scanlines in a block of a sheet's PNG.
+const png_block = 1 << 20;
 
-    var out: std.Io.Writer.Allocating = .init(gpa);
+/// Writes the scanline of `cur` with its filter byte (Paeth for every row).
+fn paethRow(out: []u8, cur: []const u8, prev: []const u8, bpp: usize) void {
+    const n = cur.len;
+    out[0] = 4;
+    const o = out[1..][0..n];
+    // Without a pixel to the left the predictor is the one above.
+    for (o[0..bpp], cur[0..bpp], prev[0..bpp]) |*d, c, up| d.* = c -% up;
+    // Slices of one length: no bounds checks, so this becomes SIMD code.
+    const m = n - bpp;
+    for (o[bpp..][0..m], cur[bpp..][0..m], cur[0..m], prev[bpp..][0..m], prev[0..m]) |*d, c, l, u, q| {
+        const left: i16 = l;
+        const up: i16 = u;
+        const ul: i16 = q;
+        const pa = @abs(up - ul);
+        const pb = @abs(left - ul);
+        const pc = @abs(left + up - 2 * ul);
+        const other = if (pb <= pc) u else q;
+        d.* = c -% (if ((pa <= pb) and (pa <= pc)) l else other);
+    }
+}
+
+/// PNG from rows that `src.row(y, out)` writes, RGBA at 8 or 16 bits. Every
+/// `block_rows` rows are compressed on their own, by `runner`, into an IDAT
+/// chunk each; matches still reach into the rows before.
+fn encodeRows(gpa: Allocator, width: u32, height: u32, sixteen: bool, dpi: f64, compression: Compression, src: anytype, block_rows: usize, runner: Runner) ![]u8 {
+    const flate = std.compress.flate;
+    const Block = struct {
+        /// Compressed bytes, once done.
+        data: ?[]u8 = null,
+        crc: std.hash.Crc32 = undefined,
+        adler: u32 = 1,
+        /// Bytes before compression.
+        len: usize = 0,
+    };
+    const Blocks = struct {
+        gpa: Allocator,
+        height: usize,
+        stride: usize,
+        bpp: usize,
+        rows: usize,
+        options: flate.Compress.Options,
+        src: @TypeOf(src),
+        blocks: []Block,
+
+        fn job(ptr: *anyopaque, i: usize) void {
+            const s: *@This() = @ptrCast(@alignCast(ptr));
+            s.make(i) catch {}; // `data` stays null
+        }
+
+        fn make(s: *@This(), i: usize) !void {
+            const line = s.stride + 1;
+            const first = i * s.rows;
+            const end = @min(first + s.rows, s.height);
+            // The rows before the block that fill the window.
+            const from = first -| (flate.history_len + line - 1) / line;
+            const raw = try s.gpa.alloc(u8, line * (end - from));
+            defer s.gpa.free(raw);
+            const two = try s.gpa.alloc(u8, s.stride * 2);
+            defer s.gpa.free(two);
+            var prev = two[0..s.stride];
+            var cur = two[s.stride..];
+            if (from > 0) s.src.row(from - 1, prev) else @memset(prev, 0);
+            for (from..end, 0..) |y, n| {
+                s.src.row(y, cur);
+                paethRow(raw[n * line ..][0..line], cur, prev, s.bpp);
+                std.mem.swap([]u8, &prev, &cur);
+            }
+            const own = raw[(first - from) * line ..];
+            const before = raw[0 .. raw.len - own.len];
+
+            var z: std.Io.Writer.Allocating = try .initCapacity(s.gpa, own.len / 2 + 64);
+            defer z.deinit();
+            const window = try s.gpa.alloc(u8, flate.max_window_len);
+            defer s.gpa.free(window);
+            var comp = try flate.Compress.init(&z.writer, window, .raw, s.options);
+            if (before.len > 0) {
+                // The block before writes these bytes: here they only fill
+                // the window. A flush ends on a whole byte.
+                try comp.writer.writeAll(before[before.len -| flate.history_len..]);
+                try comp.writer.flush();
+                z.writer.end = 0;
+            } else try z.writer.writeAll(flate.Container.header(.zlib));
+            try comp.writer.writeAll(own);
+            if (end == s.height) try comp.finish() else try comp.writer.flush();
+            const b = &s.blocks[i];
+            b.len = own.len;
+            b.adler = std.hash.Adler32.hash(own);
+            b.crc = .init();
+            b.crc.update("IDAT");
+            b.crc.update(z.written());
+            b.data = try z.toOwnedSlice();
+        }
+    };
+    const blocks = try gpa.alloc(Block, (height + block_rows - 1) / block_rows);
+    @memset(blocks, .{});
+    defer {
+        for (blocks) |b| if (b.data) |d| gpa.free(d);
+        gpa.free(blocks);
+    }
+    const bpp: usize = if (sixteen) 8 else 4;
+    var all: Blocks = .{ .gpa = gpa, .height = height, .stride = @as(usize, width) * bpp, .bpp = bpp, .rows = block_rows, .options = compression.options(), .src = src, .blocks = blocks };
+    runner.runFn(runner.ptr, blocks.len, &all, Blocks.job);
+    var size: usize = 128;
+    for (blocks) |b| size += (b.data orelse return error.OutOfMemory).len + 16;
+
+    var out: std.Io.Writer.Allocating = try .initCapacity(gpa, size);
     errdefer out.deinit();
     const w = &out.writer;
     try w.writeAll("\x89PNG\r\n\x1a\n");
@@ -1431,19 +1527,95 @@ fn encodeRows(gpa: Allocator, width: u32, height: u32, sixteen: bool, dpi: f64, 
         phys[8] = 1;
         try chunk(w, "pHYs", &phys);
     }
-
-    var z: std.Io.Writer.Allocating = try .initCapacity(gpa, raw.len / 2 + 64);
-    defer z.deinit();
-    {
-        const window = try gpa.alloc(u8, std.compress.flate.max_window_len);
-        defer gpa.free(window);
-        var comp = try std.compress.flate.Compress.init(&z.writer, window, .zlib, compression.options());
-        try comp.writer.writeAll(raw);
-        try comp.finish();
+    var adler: u32 = 1;
+    for (blocks, 1..) |*b, n| {
+        const data = b.data.?;
+        adler = adlerJoin(adler, b.adler, b.len);
+        // The last one ends the zlib stream with its checksum.
+        var sum: [4]u8 = undefined;
+        std.mem.writeInt(u32, &sum, adler, .big);
+        const tail: []const u8 = if (n == blocks.len) &sum else "";
+        try w.writeInt(u32, @intCast(data.len + tail.len), .big);
+        try w.writeAll("IDAT");
+        try w.writeAll(data);
+        try w.writeAll(tail);
+        b.crc.update(tail);
+        try w.writeInt(u32, b.crc.final(), .big);
+        gpa.free(data);
+        b.data = null;
     }
-    try chunk(w, "IDAT", z.written());
     try chunk(w, "IEND", "");
     return out.toOwnedSlice();
+}
+
+/// The Adler-32 checksum of two parts in a row, from theirs and the length
+/// of the second.
+fn adlerJoin(first: u32, second: u32, second_len: usize) u32 {
+    const base = 65521;
+    const n: u64 = second_len % base;
+    const a1: u64 = first & 0xffff;
+    const b1: u64 = first >> 16;
+    const a2: u64 = second & 0xffff;
+    const b2: u64 = second >> 16;
+    // The second part was summed from 1, not from `a1`.
+    const a = (a1 + a2 + base - 1) % base;
+    const b = (b1 + b2 + n * ((a1 + base - 1) % base)) % base;
+    return @intCast(b << 16 | a);
+}
+
+test "blocks of a PNG hold the same pixels, whoever compresses them" {
+    const c = @import("c.zig");
+    const gpa = std.testing.allocator;
+    const Backwards = struct {
+        fn run(_: ?*anyopaque, count: usize, jobs: *anyopaque, job: Runner.Job) void {
+            var i = count;
+            while (i > 0) {
+                i -= 1;
+                job(jobs, i);
+            }
+        }
+    };
+    var random = std.Random.DefaultPrng.init(7);
+    // Rows shorter and longer than the window, one block and several, one
+    // row left over, and pixels that compress well, badly and not at all.
+    for ([_][2]u32{ .{ 700, 1000 }, .{ 9000, 130 }, .{ 3, 5 }, .{ 1, 1 }, .{ 1023, 257 } }) |size| for (0..3) |kind| {
+        const px = try gpa.alloc(u8, @as(usize, size[0]) * size[1] * 4);
+        defer gpa.free(px);
+        random.fill(px);
+        if (kind < 2) for (px, 0..) |*v, i| {
+            v.* = if (kind == 0) 200 else @truncate(i / 4096 *% 31 + (v.* & 3));
+        };
+        const png = try encodePngRgba8(gpa, size[0], size[1], px, 300, .serial);
+        defer gpa.free(png);
+        const other = try encodePngRgba8(gpa, size[0], size[1], px, 300, .{ .runFn = Backwards.run });
+        defer gpa.free(other);
+        try std.testing.expectEqualSlices(u8, png, other);
+        // The checksums, which stb_image does not look at.
+        var stream: std.ArrayList(u8) = .empty;
+        defer stream.deinit(gpa);
+        var at: usize = 8;
+        while (at < png.len) {
+            const len = std.mem.readInt(u32, png[at..][0..4], .big);
+            const body = png[at + 4 ..][0 .. len + 4];
+            try std.testing.expectEqual(std.hash.Crc32.hash(body), std.mem.readInt(u32, png[at + 8 + len ..][0..4], .big));
+            if (std.mem.eql(u8, body[0..4], "IDAT")) try stream.appendSlice(gpa, body[4..]);
+            at += len + 12;
+        }
+        var in: std.Io.Reader = .fixed(stream.items);
+        const window = try gpa.alloc(u8, std.compress.flate.max_window_len);
+        defer gpa.free(window);
+        var dec = std.compress.flate.Decompress.init(&in, .zlib, window);
+        const raw = try dec.reader.allocRemaining(gpa, .unlimited);
+        defer gpa.free(raw);
+        try std.testing.expectEqual((@as(usize, size[0]) * 4 + 1) * size[1], raw.len);
+        try std.testing.expectEqual(std.hash.Adler32.hash(raw), std.mem.readInt(u32, stream.items[stream.items.len - 4 ..][0..4], .big));
+        var w: c_int = 0;
+        var h: c_int = 0;
+        var ch: c_int = 0;
+        const back = c.stbi_load_from_memory(png.ptr, @intCast(png.len), &w, &h, &ch, 4) orelse return error.DecodeFailed;
+        defer c.stbi_image_free(back);
+        try std.testing.expectEqualSlices(u8, px, back[0..px.len]);
+    };
 }
 
 // ------------------------------------------------------------------ JPEG and WebP
@@ -1818,14 +1990,15 @@ pub const Sheet = struct {
         }
     }
 
-    pub fn encodePng(s: *const Sheet, gpa: Allocator) ![]u8 {
-        return encodePngRgba8(gpa, s.w, s.h, s.px, s.dpi);
+    pub fn encodePng(s: *const Sheet, gpa: Allocator, runner: Runner) ![]u8 {
+        return encodePngRgba8(gpa, s.w, s.h, s.px, s.dpi, runner);
     }
 
-    /// The sheet as a PNG, JPEG or WebP file; `o` is for JPEG and WebP.
-    pub fn encode(s: *const Sheet, gpa: Allocator, format: FileFormat, o: LossyOptions) ![]u8 {
+    /// The sheet as a PNG, JPEG or WebP file; `o` is for JPEG and WebP,
+    /// `runner` for PNG.
+    pub fn encode(s: *const Sheet, gpa: Allocator, format: FileFormat, o: LossyOptions, runner: Runner) ![]u8 {
         return switch (format) {
-            .png => s.encodePng(gpa),
+            .png => s.encodePng(gpa, runner),
             .jpg => encodeJpegRgba8(gpa, s.w, s.h, s.px, s.dpi, o),
             .webp => encodeWebpRgba8(gpa, s.w, s.h, s.px, o),
         };
@@ -1862,7 +2035,7 @@ test "sheet tiles cards along rows" {
     // A decoded card goes in as it is; here over the third cell.
     sheet.putRgba8(2, &(.{ 0, 0, 255, 255 } ** 12), 4, 3);
     try std.testing.expect(Sheet.validGrid(10, 7) and !Sheet.validGrid(0, 7) and !Sheet.validGrid(2.5, 7) and !Sheet.validGrid(101, 1));
-    const png = try sheet.encodePng(gpa);
+    const png = try sheet.encodePng(gpa, .serial);
     defer gpa.free(png);
     var w: c_int = 0;
     var h: c_int = 0;

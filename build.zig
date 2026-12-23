@@ -22,6 +22,14 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    // Threads that share the work of one large job (CLI and server).
+    const crew = b.createModule(.{
+        .root_source_file = b.path("src/crew.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "yoshida", .module = core }},
+    });
+
     // CLI: yoshida check | render
     const cli = b.addExecutable(.{
         .name = "yoshida",
@@ -30,7 +38,7 @@ pub fn build(b: *std.Build) void {
             .target = target,
             .optimize = optimize,
             .strip = strip,
-            .imports = &.{ .{ .name = "yoshida", .module = core }, .{ .name = "ordered", .module = ordered } },
+            .imports = &.{ .{ .name = "yoshida", .module = core }, .{ .name = "ordered", .module = ordered }, .{ .name = "crew", .module = crew } },
         }),
     });
     b.installArtifact(cli);
@@ -48,7 +56,7 @@ pub fn build(b: *std.Build) void {
             .target = target,
             .optimize = optimize,
             .strip = strip,
-            .imports = &.{.{ .name = "yoshida", .module = core }},
+            .imports = &.{ .{ .name = "yoshida", .module = core }, .{ .name = "crew", .module = crew } },
         }),
     });
     const server_install = b.addInstallArtifact(server, .{});
@@ -99,6 +107,8 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(server_tests).step);
     const ordered_tests = b.addTest(.{ .root_module = ordered });
     test_step.dependOn(&b.addRunArtifact(ordered_tests).step);
+    const crew_tests = b.addTest(.{ .root_module = crew });
+    test_step.dependOn(&b.addRunArtifact(crew_tests).step);
     const cli_tests = b.addTest(.{ .root_module = cli.root_module });
     test_step.dependOn(&b.addRunArtifact(cli_tests).step);
 }

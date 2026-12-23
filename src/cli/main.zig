@@ -6,6 +6,7 @@ const cards = @import("cards.zig");
 const DiskFs = @import("disk.zig").DiskFs;
 const ImageOutput = cards.ImageOutput;
 const ordered = @import("ordered");
+const Crew = @import("crew").Crew;
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
@@ -401,8 +402,15 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
         defer made.deinit();
         made.start();
         // Full sheets are encoded on threads of their own while the next is
-        // filled; messages after one wait for it (`sheets_out.err`).
-        var sheets_out: SheetQueue = .{ .io = io, .gpa = gpa, .arena = arena, .jobs = jobs, .max_bytes = memory / 2, .image = image, .json = args.json, .out = out, .direct_err = err, .written = &written, .rendered = &rendered };
+        // filled; messages after one wait for it (`sheets_out.err`). Those of
+        // PNG sheets hand their blocks to the crew.
+        var crew: Crew = .{ .io = io, .gpa = gpa };
+        const any_sheet = for (to_render.items) |set| {
+            if (sheet_opts.of(set) != null) break true;
+        } else false;
+        if (any_sheet and image.format == .png) crew.start(jobs);
+        defer crew.deinit();
+        var sheets_out: SheetQueue = .{ .runner = crew.runner(), .io = io, .gpa = gpa, .arena = arena, .jobs = jobs, .max_bytes = memory / 2, .image = image, .json = args.json, .out = out, .direct_err = err, .written = &written, .rendered = &rendered };
         defer sheets_out.deinit();
         for (proj.sets) |*set| {
             if (args.set) |s| if (!std.mem.eql(u8, s, set.name)) continue;
@@ -1232,6 +1240,8 @@ const SheetContent = struct {
 /// Full sheets on their way to a file. Each is encoded on a thread of its
 /// own (large ones take seconds) and written in order.
 const SheetQueue = struct {
+    /// Compresses the blocks of PNG sheets.
+    runner: y.raster.Runner,
     io: Io,
     gpa: Allocator,
     arena: Allocator,
@@ -1260,8 +1270,8 @@ const SheetQueue = struct {
         /// What was written to `err` since: it belongs after this sheet.
         after: Io.Writer.Allocating,
 
-        fn encode(p: *Pending, gpa: Allocator, image: ImageOutput) void {
-            p.file = p.sheet.encode(gpa, image.format, image.lossy);
+        fn encode(p: *Pending, gpa: Allocator, image: ImageOutput, runner: y.raster.Runner) void {
+            p.file = p.sheet.encode(gpa, image.format, image.lossy, runner);
         }
     };
 
@@ -1291,8 +1301,8 @@ const SheetQueue = struct {
         const p = try q.arena.create(Pending);
         p.* = .{ .sheet = sheet, .base = base, .set = set, .n = n, .content = content, .after = .init(q.arena) };
         try q.waiting.append(q.arena, p);
-        if (q.jobs > 1) p.thread = std.Thread.spawn(.{}, Pending.encode, .{ p, q.gpa, q.image }) catch null;
-        if (p.thread == null) p.encode(q.gpa, q.image);
+        if (q.jobs > 1) p.thread = std.Thread.spawn(.{}, Pending.encode, .{ p, q.gpa, q.image, q.runner }) catch null;
+        if (p.thread == null) p.encode(q.gpa, q.image, q.runner);
         if (q.jobs <= 1) return q.drain();
         while (q.waiting.items.len >= q.jobs) if (!try q.finishFirst()) return false;
         return true;

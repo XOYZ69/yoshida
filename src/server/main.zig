@@ -48,6 +48,7 @@
 
 const std = @import("std");
 const y = @import("yoshida");
+const Crew = @import("crew").Crew;
 const zip = @import("zip.zig");
 const tel = @import("telemetry.zig");
 const Io = std.Io;
@@ -765,8 +766,8 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
     std.debug.print("render #{d}: {d} files, set '{s}', {d} cards as {s} at {d}x on {d} thread(s)\n", .{
         req_n, files.data.object.len, set.name, set.cards.len, @tagName(format), shown_scale, n_jobs,
     });
-    // Sheets are put together from lossless PNGs of the cards and encoded
-    // in the requested format once.
+    // Sheets are put together from lossless PNGs of the cards, which only
+    // wait in memory for that, and encoded in the requested format once.
     const card_format: y.raster.FileFormat = if (spec != null) .png else image_format;
     const jobs = try arena.alloc(Job, n_jobs);
     const ends = try arena.alloc(usize, set.cards.len);
@@ -776,7 +777,7 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
     const job_arenas = try arena.alloc(std.heap.ArenaAllocator, n_jobs);
     for (jobs, 0..) |*job, j| {
         job_arenas[j] = std.heap.ArenaAllocator.init(gpa);
-        job.* = .{ .gpa = gpa, .fs = &fs, .set = set, .date = date, .now = now, .utc_offset = utc_offset, .sixteen = sixteen, .format = card_format, .lossy = lossy, .pdf = want_pdf, .scale = scale orelse 1, .crop_marks = crop_marks, .compression = compression, .svg = want_svg, .raster_scale = raster_scale, .pages = pages, .offset = j, .stride = n_jobs, .pngs = pngs, .sizes = sizes, .diags = y.diag.List.init(job_arenas[j].allocator()), .ends = ends, .progress = progress, .n = req_n };
+        job.* = .{ .gpa = gpa, .fs = &fs, .set = set, .date = date, .now = now, .utc_offset = utc_offset, .sixteen = sixteen, .format = card_format, .lossy = lossy, .pdf = want_pdf, .scale = scale orelse 1, .crop_marks = crop_marks, .compression = if (spec != null) .fast else compression, .svg = want_svg, .raster_scale = raster_scale, .pages = pages, .offset = j, .stride = n_jobs, .pngs = pngs, .sizes = sizes, .diags = y.diag.List.init(job_arenas[j].allocator()), .ends = ends, .progress = progress, .n = req_n };
     }
     defer for (job_arenas) |*a| a.deinit();
     for (jobs, 0..) |*job, j| {
@@ -845,7 +846,10 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
     const mf: ?*y.manifest.Manifest = if (want_manifest) &manifest else null;
     const project_name = if (proj.name.len > 0) proj.name else set.name;
     if (spec) |sp| {
-        const made = sheetEntries(gpa, arena, set, .{ .spec = sp, .file = try names.whole(arena, set), .back = if (back_bmp) |*b| b else null, .reserved = reserved }, pngs, image_format, lossy, &entries, mf) catch |e| switch (e) {
+        var crew: Crew = .{ .io = io, .gpa = gpa };
+        if (image_format == .png) crew.start(max_threads);
+        defer crew.deinit();
+        const made = sheetEntries(crew.runner(), gpa, arena, set, .{ .spec = sp, .file = try names.whole(arena, set), .back = if (back_bmp) |*b| b else null, .reserved = reserved }, pngs, image_format, lossy, &entries, mf) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.TooLarge => {
                 std.debug.print("render #{d}: the sheet is too large\n", .{req_n});
@@ -923,7 +927,7 @@ const SheetSource = struct {
 /// `format`, like `yoshida render --sheet`: `<set>.png`, or `<set>-1.png`,
 /// `<set>-2.png` when the set takes several. Adds each sheet to `mf` when
 /// given. Returns the number of sheets.
-fn sheetEntries(gpa: Allocator, arena: Allocator, set: *const y.project.Set, src: SheetSource, pngs: []const []const u8, format: y.raster.FileFormat, lossy: y.raster.LossyOptions, entries: *std.ArrayList(zip.Entry), mf: ?*y.manifest.Manifest) error{ OutOfMemory, TooLarge, EncodeFailed }!usize {
+fn sheetEntries(runner: y.raster.Runner, gpa: Allocator, arena: Allocator, set: *const y.project.Set, src: SheetSource, pngs: []const []const u8, format: y.raster.FileFormat, lossy: y.raster.LossyOptions, entries: *std.ArrayList(zip.Entry), mf: ?*y.manifest.Manifest) error{ OutOfMemory, TooLarge, EncodeFailed }!usize {
     var drawn: std.ArrayList(usize) = .empty;
     for (pngs, 0..) |p, i| if (p.len > 0) try drawn.append(arena, i);
     // The callers check the last slot first: a reserved card is given and
@@ -968,7 +972,7 @@ fn sheetEntries(gpa: Allocator, arena: Allocator, set: *const y.project.Set, src
         }
         const s = &(sheet orelse continue);
         const name = try y.raster.Sheet.fileName(arena, src.file orelse set.name, n, many, format);
-        const data = try sheetFile(gpa, arena, s, format, lossy);
+        const data = try sheetFile(runner, gpa, arena, s, format, lossy);
         try entries.append(arena, .{ .name = name, .data = data });
         if (mf) |m| {
             var used = ids.len;
@@ -1024,8 +1028,8 @@ fn formatName(f: y.raster.FileFormat) []const u8 {
 }
 
 /// A sheet as PNG, JPEG or WebP bytes that live in `arena`.
-fn sheetFile(gpa: Allocator, arena: Allocator, sheet: *const y.raster.Sheet, format: y.raster.FileFormat, lossy: y.raster.LossyOptions) error{ OutOfMemory, TooLarge, EncodeFailed }![]const u8 {
-    const bytes = sheet.encode(gpa, format, lossy) catch |e| return switch (e) {
+fn sheetFile(runner: y.raster.Runner, gpa: Allocator, arena: Allocator, sheet: *const y.raster.Sheet, format: y.raster.FileFormat, lossy: y.raster.LossyOptions) error{ OutOfMemory, TooLarge, EncodeFailed }![]const u8 {
+    const bytes = sheet.encode(gpa, format, lossy, runner) catch |e| return switch (e) {
         error.OutOfMemory, error.TooLarge => |other| other,
         else => error.EncodeFailed,
     };
