@@ -36,7 +36,7 @@ A **project** is a folder. A **design** (`designs/<name>.design.json`) is a canv
 Usage:
   yoshida check  <project>...  [--set NAME] [--card ID] [--format text|json]
                             [--now YYYY-MM-DDTHH:MM:SSZ] [--utc-offset HOURS]
-                            [--lang CODE]
+                            [--lang CODE] [--jobs N]
   yoshida render <project>  [--set NAME] [--card ID] [--out DIR] [--lang CODE]
                             [--date YYYY-MM-DD] [--now YYYY-MM-DDTHH:MM:SSZ]
                             [--utc-offset HOURS] [--16bit] [--preview]
@@ -46,7 +46,7 @@ Usage:
                             [--sheet COLSxROWS|auto] [--sheet-last none|blank|back|card:ID]
                             [--page a4|letter|...|WxH] [--gap MM] [--margin MM]
                             [--back SET[:ID]] [--duplex long|short]
-                            [--manifest FILE] [--format text|json]
+                            [--manifest FILE] [--format text|json] [--jobs N]
   yoshida fmt    <project or file>...  [--check]
   yoshida version
 
@@ -98,6 +98,9 @@ lang    --lang CODE draws the cards in that language of the project's
         also gives a hint for every text without a string; check
         without --lang checks every strings file and evaluates the
         cards in each of those languages too.
+jobs    --jobs N is the number of cards worked on at a time (default: one
+        per CPU). The files and messages are the same for every N; a
+        lower one takes less memory.
 fmt     rewrites JSON files in the canonical layout; --check only lists
         the files that are not formatted (exit status 1 if any).
         check and fmt take several projects (or files) in one run.
@@ -188,7 +191,7 @@ Layers shared by designs: a group takes them with "include" and gives the params
 
 ### `qa.json`, the card review state written by the editor
 
-Written by the editor. The command line does not read it. An approval stays valid while the card and the design inputs hash to the same value. Format 1 files (one note per card) are read and rewritten as format 2.
+Written by the editor. yoshida check reports it; yoshida render ignores it. An approval stays valid while the card and the design inputs hash to the same value. Format 1 files (one note per card) are read and rewritten as format 2.
 
 - `$schema` (string)
 - `format` (1 | 2, required): The editor writes 2. Format 1 has a single "note" per card instead of "comments".

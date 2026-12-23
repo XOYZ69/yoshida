@@ -90,5 +90,6 @@ See [Builder: Canvas](@/docs/builder-canvas.md).
 
 ## CLI
 
+- The pages of a **vector PDF** (`--pdf --vector`) are made on one thread, whatever `--jobs` says: they share glyphs and images.
 - `yoshida migrate` is not implemented (there is only format 1).
 - There is no option to pick a design for CSV card data on the command line; list the file in a set of `yoshida.json`. See [Project Layout and Manifest](@/docs/project-layout-and-manifest.md).

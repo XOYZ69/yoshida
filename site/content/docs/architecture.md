@@ -55,7 +55,8 @@ src/core/        the I/O-free core (module "yoshida")
   assets/          bundled fonts: Lato (default) and a Noto Sans Symbols 2 subset (symbol fallback), both OFL
 src/c/           stb_image, stb_image_write, stb_truetype (public domain / MIT), simplewebp and the libwebp encoder
                  (BSD-3-Clause; libwebp only on native targets), compiled without libc
-src/cli/         CLI
+src/cli/         CLI: main.zig, cards.zig (makes cards on several threads), disk.zig (project files and downloads)
+src/ordered.zig  runs jobs on threads and hands out the results in order, within a memory limit
 src/server/      HTTP server and zip writer
 src/wasm/        WebAssembly exports: main.zig (yoshida.wasm) and expr.zig (expr.wasm, parser and printer only)
 schema/          JSON Schemas for the three file kinds

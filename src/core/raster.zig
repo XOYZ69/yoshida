@@ -744,6 +744,13 @@ pub const Image = struct {
     h: u32,
     px: []u16,
     half: ?*Image = null,
+    /// When the assets last gave it out (`render.Assets.trim`).
+    used: u32 = 0,
+
+    /// The bytes of its pixels and of the halved copies.
+    pub fn bytes(img: *const Image) usize {
+        return img.px.len * 2 + if (img.half) |h| h.bytes() else 0;
+    }
 
     pub fn deinit(img: *Image, gpa: Allocator) void {
         if (img.half) |h| {

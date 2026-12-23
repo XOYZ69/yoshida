@@ -8,6 +8,7 @@ The `yoshida` tool checks projects, renders cards and formats files. It never us
 ```txt
 yoshida check  <project>...  [--set NAME] [--card ID] [--format text|json]
                           [--now YYYY-MM-DDTHH:MM:SSZ] [--utc-offset HOURS]
+                          [--lang CODE] [--jobs N]
 yoshida render <project>  [--set NAME] [--card ID] [--out DIR]
                           [--date YYYY-MM-DD] [--now YYYY-MM-DDTHH:MM:SSZ]
                           [--utc-offset HOURS] [--16bit] [--preview]
@@ -17,7 +18,7 @@ yoshida render <project>  [--set NAME] [--card ID] [--out DIR]
                           [--sheet COLSxROWS|auto] [--sheet-last none|blank|back|card:ID]
                           [--page a4|letter|...|WxH] [--gap MM] [--margin MM]
                           [--back SET[:ID]] [--duplex long|short]
-                          [--manifest FILE] [--format text|json]
+                          [--manifest FILE] [--format text|json] [--jobs N]
 yoshida fmt    <project or file>...  [--check]
 yoshida version
 ```
@@ -72,6 +73,7 @@ Renders cards to PNG files at `<out>/<set>/<card id>.png`, or to [JPEG or WebP f
 | `--back SET[:ID]`   | With `--page`: a page of backs after each page of fronts, showing the first card of `SET` (or card `ID`) behind every card. With `--sheet`: the card in the last cell of `--sheet-last back`. Replaces the sets' own `back` in `yoshida.json` |
 | `--duplex EDGE`     | With `--back`: the edge your duplex printer flips the sheet on, `long` (default) or `short` |
 | `--manifest FILE`   | Also write a JSON list of every file written, with its set, cards, size and SHA-256. See [Manifest](#manifest) |
+| `--jobs N`          | How many cards to work on at a time, 1 to 256. Default: one per CPU. Also for `check`. See [Speed and memory](#speed-and-memory) |
 | `--format json`     | Print one JSON document (diagnostics, sets, written files, files with errors) instead of text                                                                                         |
 
 ### Where the files go
@@ -95,6 +97,10 @@ wrote out/deck/bigshown.png (400 x 300) with 1 error(s): parts of the card are m
 ```
 
 The exit status is 1. With `--format json`, the files are listed in `written` and again in `with_errors`, and the `card` field of each diagnostic names the card.
+
+### Speed and memory
+
+Cards are rendered on all CPUs. `--jobs N` limits that to N cards at a time. The files, their order and every message are the same for any N. Cards that wait to be written and decoded images are limited to a share of the computer's memory (a quarter of it, at most 4 GB), however many cards the project has; each job can go over it by the card it is drawing, so a lower `--jobs` helps when memory is short. The pages of a `--vector` PDF share their glyphs and images, so they are made one after the other whatever `--jobs` says; with many large photos that takes longer than an image PDF.
 
 ### PDF
 

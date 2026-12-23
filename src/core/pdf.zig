@@ -188,7 +188,13 @@ pub const Writer = struct {
     pub fn imageCard(w: *Writer, b: *const raster.Bitmap) !Card {
         var pg = try Page.init(w.gpa, b);
         defer pg.deinit(w.gpa);
-        const id = try w.imageObject(&pg);
+        return w.preparedCard(&pg);
+    }
+
+    /// `imageCard` for a page prepared (perhaps on another thread) with
+    /// `Page.init`.
+    pub fn preparedCard(w: *Writer, pg: *const Page) !Card {
+        const id = try w.imageObject(pg);
         const k = pg.pointsPerPixel();
         return .{ .id = id, .image = true, .w = @as(f64, @floatFromInt(pg.w)) * k, .h = @as(f64, @floatFromInt(pg.h)) * k, .bleed = pg.bleed * k };
     }

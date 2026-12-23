@@ -460,6 +460,8 @@ const Job = struct {
     sizes: [][2]u32,
     pages: []?y.pdf.Page = &.{},
     diags: y.diag.List,
+    /// Per card of the set: where its problems end in the `diags` of its job.
+    ends: []usize,
     failed: bool = false,
     /// A card is too large for the format (WebP: 16383 pixels per side,
     /// JPEG: 65535).
@@ -476,6 +478,7 @@ const Job = struct {
         var i = job.offset;
         while (i < job.set.cards.len) : (i += job.stride) {
             defer job.cardDone();
+            defer job.ends[i] = job.diags.items.items.len;
             if (job.svg) {
                 job.runSvg(&assets, i) catch {
                     job.failed = true;
@@ -745,12 +748,14 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
     // in the requested format once.
     const card_format: y.raster.FileFormat = if (spec != null) .png else image_format;
     const jobs = try arena.alloc(Job, n_jobs);
+    const ends = try arena.alloc(usize, set.cards.len);
+    @memset(ends, 0);
     const threads = try arena.alloc(?std.Thread, n_jobs);
     // Each job keeps its own diagnostics arena; the main arena is not thread-safe.
     const job_arenas = try arena.alloc(std.heap.ArenaAllocator, n_jobs);
     for (jobs, 0..) |*job, j| {
         job_arenas[j] = std.heap.ArenaAllocator.init(gpa);
-        job.* = .{ .gpa = gpa, .fs = &fs, .set = set, .date = date, .now = now, .utc_offset = utc_offset, .sixteen = sixteen, .format = card_format, .lossy = lossy, .pdf = want_pdf, .scale = scale orelse 1, .crop_marks = crop_marks, .compression = compression, .svg = want_svg, .raster_scale = raster_scale, .pages = pages, .offset = j, .stride = n_jobs, .pngs = pngs, .sizes = sizes, .diags = y.diag.List.init(job_arenas[j].allocator()), .progress = progress, .n = req_n };
+        job.* = .{ .gpa = gpa, .fs = &fs, .set = set, .date = date, .now = now, .utc_offset = utc_offset, .sixteen = sixteen, .format = card_format, .lossy = lossy, .pdf = want_pdf, .scale = scale orelse 1, .crop_marks = crop_marks, .compression = compression, .svg = want_svg, .raster_scale = raster_scale, .pages = pages, .offset = j, .stride = n_jobs, .pngs = pngs, .sizes = sizes, .diags = y.diag.List.init(job_arenas[j].allocator()), .ends = ends, .progress = progress, .n = req_n };
     }
     defer for (job_arenas) |*a| a.deinit();
     for (jobs, 0..) |*job, j| {
@@ -765,7 +770,11 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
         failed = failed or job.failed;
         too_large = too_large or job.too_large;
         encode_failed = encode_failed or job.encode_failed;
-        for (job.diags.items.items) |d| try diags.add(d);
+    }
+    // The problems in card order, whatever the number of threads.
+    for (ends, 0..) |end, i| {
+        const start = if (i >= n_jobs) ends[i - n_jobs] else 0;
+        if (end > start) for (jobs[i % n_jobs].diags.items.items[start..end]) |d| try diags.add(d);
     }
     // The back of the sheets, drawn once.
     var back_bmp: ?y.raster.Bitmap = null;

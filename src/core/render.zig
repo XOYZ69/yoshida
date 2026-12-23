@@ -179,6 +179,8 @@ pub const Assets = struct {
     /// Images dropped by `useFonts`. They are freed with the assets, as a
     /// vector scene or a PDF being written may still point at them.
     retired: std.ArrayList(*raster.Image) = .empty,
+    /// Counts the calls of `trim`; an image keeps the turn it was last used in.
+    turn: u32 = 1,
 
     /// A font a design declares: its name in lower case letters and digits
     /// only, and its normalized path.
@@ -237,6 +239,55 @@ pub const Assets = struct {
 
     /// Drops cached files, e.g. after the editor changed one.
     pub fn invalidate(a: *Assets, path: []const u8) void {
+        a.dropFile(path);
+        if (a.fonts.fetchRemove(path)) |kv| {
+            if (kv.value) |f| {
+                f.deinit(a.gpa);
+                a.gpa.destroy(f);
+            }
+            a.gpa.free(kv.key);
+        }
+        // SVG text drawn with this font is stale too.
+        for (a.svg_fonts) |f| if (std.mem.eql(u8, f.path, path)) {
+            a.dropSvgText() catch {};
+            break;
+        };
+    }
+
+    /// Frees the images of files that were not used since the last call,
+    /// the ones unused for longest first, until the decoded pixels take at
+    /// most `max_bytes`. What the last card used always stays, so a card is
+    /// never decoded twice in a row. Call it between cards, and only when
+    /// nothing (a vector scene, a PDF being written) points at the images.
+    pub fn trim(a: *Assets, max_bytes: usize) void {
+        defer a.turn += 1;
+        for (a.retired.items) |img| a.freeImage(img);
+        a.retired.clearRetainingCapacity();
+        while (true) {
+            var total: usize = 0;
+            var oldest: ?[]const u8 = null;
+            var oldest_turn = a.turn;
+            var it = a.images.iterator();
+            while (it.next()) |e| {
+                if (e.value_ptr.* != .ok) continue;
+                total += e.value_ptr.ok.bytes();
+                // A file's image is asked for before its sizes and parts, so
+                // its own entry has the turn of them all.
+                if (std.mem.indexOfScalar(u8, e.key_ptr.*, 0) != null) continue;
+                if (e.value_ptr.ok.used >= oldest_turn) continue;
+                oldest_turn = e.value_ptr.ok.used;
+                oldest = e.key_ptr.*;
+            }
+            if (total <= max_bytes) return;
+            // The key is freed with the entry: keep a copy.
+            const path = a.gpa.dupe(u8, oldest orelse return) catch return;
+            defer a.gpa.free(path);
+            a.dropFile(path);
+        }
+    }
+
+    /// Drops the images of a file: itself, every size and every part.
+    fn dropFile(a: *Assets, path: []const u8) void {
         if (a.svgs.fetchRemove(path)) |kv| a.gpa.free(kv.key);
         {
             // Every size an SVG was drawn at, and the parts of the picture
@@ -258,18 +309,6 @@ pub const Assets = struct {
             }
             a.gpa.free(kv.key);
         }
-        if (a.fonts.fetchRemove(path)) |kv| {
-            if (kv.value) |f| {
-                f.deinit(a.gpa);
-                a.gpa.destroy(f);
-            }
-            a.gpa.free(kv.key);
-        }
-        // SVG text drawn with this font is stale too.
-        for (a.svg_fonts) |f| if (std.mem.eql(u8, f.path, path)) {
-            a.dropSvgText() catch {};
-            break;
-        };
     }
 
     fn freeSvgFonts(a: *Assets, fonts: []SvgFont) void {
@@ -399,8 +438,12 @@ pub const Assets = struct {
     }
 
     pub fn image(a: *Assets, path: []const u8) Allocator.Error!ImageEntry {
-        if (a.images.get(path)) |e| return e;
+        if (a.images.get(path)) |e| {
+            if (e == .ok) e.ok.used = a.turn;
+            return e;
+        }
         const entry = try a.decode(path);
+        if (entry == .ok) entry.ok.used = a.turn;
         try a.images.put(a.gpa, try a.gpa.dupe(u8, path), entry);
         return entry;
     }
@@ -4439,6 +4482,26 @@ pub fn clockFor(arena: Allocator, opts: Options, project_offset: f64) Allocator.
     return .{ .date = local.date, .time = local.time, .now = try std.fmt.allocPrint(arena, "{s}T{s}Z", .{ utc.date, utc.time }) };
 }
 
+/// The pixels of the bitmap `renderCard` makes of a card at `scale`, or null
+/// when the canvas size is an expression, which is only known once the card
+/// is evaluated.
+pub fn cardPixels(set: *const project.Set, index: usize, scale: f64) ?u64 {
+    const own = set.cards[index].canvas;
+    const size = struct {
+        fn of(v: ?f64, p: ?design_mod.Prop) ?f64 {
+            if (v) |x| return x;
+            const n = (p orelse return null).node;
+            return if (n.data == .number) n.data.number else null;
+        }
+    }.of;
+    const w = (size(own.width, set.design.canvas_w) orelse return null) * scale;
+    const h = (size(own.height, set.design.canvas_h) orelse return null) * scale;
+    const max = limitF(limits.canvas_side);
+    // Out of range (NaN too): nothing is drawn.
+    if (!(w >= 0 and h >= 0 and w <= max and h <= max)) return 0;
+    return @intFromFloat(w * h);
+}
+
 /// Renders card `index` of `set`. Returns null when nothing could be drawn
 /// (the reasons are in `diags`). The caller owns the returned bitmap.
 pub fn renderCard(gpa: Allocator, assets: *Assets, set: *const project.Set, index: usize, opts: Options, diags: *diag.List) Allocator.Error!?raster.Bitmap {
@@ -7977,4 +8040,33 @@ test "image tint: each tint of an SVG is cached on its own" {
     try std.testing.expect(a == (try assets.sizedTinted("icon.svg", 10, 10, "#FF0000".*)).?);
     assets.invalidate("icon.svg");
     try std.testing.expectEqual(@as(usize, 0), assets.images.count());
+}
+
+test "trim frees the images unused for longest and keeps the last card's" {
+    const gpa = std.testing.allocator;
+    var fs = project.MemFs.init(gpa);
+    defer fs.deinit();
+    const svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><rect width=\"10\" height=\"10\" fill=\"red\"/></svg>";
+    for ([_][]const u8{ "a.svg", "b.svg", "c.svg" }) |p| try fs.put(p, svg);
+    var assets = Assets.init(gpa, fs.vfs());
+    defer assets.deinit();
+    _ = try assets.image("a.svg");
+    _ = try assets.sized("a.svg", 20, 20);
+    assets.trim(1 << 20);
+    _ = try assets.image("b.svg");
+    assets.trim(1 << 20);
+    _ = try assets.image("a.svg");
+    _ = try assets.image("c.svg");
+    try std.testing.expectEqual(@as(usize, 4), assets.images.count());
+    // One picture is 800 bytes, a's larger size 3200. b is the oldest.
+    assets.trim(5000);
+    try std.testing.expectEqual(@as(usize, 3), assets.images.count());
+    try std.testing.expect(!assets.images.contains("b.svg") and !assets.isSvg("b.svg"));
+    // Nothing was used since: both go, with every size, until it fits.
+    _ = try assets.image("c.svg");
+    assets.trim(0);
+    try std.testing.expectEqual(@as(usize, 1), assets.images.count());
+    try std.testing.expect(assets.images.contains("c.svg"));
+    try std.testing.expect((try assets.image("a.svg")) == .ok);
+    try std.testing.expect((try assets.sized("a.svg", 20, 20)) != null);
 }
