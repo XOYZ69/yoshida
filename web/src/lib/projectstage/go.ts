@@ -23,5 +23,7 @@ export type Go = {
 /** A Data filter word for `key` holding `text` exactly as typed ("" finds empty cells). */
 export function filterWord(key: string, text: string): string {
 	if (text === "") return `${key}:`;
-	return /[\s"]/.test(text) ? `${key}:"${text.replace(/"/g, "")}"` : `${key}:${text}`;
+	return /[\s"]/.test(text)
+		? `${key}:"${text.replace(/"/g, "")}"`
+		: `${key}:${text}`;
 }

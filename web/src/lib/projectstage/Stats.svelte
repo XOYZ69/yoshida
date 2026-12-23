@@ -19,19 +19,29 @@ import {
 	samplePositions,
 } from "./stats";
 
-let { project, ui, go }: { project: Project; ui: ProjectStageUi; go: (to: Go) => void } = $props();
+let {
+	project,
+	ui,
+	go,
+}: { project: Project; ui: ProjectStageUi; go: (to: Go) => void } = $props();
 
 const read = (p: string) => {
 	const d = project.files.get(p);
 	return d ? textOf(d) : undefined;
 };
 const kinds = $derived(filesByKind(project.files));
-const designs = $derived(designStats(project.sets, read, (p) => project.files.get(p)?.length ?? 0));
+const designs = $derived(
+	designStats(project.sets, read, (p) => project.files.get(p)?.length ?? 0),
+);
 const assets = $derived(assetUse(project.files));
 const unused = $derived(
-	assets.filter((a) => !a.files).sort((a, b) => Number(a.maybe) - Number(b.maybe) || b.bytes - a.bytes),
+	assets
+		.filter((a) => !a.files)
+		.sort((a, b) => Number(a.maybe) - Number(b.maybe) || b.bytes - a.bytes),
 );
-const unusedBytes = $derived(unused.filter((a) => !a.maybe).reduce((n, a) => n + a.bytes, 0));
+const unusedBytes = $derived(
+	unused.filter((a) => !a.maybe).reduce((n, a) => n + a.bytes, 0),
+);
 const totals = $derived({
 	layers: designs.reduce((n, d) => n + d.expanded, 0),
 	cards: project.sets.reduce((n, s) => n + s.cards.length, 0),
@@ -42,9 +52,15 @@ const plan = (list = designs) =>
 	list
 		.map((d) => {
 			const s = project.sets.find((x) => x.name === d.sample);
-			return { design: d.design, set: d.sample, cards: samplePositions(s?.cards.length ?? 0) };
+			return {
+				design: d.design,
+				set: d.sample,
+				cards: samplePositions(s?.cards.length ?? 0),
+			};
 		})
-		.filter((m) => m.cards.length && project.sets.find((x) => x.name === m.set)?.ok);
+		.filter(
+			(m) => m.cards.length && project.sets.find((x) => x.name === m.set)?.ok,
+		);
 
 const estimateAll = $derived.by(() => {
 	let ms = 0;
@@ -77,7 +93,8 @@ const shown = $derived.by(() => {
 					: costMs(b.design, b.cards) - costMs(a.design, a.cards),
 	);
 });
-const pct = (n: number, of: number) => (of ? `${Math.max(1, (n / of) * 100)}%` : "0");
+const pct = (n: number, of: number) =>
+	of ? `${Math.max(1, (n / of) * 100)}%` : "0";
 </script>
 
 <div class="stats" data-testid="project-stats">
@@ -168,7 +185,7 @@ const pct = (n: number, of: number) => (of ? `${Math.max(1, (n / of) * 100)}%` :
           <p class="hint pad">Images, fonts, components and definitions files that no design, card or other file names. A path built in an expression may still use those marked "maybe".</p>
           <ul>
             {#each unused as a (a.path)}
-              <li><button class="row" onclick={() => go({ stage: 'design', file: a.path })} data-testid="project-unused"><Icon name={a.kind === 'font' ? 'font' : a.kind === 'component' ? 'component' : a.kind === 'image' ? 'image' : 'file'} /><span class="mono p">{a.path}</span>{#if a.maybe}<span class="maybe">maybe</span>{/if}<span class="sz">{formatBytes(a.bytes)}</span></button></li>
+              <li><button class="row" onclick={() => go({ stage: 'design', file: a.path })} data-testid="project-unused"><span class="ico"><Icon name={a.kind === 'font' ? 'font' : a.kind === 'component' ? 'component' : a.kind === 'image' ? 'image' : 'file'} /></span><span class="mono p">{a.path}</span>{#if a.maybe}<span class="maybe">maybe</span>{/if}<span class="sz">{formatBytes(a.bytes)}</span></button></li>
             {/each}
           </ul>
         {:else}
@@ -424,6 +441,10 @@ const pct = (n: number, of: number) => (of ? `${Math.max(1, (n / of) * 100)}%` :
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .ico {
+    display: inline-flex;
+    flex: none;
   }
   .maybe {
     font-size: 10px;

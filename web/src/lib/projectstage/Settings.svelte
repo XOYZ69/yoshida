@@ -67,7 +67,10 @@ let open = $state<Set<number>>(new Set());
 const keyOf = (path: JsonPath) => path.join(".");
 
 /** Writes a change made from the current text; one undo step per field (quick changes of a field join). */
-function apply(change: (t: string | undefined) => string, path: JsonPath | string) {
+function apply(
+	change: (t: string | undefined) => string,
+	path: JsonPath | string,
+) {
 	const key = typeof path === "string" ? path : keyOf(path);
 	try {
 		const next = change(source);
@@ -95,7 +98,12 @@ function setText(path: JsonPath, raw: string, keepEmpty = false) {
 	setValue(path, raw === "" && !keepEmpty ? undefined : raw);
 }
 
-function setNumber(path: JsonPath, raw: string, rule: NumberRule, required = false) {
+function setNumber(
+	path: JsonPath,
+	raw: string,
+	rule: NumberRule,
+	required = false,
+) {
 	const r = readNumber(raw, rule);
 	if (r.error !== undefined || (required && r.value === undefined)) {
 		errors = { ...errors, [keyOf(path)]: r.error ?? "Needed." };
@@ -105,27 +113,41 @@ function setNumber(path: JsonPath, raw: string, rule: NumberRule, required = fal
 }
 
 const str = (v: Json | undefined) => (typeof v === "string" ? v : "");
-const numText = (v: Json | undefined) => (typeof v === "number" ? String(v) : "");
-const isObj = (v: Json | undefined): v is JsonObject => !!v && typeof v === "object" && !Array.isArray(v);
+const numText = (v: Json | undefined) =>
+	typeof v === "number" ? String(v) : "";
+const isObj = (v: Json | undefined): v is JsonObject =>
+	!!v && typeof v === "object" && !Array.isArray(v);
 
 // ---------------------------------------------------------------- sets
 
-const designFiles = $derived([...project.files.keys()].filter((p) => fileType(p) === "design").sort());
-const cardFiles = $derived([...project.files.keys()].filter((p) => /\.cards\.(json|csv)$/i.test(p)).sort());
+const designFiles = $derived(
+	[...project.files.keys()].filter((p) => fileType(p) === "design").sort(),
+);
+const cardFiles = $derived(
+	[...project.files.keys()]
+		.filter((p) => /\.cards\.(json|csv)$/i.test(p))
+		.sort(),
+);
 const setNames = $derived(rawSets.map((s, i) => manifestSetName(s, i)));
 const listedNames = $derived(new Set(setNames));
 /** Sets the core finds by file ending that yoshida.json does not list. */
 const found = $derived(project.sets.filter((s) => !listedNames.has(s.name)));
-const allSetNames = $derived([...new Set([...setNames, ...project.sets.map((s) => s.name)])]);
-const dupNames = $derived(new Set(setNames.filter((n, i) => setNames.indexOf(n) !== i)));
+const allSetNames = $derived([
+	...new Set([...setNames, ...project.sets.map((s) => s.name)]),
+]);
+const dupNames = $derived(
+	new Set(setNames.filter((n, i) => setNames.indexOf(n) !== i)),
+);
 
-const infoOf = (i: number): SetInfo | undefined => project.sets.find((s) => s.name === setNames[i]);
+const infoOf = (i: number): SetInfo | undefined =>
+	project.sets.find((s) => s.name === setNames[i]);
 
 function fileOptions(list: string[], current: string, none?: string) {
 	const opts: { value: string; label?: string; muted?: boolean }[] = [];
 	if (none !== undefined) opts.push({ value: "", label: none, muted: true });
 	for (const p of list) opts.push({ value: p });
-	if (current && !list.includes(current)) opts.push({ value: current, label: `${current} (missing)`, muted: true });
+	if (current && !list.includes(current))
+		opts.push({ value: current, label: `${current} (missing)`, muted: true });
 	return opts;
 }
 
@@ -145,7 +167,9 @@ function addFound(s: SetInfo) {
 
 function removeSet(i: number) {
 	apply((t) => withSetRemoved(t, i), "sets");
-	open = new Set([...open].filter((x) => x !== i).map((x) => (x > i ? x - 1 : x)));
+	open = new Set(
+		[...open].filter((x) => x !== i).map((x) => (x > i ? x - 1 : x)),
+	);
 }
 
 function moveSet(i: number, to: number) {
@@ -174,7 +198,9 @@ const lastKind = (v: Json | undefined) => {
 const backParts = (v: Json | undefined) => {
 	const s = str(v);
 	const at = s.indexOf(":");
-	return at < 0 ? { set: s, card: "" } : { set: s.slice(0, at), card: s.slice(at + 1) };
+	return at < 0
+		? { set: s, card: "" }
+		: { set: s.slice(0, at), card: s.slice(at + 1) };
 };
 
 function setLast(i: number, kind: string, card: string) {
@@ -189,7 +215,10 @@ function setLast(i: number, kind: string, card: string) {
 }
 
 function setBack(i: number, set: string, card: string) {
-	setValue(["sets", i, "back"], set ? (card.trim() ? `${set}:${card.trim()}` : set) : undefined);
+	setValue(
+		["sets", i, "back"],
+		set ? (card.trim() ? `${set}:${card.trim()}` : set) : undefined,
+	);
 }
 
 function setParam(i: number, p: Param, raw: string) {
@@ -203,10 +232,13 @@ function setParam(i: number, p: Param, raw: string) {
 	setValue(path, r.value);
 }
 
-const defaultText = (p: Param) => (p.default === undefined ? "" : paramValueText(p.default as Json));
+const defaultText = (p: Param) =>
+	p.default === undefined ? "" : paramValueText(p.default as Json);
 const otherParams = (entry: Json | undefined, params: Param[]) => {
 	const o = isObj(entry) ? entry.params : undefined;
-	return isObj(o) ? Object.keys(o).filter((k) => !params.some((p) => p.name === k)) : [];
+	return isObj(o)
+		? Object.keys(o).filter((k) => !params.some((p) => p.name === k))
+		: [];
 };
 
 const topUnknown = $derived(unknownKeys(doc, TOP_KEYS));

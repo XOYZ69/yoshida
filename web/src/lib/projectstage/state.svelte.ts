@@ -29,7 +29,12 @@ export type Measure = {
 	error: string;
 };
 
-type Run = { kind: "check" | "measure"; done: number; total: number; label: string };
+type Run = {
+	kind: "check" | "measure";
+	done: number;
+	total: number;
+	label: string;
+};
 
 type Host = { readonly project: Project; readonly engine: Engine };
 
@@ -42,7 +47,9 @@ export class ProjectStageUi {
 	todoOnly = $state(false);
 	collapsed = $state.raw(new Set<string>());
 	selected = $state.raw<Selection | null>(null);
-	checks = $state.raw(new Map<string, { diagnostics: Diagnostic[]; files: Files; ms: number }>());
+	checks = $state.raw(
+		new Map<string, { diagnostics: Diagnostic[]; files: Files; ms: number }>(),
+	);
 	/** Render times by design path. */
 	costs = $state.raw(new Map<string, Measure>());
 	/** The engine's memory after the last measurement, in bytes. */
@@ -56,7 +63,8 @@ export class ProjectStageUi {
 	constructor(host: Host) {
 		this.#host = host;
 		const saved = loadPref(KEY, { section: "overview" });
-		if (saved.section === "stats" || saved.section === "settings") this.section = saved.section;
+		if (saved.section === "stats" || saved.section === "settings")
+			this.section = saved.section;
 	}
 
 	setSection(s: Section) {
@@ -89,7 +97,11 @@ export class ProjectStageUi {
 	cardChecks(files: Files): Map<string, CardCheck> {
 		const out = new Map<string, CardCheck>();
 		for (const [set, c] of this.checks)
-			out.set(set, { diagnostics: c.diagnostics, ms: c.ms, outdated: c.files !== files });
+			out.set(set, {
+				diagnostics: c.diagnostics,
+				ms: c.ms,
+				outdated: c.files !== files,
+			});
 		return out;
 	}
 
@@ -103,7 +115,12 @@ export class ProjectStageUi {
 		const { project, engine } = this.#host;
 		const gen = ++this.#gen;
 		this.#stop = false;
-		this.running = { kind: "check", done: 0, total: sets.length, label: sets[0] };
+		this.running = {
+			kind: "check",
+			done: 0,
+			total: sets.length,
+			label: sets[0],
+		};
 		let failed = "";
 		for (const [i, set] of sets.entries()) {
 			if (this.#stop || gen !== this.#gen) break;
@@ -114,7 +131,11 @@ export class ProjectStageUi {
 				const r = await engine.checkCards(set, renderClock());
 				if (gen !== this.#gen) return;
 				const next = new Map(this.checks);
-				next.set(set, { diagnostics: r.diagnostics, files, ms: performance.now() - t0 });
+				next.set(set, {
+					diagnostics: r.diagnostics,
+					files,
+					ms: performance.now() - t0,
+				});
 				this.checks = next;
 			} catch (e) {
 				failed = `${set}: ${(e as Error).message}`;
@@ -140,12 +161,23 @@ export class ProjectStageUi {
 		this.#stop = false;
 		for (const [i, m] of list.entries()) {
 			if (this.#stop || gen !== this.#gen) break;
-			this.running = { kind: "measure", done: i, total: list.length, label: m.set };
+			this.running = {
+				kind: "measure",
+				done: i,
+				total: list.length,
+				label: m.set,
+			};
 			const files = project.files;
 			let result: Measure;
 			try {
 				const r = await engine.measure(
-					{ set: m.set, ...renderClock(), preview: false, format: "rgba", scale: 1 },
+					{
+						set: m.set,
+						...renderClock(),
+						preview: false,
+						format: "rgba",
+						scale: 1,
+					},
 					m.cards,
 				);
 				result = { ...r, set: m.set, cards: m.cards, files, error: "" };
@@ -169,7 +201,11 @@ export class ProjectStageUi {
 			this.costs = next;
 		}
 		if (gen !== this.#gen) return;
-		project.say(this.#stop ? "Measuring stopped." : `Measured ${list.length} design${list.length === 1 ? "" : "s"}.`);
+		project.say(
+			this.#stop
+				? "Measuring stopped."
+				: `Measured ${list.length} design${list.length === 1 ? "" : "s"}.`,
+		);
 		this.running = null;
 	}
 }

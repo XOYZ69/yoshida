@@ -10,8 +10,8 @@ import Icon from "../ui/Icon.svelte";
 import { filterWord, type Go } from "./go";
 import type { ProjectStageUi, Selection } from "./state.svelte";
 import {
-	countOf,
 	type Counts,
+	countOf,
 	type DesignTodo,
 	type MissingAsset,
 	matches,
@@ -36,8 +36,7 @@ let {
 
 const missingOf = (s: SetTodo) => s.missing.reduce((a, m) => a + m.cards, 0);
 const emptyOf = (s: SetTodo) => s.empty.reduce((a, e) => a + e.cards, 0);
-const leftIn = (s: SetTodo) =>
-	!setDone(s) || s.counts.warnings > 0;
+const leftIn = (s: SetTodo) => !setDone(s) || s.counts.warnings > 0;
 const designLeft = (d: DesignTodo) =>
 	d.problems.length > 0 || d.missing.length > 0 || d.sets.some(leftIn);
 
@@ -53,7 +52,9 @@ const rows = $derived.by((): Row[] => {
 	if (todo.project.length && !q) out.push({ kind: "project" });
 	for (const d of todo.designs) {
 		const own = matches(q, d.name, d.design);
-		let sets = own ? d.sets : d.sets.filter((s) => matches(q, s.set, s.cardsFile));
+		let sets = own
+			? d.sets
+			: d.sets.filter((s) => matches(q, s.set, s.cardsFile));
 		if (ui.todoOnly) sets = sets.filter(leftIn);
 		if (!sets.length && !(own && (!ui.todoOnly || designLeft(d)))) continue;
 		if (ui.todoOnly && !designLeft(d)) continue;
@@ -65,9 +66,11 @@ const rows = $derived.by((): Row[] => {
 });
 
 const current = $derived<Selection>(
-	ui.selected ?? (project.setName && todo.designs.some((d) => d.sets.some((s) => s.set === project.setName))
-		? { kind: "set", set: project.setName }
-		: { kind: "project" }),
+	ui.selected ??
+		(project.setName &&
+		todo.designs.some((d) => d.sets.some((s) => s.set === project.setName))
+			? { kind: "set", set: project.setName }
+			: { kind: "project" }),
 );
 const isOn = (r: Row) =>
 	r.kind === "project"
@@ -87,13 +90,15 @@ const selSet = $derived.by(() => {
 });
 const selDesign = $derived.by(() => {
 	const c = current;
-	if (c.kind === "design") return todo.designs.find((d) => d.design === c.design) ?? null;
+	if (c.kind === "design")
+		return todo.designs.find((d) => d.design === c.design) ?? null;
 	return selSet?.d ?? null;
 });
 
 function select(r: Row) {
 	if (r.kind === "project") ui.selected = { kind: "project" };
-	else if (r.kind === "design") ui.selected = { kind: "design", design: r.d.design };
+	else if (r.kind === "design")
+		ui.selected = { kind: "design", design: r.d.design };
 	else {
 		ui.selected = { kind: "set", set: r.s.set };
 		// The set becomes the place, so the other stages open on it.
@@ -112,20 +117,29 @@ function onkey(e: KeyboardEvent) {
 		e.preventDefault();
 		return;
 	}
-	const j = Math.max(0, Math.min(rows.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)));
+	const j = Math.max(
+		0,
+		Math.min(rows.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)),
+	);
 	if (rows[j]) {
 		select(rows[j]);
-		table?.querySelector<HTMLElement>(`[data-row="${j}"]`)?.scrollIntoView({ block: "nearest" });
+		table
+			?.querySelector<HTMLElement>(`[data-row="${j}"]`)
+			?.scrollIntoView({ block: "nearest" });
 	}
 	e.preventDefault();
 }
 
-const firstOf = (list: Diagnostic[], severity: string) => list.find((d) => d.severity === severity);
+const firstOf = (list: Diagnostic[], severity: string) =>
+	list.find((d) => d.severity === severity);
 
 function openProblem(d: Diagnostic, set?: string) {
 	let card: number | undefined;
 	if (set && d.card) {
-		const i = project.sets.find((x) => x.name === set)?.cards.findIndex((c) => c.id === d.card) ?? -1;
+		const i =
+			project.sets
+				.find((x) => x.name === set)
+				?.cards.findIndex((c) => c.id === d.card) ?? -1;
 		if (i >= 0) card = i;
 	}
 	go({ stage: "design", set, card, diagnostic: d });
@@ -133,7 +147,12 @@ function openProblem(d: Diagnostic, set?: string) {
 
 function openMissing(set: SetTodo | null, d: DesignTodo, m: MissingAsset) {
 	if (set && m.first >= 0)
-		go({ stage: "data", set: set.set, card: m.first, filter: filterWord(m.where, m.path) });
+		go({
+			stage: "data",
+			set: set.set,
+			card: m.first,
+			filter: filterWord(m.where, m.path),
+		});
 	else {
 		const layer = /^(.+)\.(src|logo_src|include)$/.exec(m.where)?.[1];
 		const s = set?.set ?? d.sets[0]?.set;
@@ -142,7 +161,11 @@ function openMissing(set: SetTodo | null, d: DesignTodo, m: MissingAsset) {
 	}
 }
 
-const QA_ORDER: { k: QaStatus; label: string; filter: "needs-changes" | "stale" | "unreviewed" | "approved" }[] = [
+const QA_ORDER: {
+	k: QaStatus;
+	label: string;
+	filter: "needs-changes" | "stale" | "unreviewed" | "approved";
+}[] = [
 	{ k: "needs-changes", label: "Needs changes", filter: "needs-changes" },
 	{ k: "stale", label: "Changed since approval", filter: "stale" },
 	{ k: "unreviewed", label: "Unreviewed", filter: "unreviewed" },
@@ -150,7 +173,8 @@ const QA_ORDER: { k: QaStatus; label: string; filter: "needs-changes" | "stale" 
 ];
 
 const pct = (n: number, of: number) => (of ? `${(n / of) * 100}%` : "0");
-const sevIcon = (s: string) => (s === "error" ? "●" : s === "warning" ? "▲" : "○");
+const sevIcon = (s: string) =>
+	s === "error" ? "●" : s === "warning" ? "▲" : "○";
 const PROBLEM_CAP = 200;
 let showAll = $state(false);
 $effect(() => {
@@ -209,7 +233,7 @@ $effect(() => {
       {#if r.kind === 'project'}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus (the grid takes the keys) -->
         <div class="tr proj" class:on={isOn(r)} role="row" data-row={i} data-testid="project-row-project" onclick={() => select(r)}>
-          <span class="c-name"><Icon name="folder" /> <span class="nm">Project files</span><span class="sub">manifest, components, shared files</span></span>
+          <span class="c-name"><span class="ico"><Icon name="folder" /></span><span class="nm">Project files</span><span class="sub">manifest, components, shared files</span></span>
           <span class="c-n"></span><span class="c-qa"></span>
           <span class="c-n">{@render num(todo.projectCounts.errors, 'err', 'Show the first error', () => { const d = firstOf(todo.project, 'error'); if (d) openProblem(d); })}</span>
           <span class="c-n">{@render num(todo.projectCounts.warnings, 'warn', 'Show the first warning', () => { const d = firstOf(todo.project, 'warning'); if (d) openProblem(d); })}</span>
@@ -228,7 +252,7 @@ $effect(() => {
           <span class="c-qa">{@render qabar(d.qa, d.cards)}</span>
           <span class="c-n">{@render num(d.counts.errors, 'err', '', null)}</span>
           <span class="c-n">{@render num(d.counts.warnings, 'warn', '', null)}</span>
-          <span class="c-n">{@render num(d.missingCount + d.missing.length, 'miss', '', null)}</span>
+          <span class="c-n">{@render num(d.missingCount, 'miss', '', null)}</span>
           <span class="c-n">{@render num(d.emptyCount, 'empty', '', null)}</span>
           <span class="c-chk"></span>
         </div>
@@ -489,6 +513,10 @@ $effect(() => {
     justify-content: center;
     cursor: pointer;
     color: var(--muted);
+  }
+  .ico {
+    display: inline-flex;
+    flex: none;
   }
   .dot {
     flex: none;

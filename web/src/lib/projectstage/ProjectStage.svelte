@@ -3,16 +3,16 @@
 // project's size and render cost, and its settings (yoshida.json). Every
 // entry leads to the stage and place that fixes it.
 import { MANIFEST, textOf } from "../project";
-import { manifestSetName, readManifest } from "./manifest";
+import { statusOf } from "../qa";
 import type { Project } from "../state/project.svelte";
 import type { Review } from "../state/review.svelte";
-import { statusOf } from "../qa";
 import { overlay } from "../ui/overlay.svelte";
 import type { Go } from "./go";
+import { manifestSetName, readManifest } from "./manifest";
 import Overview from "./Overview.svelte";
 import Settings from "./Settings.svelte";
-import type { ProjectStageUi, Section } from "./state.svelte";
 import Stats from "./Stats.svelte";
+import type { ProjectStageUi, Section } from "./state.svelte";
 import { projectTodo, todoLine } from "./todo";
 
 let {
@@ -40,7 +40,12 @@ let {
 // stages; a text field keeps its own undo.
 function onkey(e: KeyboardEvent) {
 	if (e.defaultPrevented || overlay.dialog || overlay.menu) return;
-	if (document.querySelector('[aria-modal="true"], [role="menu"], [role="listbox"]')) return;
+	if (
+		document.querySelector(
+			'[aria-modal="true"], [role="menu"], [role="listbox"]',
+		)
+	)
+		return;
 	const t = e.target as HTMLElement | null;
 	if (t?.closest("input, textarea, select, [contenteditable]")) return;
 	const k = e.key.toLowerCase();
@@ -74,7 +79,9 @@ const statusesBySet = $derived.by(() => {
 		const entries = rs ? review.doc.cards[rs.key] : undefined;
 		m.set(
 			s.name,
-			s.cards.map((c, ci) => statusOf(entries?.[c.id], rs?.cards[ci]?.hash ?? "")),
+			s.cards.map((c, ci) =>
+				statusOf(entries?.[c.id], rs?.cards[ci]?.hash ?? ""),
+			),
 		);
 	});
 	return m;
@@ -103,7 +110,9 @@ const SECTIONS: { id: Section; label: string }[] = [
 	{ id: "settings", label: "Settings" },
 ];
 
-const checkable = $derived(project.sets.filter((s) => s.ok && s.cards.length).map((s) => s.name));
+const checkable = $derived(
+	project.sets.filter((s) => s.ok && s.cards.length).map((s) => s.name),
+);
 const n = (k: number) => k.toLocaleString("en");
 </script>
 
