@@ -348,8 +348,7 @@ export function createExporter(host: ExportHost) {
 		try {
 			const bleed = hasBleed(host.doc?.canvas);
 			run.step(0, `0 / ${n}`);
-			// Pages are rendered one by one, and each one reports back.
-			const per = fullCardEstimate();
+			const per = inParallel(fullCardEstimate());
 			run.perUnit(per);
 			run.count(0, n);
 			run.log(
@@ -369,9 +368,10 @@ export function createExporter(host: ExportHost) {
 				{},
 				lang,
 			);
-			perCardMs = (Date.now() - t0) / Math.max(1, n);
+			const each = (Date.now() - t0) / Math.max(1, n);
+			perCardMs = each * Math.min(host.engine.lanes, Math.max(1, n));
 			run.log(
-				`Rendered ${r.pages} page(s) in ${formatMs(Date.now() - t0)} (${(perCardMs / 1000).toFixed(2)} s per page)`,
+				`Rendered ${r.pages} page(s) in ${formatMs(Date.now() - t0)} (${(each / 1000).toFixed(2)} s per page)`,
 			);
 			run.step(1, formatBytes(r.bin.length));
 			const where = r.bin.length
@@ -1330,22 +1330,21 @@ export function createExporter(host: ExportHost) {
 							diagnostics.push(...r.diagnostics);
 						}
 						let misfits = 0;
-						// Pages as images are drawn and compressed ahead; vector
-						// pages share their glyphs, so they are drawn in order.
-						const pages =
-							!st.pdfVector && host.engine.parallel
-								? ahead<RenderResult>(
-										t.cards.map((card) => ({
-											op: "render",
-											args: {
-												...base,
-												card,
-												format: "page",
-												crop_marks: marks && !print,
-											},
-										})),
-									)
-								: null;
+						// The pages are drawn and compressed ahead.
+						const pages = host.engine.parallel
+							? ahead<RenderResult>(
+									t.cards.map((card) => ({
+										op: "render",
+										args: {
+											...base,
+											card,
+											format: "page",
+											crop_marks: marks && !print,
+											...(st.pdfVector ? { vector: true, print } : {}),
+										},
+									})),
+								)
+							: null;
 						for (const i of t.cards) {
 							const drawn = await taken(pages);
 							if (stop) {

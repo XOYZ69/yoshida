@@ -112,8 +112,10 @@
 //! Splitting an export over several instances of this module (the editor's
 //! render workers, web/src/lib/pool.ts): render with "format":"page"
 //! ("crop_marks" as for pdf_page) answers with one PDF page prepared as
-//! `core/pdf.zig` `Page`, and pdf_page with "prepared":true adds the page
-//! that `request_input` hands it. sheet_card with "prepared":true,
+//! `core/pdf.zig` `Page` (with "vector":true `core/pdf_vector.zig`
+//! `Prepared`, and with "print":true as well one for a print layout), and
+//! pdf_page with "prepared":true and the same "vector" adds the page that
+//! `request_input` hands it. sheet_card with "prepared":true,
 //! "width","height" and "dpi" places the RGBA pixels of a render given the
 //! same way. The files are the same, byte for byte, as when one instance
 //! draws every card. check_cards with "from" and "to" (not included) checks
@@ -136,6 +138,8 @@ const gpa = std.heap.wasm_allocator;
 
 var fs: y.project.MemFs = .{ .gpa = std.heap.wasm_allocator };
 var assets: ?y.render.Assets = null;
+/// Compressed glyphs and images for the next prepared vector pages.
+var vector_cache: y.pdf_vector.Cache = .{ .max_bytes = 32 << 20 };
 /// The files named by `vfs_stub`, and whether their content came
 /// (`vfs_fill`). Without it the file is in `fs` with no bytes, so it is listed.
 var stubs: std.StringArrayHashMapUnmanaged(bool) = .empty;
@@ -225,9 +229,14 @@ fn numberOf(req: *const y.json.Node, key: []const u8) f64 {
     return if (v.data == .number) v.data.number else 0;
 }
 
+/// True when the request has `key`: true.
+fn flag(req: *const y.json.Node, key: []const u8) bool {
+    return if (req.get(key)) |p| (p.data == .bool and p.data.bool) else false;
+}
+
 /// True when the request has "prepared": true: its card is in `input`.
 fn isPrepared(req: *const y.json.Node) bool {
-    return if (req.get("prepared")) |p| (p.data == .bool and p.data.bool) else false;
+    return flag(req, "prepared");
 }
 
 fn printReset() void {
@@ -428,6 +437,8 @@ export fn vfs_fill(path_ptr: [*]const u8, path_len: usize, data_ptr: [*]const u8
 /// they take more than `limit` bytes; they are read again when needed.
 /// Returns 1 when it did.
 export fn trim(limit: usize) i32 {
+    vector_cache.max_bytes = limit / 4;
+    if (vector_cache.bytes > limit / 4) vector_cache.clear(gpa);
     const a = if (assets) |*a| a else return 0;
     var bytes: usize = 0;
     var it = a.images.valueIterator();
@@ -577,7 +588,7 @@ fn lossyOf(req: *const y.json.Node) union(enum) { ok: y.raster.LossyOptions, err
 
 /// True when the request has "vector": true.
 fn wantsVector(req: *const y.json.Node) bool {
-    return if (req.get("vector")) |p| (p.data == .bool and p.data.bool) else false;
+    return flag(req, "vector");
 }
 
 /// Draws card `index` as a vector page of `pdf`; false when nothing could be drawn.
@@ -914,7 +925,22 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
         var dpi: f64 = 0;
         var bleed: f64 = 0;
         if (try resolveSet(arena, &req, &proj, set_name, &diags)) |set| {
-            if (try y.render.renderCard(gpa, a, set, card_index, .{ .date = date, .now = clock.now, .utc_offset = clock.utc_offset, .preview = preview, .outline = if (want_layout) &outline else null, .scale = scale, .filter = filter }, &diags)) |bmp_const| {
+            if (std.mem.eql(u8, format, "page") and wantsVector(&req)) {
+                var scene = y.vector.Scene.init(gpa);
+                defer scene.deinit();
+                scene.raster_scale = rasterScale(&req);
+                if (set.ok and try y.render.renderVector(gpa, a, set, card_index, .{ .date = date, .now = clock.now, .utc_offset = clock.utc_offset }, &scene, &diags)) {
+                    width = scene.width;
+                    height = scene.height;
+                    canvas_w = scene.width;
+                    canvas_h = scene.height;
+                    dpi = scene.dpi;
+                    bleed = scene.bleed;
+                    var page = if (flag(&req, "print")) try y.pdf_vector.prepareCard(gpa, &vector_cache, &scene) else try y.pdf_vector.preparePage(gpa, &vector_cache, &scene, flag(&req, "crop_marks"));
+                    defer page.deinit(gpa);
+                    result_bin = try page.pack(gpa);
+                }
+            } else if (try y.render.renderCard(gpa, a, set, card_index, .{ .date = date, .now = clock.now, .utc_offset = clock.utc_offset, .preview = preview, .outline = if (want_layout) &outline else null, .scale = scale, .filter = filter }, &diags)) |bmp_const| {
                 var bmp = bmp_const;
                 defer bmp.deinit(gpa);
                 width = bmp.w;
@@ -1175,13 +1201,26 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
             try w.writeAll("{\"error\":\"unknown set\"}");
             return 1;
         };
-        const page: ?y.pdf.Page = if (!isPrepared(&req)) null else unpackPage(input) orelse {
-            try w.writeAll("{\"error\":\"no prepared page\"}");
-            return 1;
-        };
+        var vector_page: ?y.pdf_vector.Prepared = null;
+        defer if (vector_page) |*p| p.deinit(gpa);
+        var page: ?y.pdf.Page = null;
+        if (isPrepared(&req)) {
+            if (wantsVector(&req)) {
+                vector_page = try y.pdf_vector.Prepared.unpack(gpa, input);
+                // A page does not go on a print layout, nor a card on its own.
+                if (vector_page) |*p| if (p.page != (print_sheets == null)) {
+                    p.deinit(gpa);
+                    vector_page = null;
+                };
+            } else page = unpackPage(input);
+            if (page == null and vector_page == null) {
+                try w.writeAll("{\"error\":\"no prepared page\"}");
+                return 1;
+            }
+        }
         if (print_sheets) |*sheets| {
             var fits = true;
-            const placed = if (page) |*pg| try pdf.preparedCard(pg) else if (set.ok) try printCard(pdf, set, card_index, date, clock, &req, &diags) else null;
+            const placed = if (page) |*pg| try pdf.preparedCard(pg) else if (vector_page) |*p| try pdf.preparedVectorCard(p) else if (set.ok) try printCard(pdf, set, card_index, date, clock, &req, &diags) else null;
             if (placed) |card| {
                 fits = sheets.add(card) catch |e| switch (e) {
                     error.CardTooLarge => {
@@ -1198,6 +1237,8 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
         }
         if (page) |*pg| {
             try pdf.addPrepared(pg);
+        } else if (vector_page) |*p| {
+            try pdf.addPreparedVector(p);
         } else if (set.ok and wantsVector(&req)) {
             _ = try addVectorPage(pdf, getAssets(), set, card_index, date, clock, marks, rasterScale(&req), &diags);
         } else if (set.ok) if (try y.render.renderCard(gpa, getAssets(), set, card_index, .{ .date = date, .now = clock.now, .utc_offset = clock.utc_offset, .scale = scaleOf(&req) }, &diags)) |bmp_const| {

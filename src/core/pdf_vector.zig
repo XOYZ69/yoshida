@@ -147,7 +147,7 @@ pub const Prepared = struct {
 /// by their content, so nothing in it goes stale.
 pub const Cache = struct {
     /// Above this it is emptied but for the newest.
-    max_bytes: usize = 128 << 20,
+    max_bytes: usize = 64 << 20,
     bytes: usize = 0,
     map: std.AutoHashMapUnmanaged(Key, Entry) = .empty,
 

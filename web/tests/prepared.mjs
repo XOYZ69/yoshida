@@ -149,21 +149,48 @@ for (const [example, set, cards, scale] of [
 			same(pdf(main, true).bin, pdf(one, false).bin),
 		);
 	}
-	const print = (at, prepared) => {
+	for (const marks of [false, true]) {
+		const pdf = (at, prepared) => {
+			at.call({ op: "pdf_begin" });
+			for (let i = 0; i < cards; i++) {
+				const more = { crop_marks: marks, vector: true, scale: 1.5 };
+				const page = prepared && draw(i, { ...more, format: "page" });
+				at.call(
+					{ op: "pdf_page", ...cardOf(i, { ...more, prepared }) },
+					page?.bin,
+				);
+			}
+			return at.call({ op: "pdf_finish" });
+		};
+		ok(
+			`${example}: the same vector PDF${marks ? " with crop marks" : ""}`,
+			same(pdf(main, true).bin, pdf(one, false).bin),
+		);
+	}
+	const print = (at, prepared, vector) => {
 		at.call({
 			op: "pdf_begin",
 			print: { page: "a4", gap: 2, margin: 5, crop_marks: true },
 		});
 		for (let i = 0; i < cards; i++)
 			at.call(
-				{ op: "pdf_page", ...cardOf(i, { crop_marks: true, prepared }) },
-				prepared ? draw(i, { format: "page" }).bin : undefined,
+				{
+					op: "pdf_page",
+					...cardOf(i, { crop_marks: true, prepared, vector }),
+				},
+				prepared
+					? draw(i, { format: "page", vector, print: true }).bin
+					: undefined,
 			);
 		return at.call({ op: "pdf_finish" });
 	};
 	ok(
 		`${example}: the same print layout`,
-		same(print(main, true).bin, print(one, false).bin),
+		same(print(main, true, false).bin, print(one, false, false).bin),
+	);
+	ok(
+		`${example}: the same print layout of vectors`,
+		same(print(main, true, true).bin, print(one, false, true).bin),
 	);
 	const sheet = (at, prepared, format) => {
 		at.call({ op: "sheet_begin", cols: 2, rows: 2 });
@@ -188,6 +215,20 @@ for (const [example, set, cards, scale] of [
 		main.call(
 			{ op: "pdf_page", ...cardOf(0, { prepared: true }) },
 			new Uint8Array(80).fill(7),
+		).rc === 1,
+	);
+	ok(
+		"a vector page that is not one is refused",
+		main.call(
+			{ op: "pdf_page", ...cardOf(0, { prepared: true, vector: true }) },
+			new Uint8Array(80).fill(7),
+		).rc === 1,
+	);
+	ok(
+		"and one for a print layout",
+		main.call(
+			{ op: "pdf_page", ...cardOf(0, { prepared: true, vector: true }) },
+			draw(0, { format: "page", vector: true, print: true }).bin,
 		).rc === 1,
 	);
 	ok(

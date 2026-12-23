@@ -165,8 +165,12 @@ export type RenderArgs = {
 	preview: boolean;
 	/** "jpg": a JPEG file from the core's encoder, as `yoshida render --jpg` writes it. */
 	format: "rgba" | "png" | "png16" | "jpg" | "page";
-	/** "page" (a page of an image PDF, for `pdfPage`): with crop marks. */
+	/** "page" (a page of a PDF, for `pdfPage`): with crop marks. */
 	crop_marks?: boolean;
+	/** "page": drawn as vectors (`scale` as for `svg`). */
+	vector?: boolean;
+	/** "page" with `vector`: for a print layout. */
+	print?: boolean;
 	layout?: boolean;
 	/**
 	 * Bitmap pixels per canvas pixel: below 1 a proxy render for the
@@ -651,7 +655,7 @@ export class Engine {
 	 * number of cards rendered so far. With `vector` the pages are drawn as
 	 * vectors instead of images (`scale` as for `svg`).
 	 */
-	pdf(
+	async pdf(
 		set: string,
 		clock: Clock,
 		cropMarks: boolean,
@@ -659,7 +663,42 @@ export class Engine {
 		progress?: (done: number) => void,
 		vector?: { scale?: number },
 		lang?: string,
-	) {
+	): Promise<{ pages: number; diagnostics: Diagnostic[]; bin: Uint8Array }> {
+		if (vector && this.parallel) {
+			// The pages are made on the render workers and put together here.
+			const shared = {
+				set,
+				...clock,
+				crop_marks: cropMarks,
+				vector: true,
+				scale: vector.scale,
+				lang,
+			};
+			const pages = this.ahead<RenderResult>(
+				Array.from({ length: cards }, (_, card) => ({
+					op: "render" as const,
+					args: { ...shared, card, format: "page" },
+				})),
+			);
+			// Problems in the design come back with every page; keep one of each.
+			const problems = new Map<string, Diagnostic>();
+			try {
+				await this.pdfBegin();
+				for (let card = 0; card < cards; card++) {
+					const page = await pages.next();
+					for (const d of page.diagnostics) problems.set(JSON.stringify(d), d);
+					if (page.bin.length)
+						await this.pdfPage({ ...shared, card }, page.bin);
+					progress?.(card + 1);
+				}
+			} catch (e) {
+				pages.stop();
+				await this.pdfFinish().catch(() => {});
+				throw e;
+			}
+			const r = await this.pdfFinish();
+			return { ...r, diagnostics: [...problems.values()] };
+		}
 		return this.call<{
 			pages: number;
 			diagnostics: Diagnostic[];
