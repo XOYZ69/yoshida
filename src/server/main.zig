@@ -461,6 +461,8 @@ const Job = struct {
     pngs: [][]u8,
     /// Width and height of each card in `pngs`, for the manifest.
     sizes: [][2]u32,
+    /// Each card's print resolution, 0 without one.
+    dpis: []f64,
     pages: []?y.pdf.Page = &.{},
     /// Vector pages, instead of `pages`.
     vector: bool = false,
@@ -516,6 +518,7 @@ const Job = struct {
                 continue;
             }
             job.sizes[i] = .{ bmp.w, bmp.h };
+            job.dpis[i] = bmp.dpi;
             job.pngs[i] = switch (job.format) {
                 .png => y.raster.encodePngLevel(job.gpa, &bmp, job.sixteen, job.compression),
                 .jpg => y.raster.encodeJpeg(job.gpa, &bmp, job.lossy),
@@ -764,6 +767,8 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
     @memset(pngs, &.{});
     const sizes = try arena.alloc([2]u32, set.cards.len);
     @memset(sizes, .{ 0, 0 });
+    const dpis = try arena.alloc(f64, set.cards.len);
+    @memset(dpis, 0);
     const pages = try gpa.alloc(?y.pdf.Page, set.cards.len);
     defer {
         for (pages) |*p| if (p.*) |*pg| pg.deinit(gpa);
@@ -792,7 +797,7 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
     const job_arenas = try arena.alloc(std.heap.ArenaAllocator, n_jobs);
     for (jobs, 0..) |*job, j| {
         job_arenas[j] = std.heap.ArenaAllocator.init(gpa);
-        job.* = .{ .gpa = gpa, .fs = &fs, .set = set, .date = date, .now = now, .utc_offset = utc_offset, .sixteen = sixteen, .format = card_format, .lossy = lossy, .pdf = want_pdf, .scale = scale orelse 1, .crop_marks = crop_marks, .compression = if (spec != null) .fast else compression, .svg = want_svg, .raster_scale = raster_scale, .pages = pages, .vector = want_vector, .vectors = vectors, .offset = j, .stride = n_jobs, .pngs = pngs, .sizes = sizes, .diags = y.diag.List.init(job_arenas[j].allocator()), .ends = ends, .progress = progress, .n = req_n };
+        job.* = .{ .gpa = gpa, .fs = &fs, .set = set, .date = date, .now = now, .utc_offset = utc_offset, .sixteen = sixteen, .format = card_format, .lossy = lossy, .pdf = want_pdf, .scale = scale orelse 1, .crop_marks = crop_marks, .compression = if (spec != null) .fast else compression, .svg = want_svg, .raster_scale = raster_scale, .pages = pages, .vector = want_vector, .vectors = vectors, .offset = j, .stride = n_jobs, .pngs = pngs, .sizes = sizes, .dpis = dpis, .diags = y.diag.List.init(job_arenas[j].allocator()), .ends = ends, .progress = progress, .n = req_n };
     }
     defer for (job_arenas) |*a| a.deinit();
     for (jobs, 0..) |*job, j| {
@@ -865,7 +870,7 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
         var crew: Crew = .{ .io = io, .gpa = gpa };
         if (image_format == .png) crew.start(max_threads);
         defer crew.deinit();
-        const made = sheetEntries(crew.runner(), gpa, arena, set, .{ .spec = sp, .file = try names.whole(arena, set), .back = if (back_bmp) |*b| b else null, .reserved = reserved }, pngs, image_format, lossy, &entries, mf) catch |e| switch (e) {
+        const made = sheetEntries(crew.runner(), gpa, arena, set, .{ .spec = sp, .file = try names.whole(arena, set), .back = if (back_bmp) |*b| b else null, .reserved = reserved, .dpis = dpis }, pngs, image_format, lossy, &entries, mf) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.TooLarge => {
                 std.debug.print("render #{d}: the sheet is too large\n", .{req_n});
@@ -937,6 +942,8 @@ const SheetSource = struct {
     back: ?*const y.raster.Bitmap = null,
     /// The card of `last: "card:ID"`.
     reserved: ?usize = null,
+    /// The cards' print resolution: a sheet has its first card's.
+    dpis: []const f64,
 };
 
 /// Tiles the cards' images (PNGs) into sheets as `src.spec` says, in
@@ -982,6 +989,7 @@ fn sheetEntries(runner: y.raster.Runner, gpa: Allocator, arena: Allocator, set: 
             };
             const ci = card orelse continue;
             if (!try putPng(gpa, &sheet, src.spec, p.index, pngs[ci], format)) continue;
+            if (slots == 0) sheet.?.dpi = src.dpis[ci];
             ids[p.index] = set.cards[ci].id;
             slots += 1;
             if (p.slot == .front) cards += 1;
