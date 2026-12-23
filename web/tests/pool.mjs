@@ -274,11 +274,19 @@ const card = (i, scale = 1) => ({
 	}
 	await take;
 	eq("the answers come in order", got, [0, 1, 2]);
+	// The next in order is still in line when the cancel comes.
+	let last = "";
+	const waiting = (async () => {
+		while (!last) await cards.next().catch((e) => (last = e.name));
+	})();
+	await tick();
 	cards.stop();
 	while (busy().length) {
 		busy()[0].answer();
 		await tick();
 	}
+	await Promise.race([waiting, new Promise((r) => setTimeout(r, 500))]);
+	eq("a cancel does not leave anyone waiting", last, "AbortError");
 	const drawn = made.flatMap((w) => w.log).filter((m) => m.op === "render");
 	ok(
 		"a cancel drops the cards not started",

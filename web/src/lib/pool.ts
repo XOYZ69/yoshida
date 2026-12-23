@@ -140,9 +140,16 @@ export class RenderPool {
 		return this.on ? this.#most : 1;
 	}
 
-	/** Forgets the waiting cards of a group; their promises stay open. */
+	/**
+	 * Drops the waiting cards of a group. Whoever waits for one gets an
+	 * AbortError: the next in order may still be here while later ones are
+	 * drawn.
+	 */
 	drop(group: object) {
+		const dropped = this.#queue.filter((j) => j.group === group);
 		this.#queue = this.#queue.filter((j) => j.group !== group);
+		for (const j of dropped)
+			j.reject(new DOMException("cancelled", "AbortError"));
 	}
 
 	/** Draws one card, as soon as a worker is free. */
@@ -353,13 +360,14 @@ export class RenderPool {
 /**
  * Cards drawn in order: `next` gives the answers one by one as if each was
  * asked for then, while a few more are drawn ahead. `stop` drops those not
- * started.
+ * started: a `next` waiting for one rejects with an AbortError.
  */
 export class Ahead<T> {
 	#jobs: (() => Promise<T>)[];
 	#size: () => number;
 	#drop: () => void;
 	#asked: Promise<T>[] = [];
+	#stopped = false;
 
 	constructor(
 		jobs: (() => Promise<T>)[],
@@ -382,10 +390,18 @@ export class Ahead<T> {
 			this.#asked.push(p);
 		}
 		const p = this.#asked.shift();
-		return p ?? Promise.reject(new Error("no more cards"));
+		return (
+			p ??
+			Promise.reject(
+				this.#stopped
+					? new DOMException("cancelled", "AbortError")
+					: new Error("no more cards"),
+			)
+		);
 	}
 
 	stop() {
+		this.#stopped = true;
 		this.#jobs = [];
 		this.#drop();
 	}

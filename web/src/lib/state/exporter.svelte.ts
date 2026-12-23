@@ -39,7 +39,7 @@ import {
 	type SampleSet,
 	withCardSizes,
 } from "../exportPlan";
-import type { CardRequest } from "../pool";
+import type { Ahead, CardRequest } from "../pool";
 import { type Destination, saver } from "../saveto/saver.svelte";
 import { setLabel } from "../settings/state.svelte";
 import type { ServerTelemetry } from "../telemetry/core";
@@ -291,7 +291,8 @@ export function createExporter(host: ExportHost) {
 			}
 			run.finish(savedLine(where, bytes.length));
 		} catch (e) {
-			run.fail(`Could not export: ${(e as Error).message ?? e}`);
+			if (stop) project.say("Export cancelled.");
+			else run.fail(`Could not export: ${(e as Error).message ?? e}`);
 		} finally {
 			stopCards();
 			await dest.close();
@@ -1087,6 +1088,12 @@ export function createExporter(host: ExportHost) {
 			drawing.add(a);
 			return a;
 		};
+		/** The next card drawn ahead; undefined after a cancel. */
+		const taken = (a: Ahead<RenderResult> | null) =>
+			a?.next().catch((e) => {
+				if (stop) return undefined;
+				throw e;
+			});
 		run.onCancel(() => {
 			stop = true;
 			ctl.abort?.();
@@ -1314,7 +1321,11 @@ export function createExporter(host: ExportHost) {
 									)
 								: null;
 						for (const i of t.cards) {
-							const drawn = await pages?.next();
+							const drawn = await taken(pages);
+							if (stop) {
+								await host.engine.pdfFinish();
+								return cancelled();
+							}
 							// Nothing was drawn: asked again, for the same answer as ever.
 							const page = drawn?.bin.length ? drawn : null;
 							const r = await host.engine.pdfPage(
@@ -1380,7 +1391,11 @@ export function createExporter(host: ExportHost) {
 						for (const [k, cards] of layout.sheets.entries()) {
 							await host.engine.sheetBegin(st.sheetCols, st.sheetRows);
 							for (const i of cards) {
-								const drawn = await fronts?.next();
+								const drawn = await taken(fronts);
+								if (stop) {
+									await host.engine.sheetFinish();
+									return cancelled();
+								}
 								const card = drawn?.bin.length ? drawn : null;
 								const r = await host.engine.sheetCard(
 									{
