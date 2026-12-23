@@ -2,10 +2,13 @@
 // The Project stage: what is still to do in every design and set, the
 // project's size and render cost, and its settings (yoshida.json). Every
 // entry leads to the stage and place that fixes it.
+import BackupPanel from "../backup/BackupPanel.svelte";
+import type { Backups } from "../backup/state.svelte";
 import { MANIFEST, textOf } from "../project";
 import { statusOf } from "../qa";
 import type { Project } from "../state/project.svelte";
 import type { Review } from "../state/review.svelte";
+import type { ProjectMeta } from "../store";
 import { overlay } from "../ui/overlay.svelte";
 import type { Go } from "./go";
 import { manifestSetName, readManifest } from "./manifest";
@@ -24,6 +27,8 @@ let {
 	undo,
 	redo,
 	go,
+	backups,
+	saved = [],
 }: {
 	project: Project;
 	review: Review;
@@ -34,6 +39,10 @@ let {
 	undo: () => string[] | undefined;
 	redo: () => string[] | undefined;
 	go: (to: Go) => void;
+	/** Backups and snapshots; without it the section is not offered. */
+	backups?: Backups;
+	/** Projects saved in this browser. */
+	saved?: readonly ProjectMeta[];
 } = $props();
 
 // Ctrl+Z and Ctrl+Y (Ctrl+Shift+Z) outside text fields, as in the other
@@ -104,6 +113,7 @@ const SECTIONS: { id: Section; label: string }[] = [
 	{ id: "overview", label: "Overview" },
 	{ id: "stats", label: "Stats" },
 	{ id: "settings", label: "Settings" },
+	{ id: "backup", label: "Backup" },
 ];
 
 const checkable = $derived(
@@ -117,7 +127,7 @@ const n = (k: number) => k.toLocaleString("en");
 <section class="pstage" data-testid="stage-project" aria-label="Project">
   <div class="bar">
     <div class="seg" role="tablist" aria-label="Project section">
-      {#each SECTIONS as s}
+      {#each SECTIONS.filter((x) => x.id !== 'backup' || backups) as s}
         <button role="tab" aria-selected={ui.section === s.id} class:on={ui.section === s.id} onclick={() => ui.setSection(s.id)} data-testid="project-section-{s.id}">{s.label}</button>
       {/each}
     </div>
@@ -147,6 +157,8 @@ const n = (k: number) => k.toLocaleString("en");
     <Overview {todo} {ui} {project} {go} />
   {:else if ui.section === 'stats'}
     <Stats {project} {ui} {go} />
+  {:else if ui.section === 'backup' && backups}
+    <BackupPanel {backups} {project} {saved} />
   {:else}
     <Settings {project} reviewer={review.reviewer} {text} {write} {go} />
   {/if}

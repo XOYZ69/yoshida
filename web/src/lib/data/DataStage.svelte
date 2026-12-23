@@ -73,6 +73,7 @@ let {
 	stale,
 	createCards,
 	createPath,
+	snapshot,
 }: {
 	project: Project;
 	review: Review;
@@ -95,6 +96,8 @@ let {
 	/** Creates a card file for a design without one. */
 	createCards?: () => void;
 	createPath?: string;
+	/** Keeps the project as it is in a snapshot, before an import deletes cards. */
+	snapshot?: (reason: string) => void;
 } = $props();
 
 const set = $derived<SetInfo | undefined>(
@@ -597,6 +600,8 @@ function runImport(
 		// Planned again against the file as it is now, so positions are right.
 		const plan = planImport(src, map, params, f, opts);
 		if (plan.blocked) throw new Error(plan.blocked);
+		if (plan.counts.removed)
+			snapshot?.(`before an import into ${path} that deletes ${plan.counts.removed} card${plan.counts.removed === 1 ? "" : "s"}`);
 		applyImport(f, plan, map);
 		return plan.counts;
 	});

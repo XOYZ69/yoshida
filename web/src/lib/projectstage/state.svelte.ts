@@ -10,7 +10,7 @@ import type { Project } from "../state/project.svelte";
 import { loadPref, savePref } from "../ui/drag";
 import type { CardCheck } from "./todo";
 
-export type Section = "overview" | "stats" | "settings";
+export type Section = "overview" | "stats" | "settings" | "backup";
 
 export type Selection =
 	| { kind: "project" }
@@ -68,7 +68,11 @@ export class ProjectStageUi {
 		// Follows the open project even while another stage is shown, so a
 		// check that runs on stops when the project changes.
 		$effect.pre(() => this.follow(host.project.id, host.project.name));
-		if (saved.section === "stats" || saved.section === "settings")
+		if (
+			saved.section === "stats" ||
+			saved.section === "settings" ||
+			saved.section === "backup"
+		)
 			this.section = saved.section;
 	}
 
