@@ -4626,9 +4626,18 @@
 		sidePanel = "files";
 	}
 
+	/** The quick exports of the top bar draw the source language, whatever Review or Translate shows. */
+	const inSource = $derived(
+		review.languages?.targets.length
+			? ` in the source language (${review.languages.source})`
+			: "",
+	);
 	const exporter = createExporter({
 		project,
 		engine,
+		get languages() {
+			return review.languages;
+		},
 		get doc() {
 			return doc;
 		},
@@ -5234,7 +5243,7 @@
 					<button
 						onclick={exporter.exportPng}
 						title="Export the card shown ({currentCard?.id ??
-							'none'}) as a PNG image, rendered in {hostWord()}"
+							'none'}) as a PNG image{inSource}, rendered in {hostWord()}"
 						disabled={!!busy || !currentSet?.ok || !currentCard || !!editingComponent}>PNG</button
 					>
 					{/if}
@@ -5243,7 +5252,7 @@
 						onclick={exporter.exportZip}
 						disabled={!!busy || !currentSet?.ok || !!editingComponent}
 						title="Export all {currentSet?.cards.length ??
-							0} cards of this design as PNG images in one ZIP{exporter.onServer
+							0} cards of this design as PNG images in one ZIP{inSource}{exporter.onServer
 							? ', rendered on the server'
 							: ''}">ZIP</button
 					>
@@ -5253,7 +5262,7 @@
 						onclick={exporter.exportPdf}
 						disabled={!!busy || !currentSet?.ok || !!editingComponent}
 						title="Export all {currentSet?.cards.length ??
-							0} cards of this design in one PDF, one vector page per card, sharp at any zoom (with crop marks when the design has a bleed){exporter.onServer
+							0} cards of this design in one PDF, one vector page per card, sharp at any zoom (with crop marks when the design has a bleed){inSource}{exporter.onServer
 							? ', rendered on the server'
 							: ''}">PDF</button
 					>
@@ -5912,6 +5921,7 @@
 		sets={exporter.planSets}
 		current={project.setName}
 		card={project.cardIndex}
+		languages={review.languages}
 		webp={exporter.webpOk}
 		webpLossless={exporter.webpLosslessOk}
 		canServer={!!server?.render}

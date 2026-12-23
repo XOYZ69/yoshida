@@ -30,13 +30,16 @@ import {
 	hasBleed,
 	imageOptions,
 	lossyFields,
+	type PlanLanguages,
 	type PlanSet,
+	placeFiles,
 	planExport,
 	planSheets,
 	printRequest,
 	resolveBack,
 	type SampleRequest,
 	type SampleSet,
+	soleFile,
 	withCardSizes,
 } from "../exportPlan";
 import type { Ahead, CardRequest } from "../pool";
@@ -64,6 +67,8 @@ export type ServerInfo = {
 export type ExportHost = {
 	readonly project: Project;
 	readonly engine: Engine;
+	/** The project's languages; null without. */
+	readonly languages: PlanLanguages;
 	readonly doc: Obj | null;
 	readonly renderMs: number;
 	readonly renderScale: number;
@@ -103,8 +108,9 @@ export function createExporter(host: ExportHost) {
 	const errorCount = (ds: Diagnostic[]) =>
 		ds.filter((d) => d.severity === "error").length;
 	/**
-	 * A language of the project to export in (the Translate stage passes
-	 * one); anything else, such as the click event of a button, is none.
+	 * A language of the project to export in (the Review and Translate stages
+	 * pass the one they show); anything else, such as the click event of a
+	 * button, is none.
 	 */
 	const langOf = (l: unknown) => (typeof l === "string" && l ? l : undefined);
 	/** "-en" after a file name for an export in a language. */
@@ -138,12 +144,7 @@ export function createExporter(host: ExportHost) {
 	/** The name of a file on its own: from the template when there is one, else `plain`. */
 	function ownName(r: NamesResult, plain: string, lang: string | undefined) {
 		if (!r.custom[0]) return plain;
-		const path = r.names[0];
-		const base = path.slice(path.lastIndexOf("/") + 1);
-		// In the language's folder: the name does not say the language itself.
-		return lang && path.startsWith(`${lang}/`)
-			? base.replace(/(\.[^.]*)$/, `${langTail(lang)}$1`)
-			: base;
+		return soleFile(r.names[0], lang);
 	}
 
 	/** After a save: the size, and where the file is. */
@@ -217,7 +218,8 @@ export function createExporter(host: ExportHost) {
 		const fileName = `${project.name}-${name}${langTail(lang)}.zip`;
 		const dest = await saver.open(fileName, "export");
 		if (!dest) return;
-		if (onServer) return exportOnServer("png", fileName, dest, lang);
+		if (onServer)
+			return exportOnServer("png", fileName, dest, lang, named.names);
 		const clock = renderClock();
 		// Weights: rendering is nearly all of the time; the zip is stored, not compressed.
 		const run = new Run(`Exporting ${n} card${n === 1 ? "" : "s"} as a ZIP`, [
@@ -602,6 +604,8 @@ export function createExporter(host: ExportHost) {
 		fileName: string,
 		dest: Destination,
 		lang?: string,
+		/** The paths of a ZIP's files, with the language's folder. */
+		paths?: string[],
 	) {
 		if (!project.currentSet) return dest.close();
 		const set = project.currentSet;
@@ -651,9 +655,21 @@ export function createExporter(host: ExportHost) {
 			}
 			const took = Date.now() - t0;
 			run.step(4, formatBytes(res.blob.size));
+			let data: Blob | Uint8Array = res.blob;
+			if (lang && paths) {
+				// The server does not put a language's files into its folder.
+				const files: Record<string, Uint8Array> = {};
+				placeFiles(
+					files,
+					unzipSync(new Uint8Array(await res.blob.arrayBuffer())),
+					new Set(paths),
+					lang,
+				);
+				data = zipSync(files, { level: 0 });
+			}
 			const where = await dest.save(
 				fileName,
-				res.blob,
+				data,
 				format === "pdf" ? "application/pdf" : "application/zip",
 			);
 			project.say(
@@ -677,6 +693,8 @@ export function createExporter(host: ExportHost) {
 
 	const EXPORT_PREF = "yoshida.export";
 	let exportOpen = $state(false);
+	/** The language the dialog was opened for (the one Review or Translate shows). */
+	let exportLang = $state("");
 	let exportButton: HTMLButtonElement | undefined = $state();
 	let exportSettings = $state(cleanSettings(loadPref(EXPORT_PREF, {})));
 	/** Whether this browser can write WebP, and lossless WebP; null until checked. */
@@ -740,7 +758,8 @@ export function createExporter(host: ExportHost) {
 		}
 	}
 
-	function openExport() {
+	function openExport(language?: unknown) {
+		exportLang = langOf(language) ?? "";
 		// Until the measurement is back, the shown design's canvas comes from
 		// its last render and its literal dpi and bleed.
 		const dpi = getPath(host.doc ?? undefined, ["canvas", "dpi"]);
@@ -970,6 +989,7 @@ export function createExporter(host: ExportHost) {
 			planSets,
 			project.setName,
 			project.cardIndex,
+			host.languages,
 		);
 		if (!plan.files) return;
 		const files = exportFiles(plan, st, planSets);
@@ -986,9 +1006,11 @@ export function createExporter(host: ExportHost) {
 			files.map((f, i) => [exportFileKey(f), named.names[i]]),
 		);
 		const pathOf = (f: NamedFile) => paths.get(exportFileKey(f)) ?? "";
+		const pathSet = new Set(named.names);
+		const inLang = (l: string | undefined) => (l ? ` in ${l}` : "");
 		const fileName = plan.zip
 			? plan.fileName
-			: ownName(named, plan.fileName, undefined);
+			: ownName(named, plan.fileName, plan.langs[0]);
 		// Cancelled: the dialog stays, to try again.
 		const dest = await saver.open(fileName, "export");
 		if (!dest) return;
@@ -1123,6 +1145,7 @@ export function createExporter(host: ExportHost) {
 						const req = {
 							set: t.set,
 							...clock,
+							...(t.lang ? { lang: t.lang } : {}),
 							format: f === "png" && st.pngDepth === 16 ? "png16" : f,
 							// JPEG and WebP: "jpg" or "webp" with "quality" and "background".
 							...(f === "jpeg" || f === "webp"
@@ -1152,7 +1175,7 @@ export function createExporter(host: ExportHost) {
 								: {}),
 						};
 						run.log(
-							`Design ${ti + 1} of ${plan.targets.length}: '${setLabel(info, project.sets)}' as ${formatLabels[f]} at ${formatScale(scaleOf(t.set))} on the server`,
+							`Design ${ti + 1} of ${plan.targets.length}: '${setLabel(info, project.sets)}'${inLang(t.lang)} as ${formatLabels[f]} at ${formatScale(scaleOf(t.set))} on the server`,
 						);
 						const body = serverBody(run, req, fj);
 						if (!body) return;
@@ -1170,9 +1193,10 @@ export function createExporter(host: ExportHost) {
 							return;
 						}
 						const bytes = new Uint8Array(await res.blob.arrayBuffer());
-						if (f === "pdf") out[pathOf({ set: t.set, ext: "pdf" })] = bytes;
+						if (f === "pdf")
+							out[pathOf({ set: t.set, lang: t.lang, ext: "pdf" })] = bytes;
 						// The server names the files of its ZIP with the same core.
-						else Object.assign(out, unzipSync(bytes));
+						else placeFiles(out, unzipSync(bytes), pathSet, t.lang);
 					}
 				}
 			}
@@ -1202,11 +1226,12 @@ export function createExporter(host: ExportHost) {
 					const info = project.sets.find((x) => x.name === t.set);
 					if (!info) continue;
 					const scale = scaleOf(t.set);
-					if (!oneScale)
+					const { lang } = t;
+					if (!oneScale || lang)
 						run.log(
-							`'${setLabel(info, project.sets)}' at ${formatScale(scale)}`,
+							`'${setLabel(info, project.sets)}'${inLang(lang)} at ${formatScale(scale)}`,
 						);
-					const base = { set: t.set, ...clock, preview: false, scale };
+					const base = { set: t.set, lang, ...clock, preview: false, scale };
 					// Each card in each format, in the order the loop takes them.
 					const images = ahead<RenderResult & { files?: Uint8Array[] }>(
 						t.cards.flatMap((card): CardRequest[] => [
@@ -1244,14 +1269,14 @@ export function createExporter(host: ExportHost) {
 								? [
 										{
 											op: "svg" as const,
-											args: { set: t.set, card, ...clock, scale },
+											args: { set: t.set, lang, card, ...clock, scale },
 										},
 									]
 								: []),
 						]),
 					);
 					for (const i of t.cards) {
-						const one = { set: t.set, card: i };
+						const one = { set: t.set, lang, card: i };
 						if (localPng) {
 							const r = await images.next();
 							if (stop) return cancelled();
@@ -1296,6 +1321,7 @@ export function createExporter(host: ExportHost) {
 						if (back) {
 							const r = await host.engine.pdfBack({
 								set: back.name,
+								lang,
 								card: 0,
 								...clock,
 								scale,
@@ -1331,6 +1357,7 @@ export function createExporter(host: ExportHost) {
 							const r = await host.engine.pdfPage(
 								{
 									set: t.set,
+									lang,
 									card: i,
 									...clock,
 									crop_marks: marks,
@@ -1348,7 +1375,8 @@ export function createExporter(host: ExportHost) {
 							tick();
 						}
 						const r = await host.engine.pdfFinish();
-						if (r.bin.length) out[pathOf({ set: t.set, ext: "pdf" })] = r.bin;
+						if (r.bin.length)
+							out[pathOf({ set: t.set, lang, ext: "pdf" })] = r.bin;
 						if (print && r.cols)
 							run.log(
 								`Print layout of '${setLabel(info, project.sets)}': ${r.cols} × ${r.rows} cards a page, ${r.pages} page(s)${back ? `, backs from '${setLabel(back, project.sets)}' for flip on ${st.duplex} edge` : ""}`,
@@ -1400,6 +1428,7 @@ export function createExporter(host: ExportHost) {
 								const r = await host.engine.sheetCard(
 									{
 										set: t.set,
+										lang,
 										card: i,
 										...clock,
 										scale,
@@ -1428,6 +1457,7 @@ export function createExporter(host: ExportHost) {
 							if (extra) {
 								const r = await host.engine.sheetCard({
 									...extra,
+									lang,
 									...clock,
 									scale,
 									slot: layout.lastSlot,
@@ -1439,6 +1469,7 @@ export function createExporter(host: ExportHost) {
 							out[
 								pathOf({
 									set: t.set,
+									lang,
 									ext: fileExt(st.sheetFormat),
 									...(many ? { sheet: k + 1 } : {}),
 								})
@@ -1530,7 +1561,9 @@ export function createExporter(host: ExportHost) {
 			exportButton = el;
 		},
 		get settings() {
-			return exportSettings;
+			return exportLang
+				? { ...exportSettings, langs: [exportLang] }
+				: exportSettings;
 		},
 		get webpOk() {
 			return webpOk;

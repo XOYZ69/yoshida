@@ -232,6 +232,13 @@ export type NamedFile = {
 	ext: string;
 	/** Which of a set's several sheets, from 1. */
 	sheet?: number;
+	/** The language it is in: a folder of that name, unless the template has {lang}. */
+	lang?: string;
+};
+
+/** The problems only a language has for one card, per language (the `check_langs` op). */
+export type LangsResult = {
+	langs: { lang: string; diagnostics: Diagnostic[] }[];
 };
 
 export type NamesResult = {
@@ -258,6 +265,8 @@ export type SvgArgs = {
 	/** Pixels per canvas pixel for the parts that stay pixels (1 to 4, default 2). */
 	scale?: number;
 	component_preview?: ComponentPreview;
+	/** As for `render`. */
+	lang?: string;
 };
 
 export type SvgResult = {
@@ -670,6 +679,7 @@ export class Engine {
 		now: string;
 		scale?: number;
 		vector?: boolean;
+		lang?: string;
 	}) {
 		return this.call<{ back: boolean; diagnostics: Diagnostic[] }>({
 			op: "pdfBack",
@@ -692,6 +702,7 @@ export class Engine {
 			scale?: number;
 			/** Draw the page as vectors instead of as an image. */
 			vector?: boolean;
+			lang?: string;
 		},
 		prepared?: Uint8Array,
 	) {
@@ -743,6 +754,7 @@ export class Engine {
 			scale?: number;
 			/** The cell, 0 to cols * rows - 1; the next free cell when left out. */
 			slot?: number;
+			lang?: string;
 			/** With `prepared`: the size and the dpi of its render. */
 			width?: number;
 			height?: number;

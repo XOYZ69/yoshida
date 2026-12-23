@@ -8,6 +8,7 @@
 import { hostWord, isDesktop } from "../desktop.ts";
 import type { NamedFile, NamesResult } from "../engine";
 import {
+	ALL_LANGS,
 	clampScale,
 	cleanGrid,
 	cleanLast,
@@ -21,6 +22,7 @@ import {
 	type ExportSettings,
 	estimateSizes,
 	exportFiles,
+	exportLangs,
 	type FormatSample,
 	fallbackSample,
 	fitScale,
@@ -40,6 +42,7 @@ import {
 	MIN_PAPER,
 	MIN_SCALE,
 	PAPER_OPTIONS,
+	type PlanLanguages,
 	type PlanSet,
 	parseBack,
 	planExport,
@@ -53,6 +56,7 @@ import {
 	sheetFormatLabels,
 	sheetProblem,
 	sizeBreakdown,
+	soleFile,
 	spreadCards,
 	WEBP_MAX_SIDE,
 } from "../exportPlan";
@@ -69,6 +73,7 @@ let {
 	sets,
 	current,
 	card,
+	languages,
 	webp,
 	webpLossless,
 	canServer,
@@ -88,6 +93,8 @@ let {
 	/** The set shown, and the index of the card shown. */
 	current: string;
 	card: number;
+	/** The project's languages; null in a project without. */
+	languages: PlanLanguages;
 	/** Whether this browser can encode WebP; null while checking. */
 	webp: boolean | null;
 	/** Whether this browser writes lossless WebP at quality 100; null while checking. */
@@ -126,6 +133,21 @@ if (s.scope !== "all" && !sets.find((x) => x.name === current)?.ok)
 		s.sheetLast = cleanLast(own.sheet.last, "none");
 	}
 	if (own?.back) s.sheetBack = own.back;
+}
+/** The chosen languages: codes, or ALL_LANGS. Starts with the source where none is remembered. */
+// svelte-ignore state_referenced_locally
+let langs = $state<string[]>(
+	languages && !exportLangs(initial.langs, languages).length
+		? [languages.source]
+		: [...initial.langs],
+);
+const allLangs = $derived(
+	languages ? [languages.source, ...languages.targets] : [],
+);
+const langOn = (l: string) => langs.includes(ALL_LANGS) || langs.includes(l);
+const langsOn = $derived(allLangs.filter(langOn));
+function toggleLang(l: string, on: boolean) {
+	langs = allLangs.filter((x) => (x === l ? on : langOn(x)));
 }
 let box: HTMLDivElement | undefined = $state();
 // As wide as it was dragged, and as high as its form until dragged.
@@ -271,11 +293,13 @@ const plan = $derived(
 			sheetBack: s.sheetBack,
 			pdfLayout: s.pdfLayout,
 			printBack: backName,
+			langs,
 		},
 		project,
 		sets,
 		current,
 		card,
+		languages,
 	),
 );
 /** Vector formats use the resolution only for the parts that stay pixels. */
@@ -308,8 +332,9 @@ const webpTop = $derived(
 
 /** The designs the export writes, and their canvases as far as they are known. */
 const targets = $derived(
-	plan.targets
-		.map((t) => sets.find((x) => x.name === t.set))
+	// A set comes once per language.
+	[...new Set(plan.targets.map((t) => t.set))]
+		.map((name) => sets.find((x) => x.name === name))
 		.filter((x): x is PlanSet => !!x),
 );
 const canvases = $derived(targets.flatMap((x) => (x.canvas ? [x.canvas] : [])));
@@ -574,7 +599,7 @@ const nameExample = $derived.by(() => {
 /** The name of the one file, or of the ZIP. */
 const soleName = $derived(
 	!plan.zip && named?.custom[0] && !named.problem
-		? named.names[0].slice(named.names[0].lastIndexOf("/") + 1)
+		? soleFile(named.names[0], plan.langs[0])
 		: plan.fileName,
 );
 
@@ -585,6 +610,7 @@ const blocked = $derived.by(() => {
 			: webp === null
 				? `Checking whether ${hostWord()} can write WebP…`
 				: `${isDesktop() ? "This app" : "This browser"} cannot write WebP: choose another format.`;
+	if (languages && !langsOn.length) return "Choose at least one language.";
 	if (!plan.targets.length)
 		return plan.skipped.length
 			? `Nothing to export: ${listOf(plan.skipped)} ${plan.skipped.length > 1 ? "have" : "has"} errors.`
@@ -854,6 +880,8 @@ function submit() {
 		{
 			...s,
 			formats,
+			// A project without languages leaves the last choice as it was.
+			langs: languages ? $state.snapshot(langs) : s.langs,
 			sheetCols: cleanGrid(s.sheetCols, defaultExportSettings.sheetCols),
 			sheetRows: cleanGrid(s.sheetRows, defaultExportSettings.sheetRows),
 			sheetLast: cleanLast(s.sheetLast, "none"),
@@ -981,6 +1009,23 @@ $effect(() => {
           <p class="note warn">Skipped because they have errors: {plan.skipped.join(", ")}.</p>
         {/if}
       </div>
+
+      {#if languages}
+        <span class="label" id="export-langs">Languages</span>
+        <div class="body">
+          <div class="langs" role="group" aria-labelledby="export-langs" data-testid="export-langs">
+            {#each allLangs as l (l)}
+              <label class="lang"><input type="checkbox" value={l} checked={langOn(l)} onchange={(e) => toggleLang(l, e.currentTarget.checked)} /> {l}{l === languages.source ? " (source)" : ""}</label>
+            {/each}
+            {#if allLangs.length > 1}
+              <label class="lang all" title="Every language of the project, also those added later"><input type="checkbox" value={ALL_LANGS} checked={langsOn.length === allLangs.length} onchange={(e) => (langs = e.currentTarget.checked ? [ALL_LANGS] : [languages.source])} /> All</label>
+            {/if}
+          </div>
+          {#if plan.langs.length}
+            <p class="note" data-testid="export-langs-note">Texts without a string are drawn in {languages.source}. {plan.zip ? "Each language has its own folder, unless the file names use {lang}." : ""}</p>
+          {/if}
+        </div>
+      {/if}
 
       <span class="label" id="export-formats">Formats</span>
       <div class="body formats" role="group" aria-labelledby="export-formats">
@@ -1364,6 +1409,22 @@ $effect(() => {
   .saveto span {
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+  .langs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 16px;
+    /* A project with many languages scrolls here, not the whole form. */
+    max-height: 104px;
+    overflow: auto;
+    padding: 0 3px;
+    margin: 0 -3px;
+  }
+  .lang {
+    min-height: 26px;
+  }
+  .lang.all {
+    color: var(--muted);
   }
   .where .switch {
     align-self: flex-start;

@@ -92,6 +92,7 @@ type Msg = { id: number } & (
 	| { op: "sheetCard"; args: object; prepared?: Uint8Array }
 	| { op: "sheetFinish"; file?: SheetFile }
 	| ({ op: "svg"; args: object } & Background)
+	| ({ op: "langs"; args: object } & Background)
 	| { op: "renderAll"; args: object; ids: string[] }
 	| { op: "measure"; args: object; cards: number[] }
 	| {
@@ -301,7 +302,7 @@ async function fetchMissing(urls: string[]): Promise<boolean> {
 
 async function render(
 	args: object,
-	op: "render" | "svg" = "render",
+	op: "render" | "svg" | "check_langs" = "render",
 	extra: Background = {},
 ) {
 	trimmed = false;
@@ -509,6 +510,10 @@ async function handle(
 			const r = await render(msg.args, "svg", msg);
 			return { result: { ...r.json, bin: r.bin }, transfer: [r.bin.buffer] };
 		}
+		case "langs":
+			return {
+				result: (await render(msg.args, "check_langs", msg)).json,
+			};
 		case "renderAll": {
 			// Renders every card of a set as PNG files for a zip.
 			const out: { id: string; png: Uint8Array }[] = [];

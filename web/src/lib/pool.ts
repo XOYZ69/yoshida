@@ -18,7 +18,8 @@ import type { CoreLimits } from "./engine";
 type Files = ReadonlyMap<string, Uint8Array>;
 /** A request for one card (worker.ts): `args` are its render arguments. */
 export type CardRequest = {
-	op: "render" | "encode" | "svg";
+	/** "langs" evaluates the card in several languages without drawing it. */
+	op: "render" | "encode" | "svg" | "langs";
 	args: { set: string; card: number; scale?: number; [key: string]: unknown };
 	[key: string]: unknown;
 };

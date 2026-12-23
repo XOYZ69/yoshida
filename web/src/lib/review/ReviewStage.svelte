@@ -45,12 +45,12 @@ import LangCards from "./LangCards.svelte";
 import type { ReviewStageUi, Size, View } from "./state.svelte";
 import ThumbGrid from "./ThumbGrid.svelte";
 
-/** What the stage can ask of the exporter. */
+/** What the stage can ask of the exporter, in a language or (without) in the source. */
 type Exports = {
-	exportPng: () => void;
-	exportZip: () => void;
-	exportPdf: () => void;
-	openExport: () => void;
+	exportPng: (lang?: string) => void;
+	exportZip: (lang?: string) => void;
+	exportPdf: (lang?: string) => void;
+	openExport: (lang?: string) => void;
 	readonly onServer: boolean;
 };
 
@@ -463,6 +463,8 @@ $effect(() => {
 });
 
 // ---------------------------------------------------------------- export
+/** The export buttons follow the language the stage shows; the heading and their tips name it. */
+const inLang = $derived(lang ? ` in ${lang}` : "");
 
 const setTally = $derived(
 	currentSet ? items.filter((it) => it.set === currentSet.name) : [],
@@ -626,15 +628,15 @@ const reviewH = new Panel("review.marks", {
         </SetList>
       </div>
       <div class="export" data-testid="review-export">
-        <h3>Export</h3>
+        <h3>Export{lang ? ` in ${lang}` : ''}</h3>
         {#if currentSet}
-          <p class="note" data-testid="review-export-note">{labelOf(currentSet.name)}: {setApproved} of {setTally.length} approved{lang ? ` in ${lang}; the export is in ${languages?.source}` : setApproved < setTally.length ? '; the export holds every card' : ''}.</p>
+          <p class="note" data-testid="review-export-note">{labelOf(currentSet.name)}: {setApproved} of {setTally.length} approved{lang ? ` in ${lang}` : ''}{setApproved < setTally.length ? '; the export holds every card' : ''}.</p>
         {/if}
         <div class="btns">
-          <button onclick={exporter.exportPng} disabled={exportBusy || !currentSet?.ok || !project.currentCard} title="The current card as a PNG image">PNG</button>
-          <button onclick={exporter.exportZip} disabled={exportBusy || !currentSet?.ok} title="Every card of {currentSet ? labelOf(currentSet.name) : 'this set'} as PNG images in one ZIP{exporter.onServer ? ', rendered on the server' : ''}" data-testid="review-export-zip">ZIP</button>
-          <button onclick={exporter.exportPdf} disabled={exportBusy || !currentSet?.ok} title="Every card of {currentSet ? labelOf(currentSet.name) : 'this set'} in one PDF{exporter.onServer ? ', rendered on the server' : ''}">PDF</button>
-          <button class="primary" onclick={exporter.openExport} disabled={exportBusy || !project.sets.length} aria-haspopup="dialog" title="Formats, resolution, sheets, crop marks, or every set at once" data-testid="review-export-more">Export…</button>
+          <button onclick={() => exporter.exportPng(lang)} disabled={exportBusy || !currentSet?.ok || !project.currentCard} title="The current card{inLang} as a PNG image">PNG</button>
+          <button onclick={() => exporter.exportZip(lang)} disabled={exportBusy || !currentSet?.ok} title="Every card of {currentSet ? labelOf(currentSet.name) : 'this set'}{inLang} as PNG images in one ZIP{exporter.onServer ? ', rendered on the server' : ''}" data-testid="review-export-zip">ZIP</button>
+          <button onclick={() => exporter.exportPdf(lang)} disabled={exportBusy || !currentSet?.ok} title="Every card of {currentSet ? labelOf(currentSet.name) : 'this set'}{inLang} in one PDF{exporter.onServer ? ', rendered on the server' : ''}">PDF</button>
+          <button class="primary" onclick={() => exporter.openExport(lang)} disabled={exportBusy || !project.sets.length} aria-haspopup="dialog" title="Formats, languages, resolution, sheets, crop marks, or every set at once" data-testid="review-export-more">Export…</button>
         </div>
       </div>
     </aside>

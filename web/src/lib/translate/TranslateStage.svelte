@@ -61,6 +61,7 @@ type Exports = {
 	exportPng: (lang?: string) => void;
 	exportZip: (lang?: string) => void;
 	exportPdf: (lang?: string) => void;
+	openExport: (lang?: string) => void;
 };
 
 let {
@@ -560,6 +561,7 @@ const detailsH = new Panel("translate.details", {
         <button disabled={exportBusy || !project.currentCard} onclick={() => exporter.exportPng(lang)} title="The current card in {lang} as PNG" data-testid="export-lang-png">PNG</button>
         <button disabled={exportBusy || !project.currentSet} onclick={() => exporter.exportZip(lang)} title="Every card of the set in {lang}, as PNG files in a ZIP" data-testid="export-lang-zip">ZIP</button>
         <button disabled={exportBusy || !project.currentSet} onclick={() => exporter.exportPdf(lang)} title="Every card of the set in {lang} in one PDF" data-testid="export-lang-pdf">PDF</button>
+        <button disabled={exportBusy || !project.sets.length} onclick={() => exporter.openExport(lang)} aria-haspopup="dialog" title="More languages at once, every set, and all formats" data-testid="export-lang-more">Export…</button>
       </span>
     </div>
     <div class="body" style:--left={panels.left.css()} style:--right={panels.right.css()}>

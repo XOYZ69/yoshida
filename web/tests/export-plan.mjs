@@ -12,6 +12,10 @@ import {
 	designHasBleed,
 	designOutputs,
 	estimateSizes,
+	exportFileKey,
+	exportFiles,
+	exportLangs,
+	placeFiles,
 	fallbackSample,
 	formatEstimate,
 	formatSize,
@@ -588,5 +592,36 @@ ok(
 	ok("fallback: 16 bit png is bigger", fallbackSample("png", 100, 100, { ...defaultExportSettings, pngDepth: 16 }).bytes > fallbackSample("png", 100, 100, { ...defaultExportSettings, pngDepth: 8 }).bytes);
 }
 
+// ------------------------------------------------------------ languages
+{
+	const langs = { source: "de", targets: ["en", "fr"] };
+	const inLangs = (l, scope = "design", formats = ["png"], more = {}) =>
+		planExport({ scope, formats, langs: l, ...more }, "poker", sets, "number", 1, langs);
+	ok("languages: source alone is the export without languages", exportLangs(["de"], langs).length === 0 && exportLangs([], langs).length === 0 && exportLangs(["en"], null).length === 0 && exportLangs(["xx"], langs).length === 0);
+	ok("languages: all, the source first", exportLangs(["*"], langs).join() === "de,en,fr" && exportLangs(["fr", "de"], langs).join() === "de,fr");
+	let q = inLangs([]);
+	ok("languages: source names nothing", q.fileName === "poker-number.zip" && q.targets.length === 1 && q.targets[0].lang === undefined);
+	q = inLangs(["en"]);
+	ok("languages: one is in the name", q.fileName === "poker-number-en.zip" && q.files === 2 && q.targets[0].lang === "en", JSON.stringify(q));
+	q = inLangs(["en"], "card");
+	ok("languages: one card", !q.zip && q.fileName === "8C-en.png", q.fileName);
+	q = inLangs(["*"], "card");
+	ok("languages: one card in all is a ZIP", q.zip && q.files === 3 && q.fileName === "poker-number.zip");
+	q = inLangs(["*"], "all", ["png", "pdf", "sheet"]);
+	ok("languages: every file once per language", q.cards === 9 && q.files === 9 + 6 + 6, JSON.stringify(q));
+	ok("languages: summary", planSummary(q).endsWith(", in de, en, fr"), planSummary(q));
+	const st = { ...defaultExportSettings };
+	const list = exportFiles(q, st, sets);
+	ok("languages: files and keys", list.length === q.files && new Set(list.map(exportFileKey)).size === q.files);
+	ok("languages: a design has one size", designOutputs(q, sets, st).length === 2);
+	q = inLangs(["en", "fr"], "all", ["pdf"], { pdfLayout: "print", printBack: "court" });
+	ok("languages: no PDF of the backs in any", q.files === 2 && exportFiles(q, st, sets).every((f) => f.set === "number"), JSON.stringify(q));
+	ok("languages: settings", cleanSettings({ langs: ["en", 3, "", "en"] }).langs.join() === "en" && cleanSettings({}).langs.length === 0);
+	const out = {};
+	placeFiles(out, { "number/8C.png": 1 }, new Set(["en/number/8C.png"]), "en");
+	placeFiles(out, { "en_8C.png": 2 }, new Set(["en_8C.png"]), "en");
+	placeFiles(out, { "number/8C.png": 3 }, new Set(["number/8C.png"]));
+	ok("languages: a server's files get the folder", JSON.stringify(out) === '{"en/number/8C.png":1,"en_8C.png":2,"number/8C.png":3}', JSON.stringify(out));
+}
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

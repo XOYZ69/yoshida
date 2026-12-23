@@ -27,8 +27,17 @@ export type Paper =
 	| "custom";
 export type Duplex = "long" | "short";
 
+/** In `ExportSettings.langs`: every language of the project, new ones too. */
+export const ALL_LANGS = "*";
+
 export type ExportSettings = {
 	scope: ExportScope;
+	/**
+	 * The languages to export, for a project that has some: their codes, or
+	 * ALL_LANGS. Empty: the source language alone, named as without
+	 * languages. Codes the project does not have are passed over.
+	 */
+	langs: string[];
 	formats: ExportFormat[];
 	/**
 	 * Bitmap pixels per canvas pixel, 1 to 4 (the slider). With a target dpi,
@@ -127,6 +136,7 @@ export function setMaxSide(side: number | null | undefined) {
 
 export const defaultExportSettings: ExportSettings = {
 	scope: "design",
+	langs: [],
 	formats: ["png"],
 	scale: 1,
 	dpi: 300,
@@ -270,6 +280,13 @@ export function cleanSettings(raw: unknown): ExportSettings {
 		: d.formats;
 	return {
 		scope: pick(r.scope, ["card", "design", "all"] as const, d.scope),
+		langs: Array.isArray(r.langs)
+			? [
+					...new Set(
+						r.langs.filter((l): l is string => typeof l === "string" && l !== ""),
+					),
+				]
+			: d.langs,
 		formats: formats.length ? formats : d.formats,
 		scale: within(r.scale, MIN_SCALE, MAX_SCALE, d.scale),
 		dpi: within(r.dpi, 1, MAX_DPI, d.dpi),
@@ -470,11 +487,37 @@ export type PlanSet = {
 	back?: string | null;
 };
 
-/** The cards of one set that an export renders. */
-export type PlanTarget = { set: string; cards: number[] };
+/**
+ * The cards of one set that an export renders, in one language. Without
+ * `lang` they are in the source language and no name says so.
+ */
+export type PlanTarget = { set: string; cards: number[]; lang?: string };
+
+/** The languages of a project as an export needs them (yoshida.json). */
+export type PlanLanguages = { source: string; targets: string[] } | null;
+
+/**
+ * The languages an export with these settings draws, the source first, or
+ * [] for the source language alone: like `yoshida render` without `--lang`,
+ * whose files go into no language's folder.
+ */
+export function exportLangs(
+	langs: string[] | undefined,
+	languages: PlanLanguages | undefined,
+): string[] {
+	if (!languages || !langs) return [];
+	const all = [languages.source, ...languages.targets];
+	const found = langs.includes(ALL_LANGS)
+		? all
+		: all.filter((l) => langs.includes(l));
+	return found.length === 1 && found[0] === languages.source ? [] : found;
+}
 
 export type ExportPlan = {
+	/** Every set once per language. */
 	targets: PlanTarget[];
+	/** The languages drawn (`exportLangs`); empty for the source alone. */
+	langs: string[];
 	/** Labels of the sets left out because they have errors. */
 	skipped: string[];
 	/** Card images (PNG, JPEG, WebP, SVG) per card, and PDFs per set. */
@@ -691,7 +734,8 @@ export const webpLossless = (o: LossyOptions) => o.quality >= 100;
 
 /**
  * What an export of `scope` writes. `current` is the set shown, `card` the
- * index of the card shown.
+ * index of the card shown. `languages` are the project's; the settings' `langs`
+ * choose from them, and every file is written once per language.
  */
 export function planExport(
 	s: Pick<ExportSettings, "scope" | "formats"> &
@@ -705,12 +749,14 @@ export function planExport(
 				| "sheetBack"
 				| "pdfLayout"
 				| "printBack"
+				| "langs"
 			>
 		>,
 	project: string,
 	sets: PlanSet[],
 	current: string,
 	card: number,
+	languages: PlanLanguages = null,
 ): ExportPlan {
 	// In the order of EXPORT_FORMATS, whatever order they were chosen in.
 	const imageFormats = EXPORT_FORMATS.filter(
@@ -720,7 +766,7 @@ export function planExport(
 	const sheet = s.formats.includes("sheet");
 	const cols = s.sheetCols ?? defaultExportSettings.sheetCols;
 	const rows = s.sheetRows ?? defaultExportSettings.sheetRows;
-	const targets: PlanTarget[] = [];
+	const one: PlanTarget[] = [];
 	const skipped: string[] = [];
 	const chosen =
 		s.scope === "all" ? sets : sets.filter((x) => x.name === current);
@@ -735,8 +781,14 @@ export function planExport(
 					? []
 					: [card]
 				: set.cards.map((_, i) => i);
-		if (cards.length) targets.push({ set: set.name, cards });
+		if (cards.length) one.push({ set: set.name, cards });
 	}
+	const langs = exportLangs(s.langs, languages);
+	const targets = langs.length
+		? langs.flatMap((lang) => one.map((t) => ({ ...t, lang })))
+		: one;
+	// "-en" after the name of what holds one language only.
+	const tail = langs.length === 1 ? `-${langs[0]}` : "";
 	const back = pdf && s.pdfLayout === "print" && s.printBack ? s.printBack : "";
 	const noPdf =
 		back && targets.some((t) => t.set !== back)
@@ -774,7 +826,9 @@ export function planExport(
 		(pdf ? targets.length - noPdf.length : 0) +
 		sheets;
 	let fileName =
-		s.scope === "all" ? `${project}.zip` : `${project}-${current}.zip`;
+		s.scope === "all"
+			? `${project}${tail}.zip`
+			: `${project}-${current}${tail}.zip`;
 	const zip = files !== 1;
 	if (!zip) {
 		const t =
@@ -784,14 +838,15 @@ export function planExport(
 					!(sheet && !imageFormats.length && !pdf && noSheet.includes(x.set)),
 			) ?? targets[0];
 		const id = sets.find((x) => x.name === t.set)?.cards[t.cards[0]] ?? "";
-		if (imageFormats.length) fileName = `${id}.${extensions[imageFormats[0]]}`;
+		if (imageFormats.length) fileName = `${id}${tail}.${extensions[imageFormats[0]]}`;
 		else if (sheet)
-			fileName = `${project}-${t.set}.${extensions[s.sheetFormat ?? "png"]}`;
-		else if (s.scope === "card") fileName = `${id}.pdf`;
-		else fileName = `${project}-${t.set}.pdf`;
+			fileName = `${project}-${t.set}${tail}.${extensions[s.sheetFormat ?? "png"]}`;
+		else if (s.scope === "card") fileName = `${id}${tail}.pdf`;
+		else fileName = `${project}-${t.set}${tail}.pdf`;
 	}
 	return {
 		targets,
+		langs,
 		skipped,
 		imageFormats,
 		pdf,
@@ -813,10 +868,42 @@ export type ExportFile = {
 	card?: number;
 	ext: string;
 	sheet?: number;
+	lang?: string;
 };
 
 export const exportFileKey = (f: ExportFile) =>
-	[f.set, f.card ?? "", f.ext, f.sheet ?? ""].join("|");
+	[f.set, f.card ?? "", f.ext, f.sheet ?? "", ...(f.lang ? [f.lang] : [])].join(
+		"|",
+	);
+
+/**
+ * The name of a file saved on its own, from its path in the export: without
+ * the folders, but with the language when only its folder said it.
+ */
+export function soleFile(path: string, lang: string | undefined) {
+	const base = path.slice(path.lastIndexOf("/") + 1);
+	return lang && path.startsWith(`${lang}/`)
+		? base.replace(/(\.[^.]*)$/, `-${lang}$1`)
+		: base;
+}
+
+/**
+ * Puts the files of a server's ZIP where an export in `lang` has them: the
+ * server names them without the language's folder. `paths` are the names
+ * the core gave the export.
+ */
+export function placeFiles<T>(
+	out: Record<string, T>,
+	files: Record<string, T>,
+	paths: ReadonlySet<string>,
+	lang?: string,
+) {
+	for (const [name, data] of Object.entries(files)) {
+		const inFolder = `${lang}/${name}`;
+		out[lang && !paths.has(name) && paths.has(inFolder) ? inFolder : name] =
+			data;
+	}
+}
 
 /** Every file `plan` writes, in the order of its targets. */
 export function exportFiles(
@@ -828,18 +915,19 @@ export function exportFiles(
 	sets: PlanSet[],
 ): ExportFile[] {
 	const out: ExportFile[] = [];
-	for (const { set, cards } of plan.targets) {
+	for (const { set, cards, lang } of plan.targets) {
+		const of = lang ? { set, lang } : { set };
 		for (const card of cards)
 			for (const f of plan.imageFormats)
-				out.push({ set, card, ext: extensions[f] });
-		if (plan.pdf && !plan.noPdf.includes(set)) out.push({ set, ext: "pdf" });
+				out.push({ ...of, card, ext: extensions[f] });
+		if (plan.pdf && !plan.noPdf.includes(set)) out.push({ ...of, ext: "pdf" });
 		if (!plan.sheet || plan.noSheet.includes(set)) continue;
 		const ids = sets.find((x) => x.name === set)?.cards ?? [];
 		const n = planSheets(cards, ids, s.sheetCols, s.sheetRows, s.sheetLast)
 			.sheets.length;
 		const ext = extensions[s.sheetFormat];
-		if (n === 1) out.push({ set, ext });
-		else for (let i = 1; i <= n; i++) out.push({ set, ext, sheet: i });
+		if (n === 1) out.push({ ...of, ext });
+		else for (let i = 1; i <= n; i++) out.push({ ...of, ext, sheet: i });
 	}
 	return out;
 }
@@ -852,9 +940,11 @@ export function planSummary(p: ExportPlan): string {
 	const counts = p.imageFormats.map((f) => `${p.cards} ${formatLabels[f]}`);
 	if (p.pdf) counts.push(`${p.targets.length - p.noPdf.length} PDF`);
 	if (p.sheet) counts.push(`${p.sheets} ${formatLabels.sheet}`);
-	return counts.length === 1
-		? `${counts[0]} files in ${p.fileName}`
-		: `${p.files} files in ${p.fileName}: ${counts.join(", ")}`;
+	const line =
+		counts.length === 1
+			? `${counts[0]} files in ${p.fileName}`
+			: `${p.files} files in ${p.fileName}: ${counts.join(", ")}`;
+	return p.langs.length > 1 ? `${line}, in ${p.langs.join(", ")}` : line;
 }
 
 /** Bitmap size at `scale`, or null when the canvas size is not known. */
@@ -945,10 +1035,11 @@ export function designOutputs(
 	sets: PlanSet[],
 	r: Pick<ExportSettings, "resolution" | "scale" | "dpi">,
 ): DesignOutput[] {
-	const found = plan.targets.map((t) => ({
-		t,
-		set: sets.find((x) => x.name === t.set),
-	}));
+	// A design is of one size in every language.
+	const names = new Set<string>();
+	const found = plan.targets
+		.filter((t) => !names.has(t.set) && names.add(t.set))
+		.map((t) => ({ t, set: sets.find((x) => x.name === t.set) }));
 	const canvases = found
 		.map((x) => x.set?.canvas)
 		.filter((c): c is CanvasInfo => !!c);
