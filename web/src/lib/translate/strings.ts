@@ -1,0 +1,382 @@
+// The Translate stage's work on strings files (`lang/<code>.strings.json`,
+// docs: site/content/docs/translation.md) and on yoshida.json's `languages`.
+// Pure functions: each change takes a file's current text and gives the new
+// text, so the editor's one write path (undo, autosave, linked folder)
+// stores it. A file the core cannot read, or one that a rewrite would read
+// differently (a key given twice, a number out of range), is never
+// rewritten; what the editor does not know (a note, strings of cards that
+// are gone) stays.
+import type { StringEntry } from "../engine";
+import { formatJson } from "../project.ts";
+import { isUtf8, rewriteTrouble } from "../projectstage/manifest.ts";
+import { fileProblem, jsonProblem } from "../search/check.ts";
+
+/** A language code as the core takes it: `en`, `fil`, `pt-BR`, `zh-Hant` (core/lang.zig, validCode). */
+export function validCode(s: string): boolean {
+	const parts = s.split("-");
+	if (!/^[a-z]{2,3}$/.test(parts[0])) return false;
+	return parts.slice(1).every((p) => /^[A-Za-z0-9]{1,8}$/.test(p));
+}
+
+/** The strings file of a language. */
+export const stringsPath = (code: string) => `lang/${code}.strings.json`;
+
+/** What a text needs in the shown language. */
+export type StringStatus =
+	/** No string: the source text is drawn. */
+	| "missing"
+	/** A string that differs from the source. */
+	| "done"
+	/** A string equal to the source (a name that stays, or not translated yet). */
+	| "same"
+	/** No letters (numbers, symbols, only `{…}`): needs no string. */
+	| "free";
+
+export function statusOf(e: Pick<StringEntry, "text" | "source" | "needed">): StringStatus {
+	if (e.text === null) return e.needed ? "missing" : "free";
+	return e.text === e.source ? "same" : "done";
+}
+
+/** One key per text of the project: the place of its string in the strings file. */
+export const entryKey = (e: Pick<StringEntry, "kind" | "file" | "card" | "key">) =>
+	`${e.kind}\u0000${e.file}\u0000${e.card ?? ""}\u0000${e.key}`;
+
+const esc = (s: string) => s.replace(/~/g, "~0").replace(/\//g, "~1");
+
+/** The JSON pointer of a text's string in the strings file, as the core reports problems there. */
+export function entryPointer(e: Pick<StringEntry, "kind" | "file" | "card" | "key">): string {
+	return e.kind === "card"
+		? `/cards/${esc(e.file)}/${esc(e.card ?? "")}/${esc(e.key)}`
+		: `/designs/${esc(e.file)}/${esc(e.key)}`;
+}
+
+/** A pointer as its keys. */
+export function pointerKeys(ptr: string): string[] {
+	return ptr
+		.split("/")
+		.slice(1)
+		.map((s) => s.replace(/~1/g, "/").replace(/~0/g, "~"));
+}
+
+/** The `{…}` holes of a template, sorted: a design string should keep the source's. */
+export function holes(text: string): string[] {
+	return [...text.matchAll(/\{[^{}]*\}/g)].map((m) => m[0].replace(/\s+/g, "")).sort();
+}
+
+/** Characters as a reader counts them (code points, not UTF-16 units), like the core's max_length. */
+export const textLength = (s: string) => [...s].length;
+
+type JsonObject = { [key: string]: unknown };
+const isObj = (v: unknown): v is JsonObject => !!v && typeof v === "object" && !Array.isArray(v);
+/** Sets a key as the object's own, also `__proto__`. */
+const put = (o: JsonObject, k: string, v: unknown) =>
+	Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true });
+const own = (o: JsonObject, k: string) => (Object.hasOwn(o, k) ? o[k] : undefined);
+
+export type StringsRead = {
+	/** The parsed file; null when there is none or it cannot be edited. */
+	doc: JsonObject | null;
+	/** Why the file cannot be changed here; "" when it can. */
+	error: string;
+	exists: boolean;
+};
+
+/** Reads a strings file for editing: refused when the core cannot read it or a rewrite would change it. */
+export function readStrings(code: string, bytes: Uint8Array | undefined): StringsRead {
+	const path = stringsPath(code);
+	if (!bytes) return { doc: null, error: "", exists: false };
+	if (!isUtf8(bytes)) return { doc: null, error: `${path} is not UTF-8 text.`, exists: true };
+	const text = new TextDecoder().decode(bytes);
+	const j = jsonProblem(text);
+	if (j) return { doc: null, error: `${path} is not JSON the core reads (${j}).`, exists: true };
+	const trouble = rewriteTrouble(text);
+	if (trouble) return { doc: null, error: `${path} cannot be rewritten as it is: ${trouble}.`, exists: true };
+	const p = fileProblem(path, text);
+	if (p) return { doc: null, error: `${path} is not a strings file the core reads: ${p}.`, exists: true };
+	return { doc: JSON.parse(text), error: "", exists: true };
+}
+
+/** One change of a string: the text, or null to remove the string (the source text is drawn again). */
+export type StringChange = { entry: Pick<StringEntry, "kind" | "file" | "card" | "key" | "text">; text: string | null };
+
+/** `steps.0.name` → ["steps", "0", "name"] when it is a list item field by index. */
+const itemKey = (key: string) => {
+	const m = /^([^.]+)\.(\d+)\.(.+)$/.exec(key);
+	return m ? { param: m[1], index: m[2], field: m[3] } : null;
+};
+
+/**
+ * Where in `place` (a card's object, or a design file's) a text's string is
+ * written: its own key, or for a list item field written by the item's key
+ * (`steps.Rühren.name`) that key, when it holds the string the core found.
+ */
+function keyIn(place: JsonObject, e: StringChange["entry"]): string {
+	if (Object.hasOwn(place, e.key)) return e.key;
+	const ik = e.kind === "card" ? itemKey(e.key) : null;
+	if (ik && e.text !== null)
+		for (const k of Object.keys(place)) {
+			const m = /^([^.]+)\.(.+)\.([^.]+)$/.exec(k);
+			if (m && m[1] === ik.param && m[3] === ik.field && !/^\d+$/.test(m[2]) && place[k] === e.text) return k;
+		}
+	return e.key;
+}
+
+/**
+ * The strings file's text after the changes. A missing file starts as
+ * `{ "format": 1, "lang": code }`. A card or file left without strings goes;
+ * everything else stays. Throws when the file cannot be edited, or when the
+ * result would be a file the core cannot read.
+ */
+export function withStrings(code: string, bytes: Uint8Array | undefined, changes: StringChange[]): string {
+	const r = readStrings(code, bytes);
+	if (r.error) throw new Error(r.error);
+	const doc: JsonObject = r.doc ?? { format: 1, lang: code };
+	for (const { entry: e, text } of changes) {
+		const section = e.kind === "card" ? "cards" : "designs";
+		let top = own(doc, section);
+		if (!isObj(top)) {
+			if (text === null) continue;
+			top = {};
+			put(doc, section, top);
+		}
+		const t = top as JsonObject;
+		let fileObj = own(t, e.file);
+		if (!isObj(fileObj)) {
+			if (text === null) continue;
+			fileObj = {};
+			put(t, e.file, fileObj);
+		}
+		let place = fileObj as JsonObject;
+		if (e.kind === "card") {
+			const id = e.card ?? "";
+			let c = own(place, id);
+			if (!isObj(c)) {
+				if (text === null) continue;
+				c = {};
+				put(place, id, c);
+			}
+			place = c as JsonObject;
+		}
+		const k = keyIn(place, e);
+		if (text === null) delete place[k];
+		else put(place, k, text);
+		// Nothing left for a card or a file: it goes too.
+		if (e.kind === "card" && !Object.keys(place).length) delete (fileObj as JsonObject)[e.card ?? ""];
+		if (!Object.keys(fileObj as JsonObject).length) delete t[e.file];
+	}
+	const next = formatJson(doc);
+	const p = fileProblem(stringsPath(code), next);
+	if (p) throw new Error(`${stringsPath(code)} would not be readable: ${p}`);
+	return next;
+}
+
+/** The strings file's text without the string at `pointer` (a string that matches no text). */
+export function withoutPointer(code: string, bytes: Uint8Array | undefined, pointer: string): string {
+	const r = readStrings(code, bytes);
+	if (r.error) throw new Error(r.error);
+	if (!r.doc) throw new Error(`${stringsPath(code)} does not exist.`);
+	const keys = pointerKeys(pointer);
+	const chain: JsonObject[] = [r.doc];
+	for (const k of keys.slice(0, -1)) {
+		const next = own(chain[chain.length - 1], k);
+		if (!isObj(next)) throw new Error(`nothing at ${pointer}`);
+		chain.push(next);
+	}
+	const last = keys[keys.length - 1];
+	if (!Object.hasOwn(chain[chain.length - 1], last)) throw new Error(`nothing at ${pointer}`);
+	delete chain[chain.length - 1][last];
+	// Objects left empty below `cards` and `designs` go.
+	for (let i = chain.length - 1; i >= 2; i--)
+		if (!Object.keys(chain[i]).length) delete chain[i - 1][keys[i - 1]];
+	const next = formatJson(r.doc);
+	const p = fileProblem(stringsPath(code), next);
+	if (p) throw new Error(`${stringsPath(code)} would not be readable: ${p}`);
+	return next;
+}
+
+// ------------------------------------------------------------- languages
+
+/** The project's languages as written in yoshida.json; null without (or when not an object). */
+export function languagesOf(doc: JsonObject | null): { source: string; targets: string[] } | null {
+	const l = doc ? own(doc, "languages") : undefined;
+	if (!isObj(l)) return null;
+	const source = typeof l.source === "string" ? l.source : "";
+	const targets = Array.isArray(l.targets) ? l.targets.filter((t): t is string => typeof t === "string") : [];
+	return { source, targets };
+}
+
+/** Why a code cannot be added as a language: not valid, or already one of the project's. "" when it can. */
+export function codeProblem(code: string, taken: string[]): string {
+	if (!code) return "Type a language code, like en or pt-BR.";
+	if (!validCode(code)) return `'${code}' is not a language code: 2 or 3 lowercase letters, then parts after '-' (en, fil, pt-BR).`;
+	if (taken.includes(code)) return `'${code}' is already a language of the project.`;
+	return "";
+}
+
+// ------------------------------------------------------------- CSV and TSV
+
+export type Delimiter = "," | "\t";
+
+const cell = (s: string, d: Delimiter) => (/["\r\n]/.test(s) || s.includes(d) ? `"${s.replace(/"/g, '""')}"` : s);
+
+/** Header of the table for translators; the last column is the language. */
+export const TABLE_COLUMNS = ["file", "card", "key", "set", "source"] as const;
+
+/**
+ * The texts as a table for a translator or a spreadsheet: where each string
+ * goes, the set, the source and the string in `code` (empty when missing).
+ * CSV starts with a byte order mark, so spreadsheets read it as UTF-8.
+ */
+export function writeTable(entries: StringEntry[], code: string, d: Delimiter): string {
+	const rows = [[...TABLE_COLUMNS, code]];
+	for (const e of entries) rows.push([e.file, e.card ?? "", e.key, e.set, e.source, e.text ?? ""]);
+	const text = `${rows.map((r) => r.map((c) => cell(c, d)).join(d)).join("\r\n")}\r\n`;
+	return d === "," ? `﻿${text}` : text;
+}
+
+export type ImportRow = {
+	/** The row as a spreadsheet numbers it (the header is 1). */
+	line: number;
+	entry: StringEntry;
+	text: string | null;
+	/** The source column differs from the source text now: it changed since the export. */
+	sourceChanged: boolean;
+};
+
+export type ImportPlan = {
+	/** The column the strings were read from. */
+	column: string;
+	changes: ImportRow[];
+	unchanged: number;
+	/** Empty cells: left alone, or with `clear` the string is removed. */
+	empty: number;
+	/** Rows that name no text of the project. */
+	unknown: number[];
+	/** Rows that name a text a later row names too (the last one counts). */
+	repeated: number[];
+	/** Why nothing could be read; "" when the table was read. */
+	error: string;
+};
+
+/**
+ * Reads a table written by `writeTable` (or edited in a spreadsheet): rows
+ * are matched to texts by file, card and key; the strings come from the
+ * column named after the language, else `text`, `translation` or `target`,
+ * else the last column.
+ */
+export function planTable(
+	rows: string[][],
+	entries: StringEntry[],
+	code: string,
+	opts: { clear?: boolean; lines?: number[] } = {},
+): ImportPlan {
+	const plan: ImportPlan = { column: "", changes: [], unchanged: 0, empty: 0, unknown: [], repeated: [], error: "" };
+	const head = (rows[0] ?? []).map((h) => h.trim());
+	const lower = head.map((h) => h.toLowerCase());
+	const col = (n: string) => lower.indexOf(n);
+	const [fi, ci, ki, si] = [col("file"), col("card"), col("key"), col("source")];
+	if (fi < 0 || ki < 0) {
+		plan.error = "The table needs the columns file and key (and card for card texts), as an exported table has them.";
+		return plan;
+	}
+	let ti = head.indexOf(code);
+	if (ti < 0) for (const n of ["text", "translation", "target", code.toLowerCase()]) if (ti < 0) ti = col(n);
+	if (ti < 0) ti = head.length - 1;
+	if ([fi, ci, ki, si].includes(ti)) {
+		plan.error = `No column holds the strings: name one '${code}'.`;
+		return plan;
+	}
+	plan.column = head[ti];
+	const byKey = new Map(entries.map((e) => [`${e.file}\u0000${e.card ?? ""}\u0000${e.key}`, e]));
+	// The last row of each text counts.
+	const last = new Map<string, { line: number; row: string[] }>();
+	for (let r = 1; r < rows.length; r++) {
+		const row = rows[r];
+		const line = opts.lines?.[r] ?? r + 1;
+		const key = `${row[fi] ?? ""}\u0000${ci >= 0 ? (row[ci] ?? "") : ""}\u0000${row[ki] ?? ""}`;
+		if (!byKey.has(key)) plan.unknown.push(line);
+		else {
+			if (last.has(key)) plan.repeated.push(last.get(key)!.line);
+			last.set(key, { line, row });
+		}
+	}
+	for (const [key, { line, row }] of last) {
+		const e = byKey.get(key)!;
+		const raw = row[ti] ?? "";
+		const sourceChanged = si >= 0 && row[si] !== undefined && row[si] !== e.source;
+		if (raw === "") {
+			plan.empty++;
+			if (!opts.clear || e.text === null) continue;
+		}
+		const text = raw === "" ? null : raw;
+		if (text === e.text) {
+			plan.unchanged++;
+			continue;
+		}
+		plan.changes.push({ line, entry: e, text, sourceChanged });
+	}
+	plan.changes.sort((x, y) => x.line - y.line);
+	return plan;
+}
+
+// ------------------------------------------------------------- copy and paste for a translation tool
+
+/** A line break inside a text, as it travels in one line. */
+const NL = "\\n";
+
+/**
+ * The texts as numbered lines, `1<TAB>text`, for a translation tool or an
+ * assistant: nothing but the numbers needs to come back. A line break in a
+ * text is written `\n`.
+ */
+export function copyLines(entries: StringEntry[]): string {
+	return entries.map((e, i) => `${i + 1}\t${e.source.replace(/\\/g, "\\\\").replace(/\r?\n/g, NL)}`).join("\n");
+}
+
+export type PastePlan = {
+	changes: { n: number; entry: StringEntry; text: string }[];
+	/** Numbers that are not in the copied list. */
+	unknown: number[];
+	/** Lines that start with no number. */
+	skipped: number;
+	/** Lines whose `{…}` holes differ from the source's. */
+	holesChanged: number[];
+};
+
+/**
+ * Reads translations pasted back: one line per text, starting with its
+ * number (`1<TAB>`, `1.`, `1:`, `1)`, `[1]`). Lines without a number are
+ * skipped; an empty translation is left out.
+ */
+export function planPaste(text: string, copied: StringEntry[]): PastePlan {
+	const out: PastePlan = { changes: [], unknown: [], skipped: 0, holesChanged: [] };
+	const at = new Map<number, number>();
+	for (const line of text.split(/\r?\n/)) {
+		if (!line.trim()) continue;
+		const m = /^\s*\[?(\d+)\]?\s*(?:\t|[.:)|]\s?|\s)(.*)$/.exec(line);
+		if (!m) {
+			out.skipped++;
+			continue;
+		}
+		const n = Number(m[1]);
+		const e = copied[n - 1];
+		if (!e) {
+			out.unknown.push(n);
+			continue;
+		}
+		const value = m[2]
+			.trim()
+			.replace(/\\(\\|n)/g, (_, c) => (c === "n" ? "\n" : "\\"));
+		if (!value) continue;
+		const change = { n, entry: e, text: value };
+		const i = at.get(n);
+		if (i !== undefined) out.changes[i] = change;
+		else {
+			at.set(n, out.changes.length);
+			out.changes.push(change);
+		}
+	}
+	for (const c of out.changes)
+		if (holes(c.entry.source).join() !== holes(c.text).join()) out.holesChanged.push(c.n);
+	return out;
+}

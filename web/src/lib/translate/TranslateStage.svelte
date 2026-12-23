@@ -1,0 +1,718 @@
+<script lang="ts">
+// The Translate stage: the project's languages (yoshida.json), every text a
+// strings file can translate beside its string in the shown language (the
+// core's `strings` op), filters by set and status, editing with the
+// keyboard, the card in both languages with what the language does to it,
+// a table for translators (CSV/TSV out and in), copy and paste for a
+// translation tool, export in the language and the review of a card in it.
+// Strings are written to lang/<code>.strings.json through the editor's
+// write path, one undo step each; a strings file the core cannot read is
+// never rewritten.
+import type { Engine, StringEntry } from "../engine";
+import { download, MANIFEST, textOf } from "../project";
+import type { Go } from "../projectstage/go";
+import { readManifest } from "../projectstage/manifest";
+import { statusLabel } from "../qa";
+import type { Project } from "../state/project.svelte";
+import type { Review } from "../state/review.svelte";
+import { overlay } from "../ui/overlay.svelte";
+import QaBadge from "../ui/QaBadge.svelte";
+import Languages from "./Languages.svelte";
+import { filterRows, makeRows, progress as progressOf, type Row, statusCounts } from "./rows";
+import type { StatusFilter, TranslateUi } from "./state.svelte";
+import StringsTable from "./StringsTable.svelte";
+import {
+	copyLines,
+	entryKey,
+	languagesOf,
+	readStrings,
+	type StringChange,
+	stringsPath,
+	textLength,
+	validCode,
+	withoutPointer,
+	withStrings,
+	writeTable,
+} from "./strings";
+import TransferWindow from "./TransferWindow.svelte";
+import TranslatePreview, { type Fit } from "./TranslatePreview.svelte";
+
+/** What the stage can ask of the exporter: the quick exports, in a language. */
+type Exports = {
+	exportPng: (lang?: string) => void;
+	exportZip: (lang?: string) => void;
+	exportPdf: (lang?: string) => void;
+};
+
+let {
+	project,
+	engine,
+	review,
+	ui,
+	text,
+	write,
+	undo,
+	redo,
+	goToCard,
+	go,
+	exporter,
+	exportBusy,
+	idle,
+}: {
+	project: Project;
+	engine: Engine;
+	review: Review;
+	ui: TranslateUi;
+	text: (path: string) => string;
+	write: (path: string, text: string, key?: string) => void;
+	undo: () => string[] | undefined;
+	redo: () => string[] | undefined;
+	goToCard: (set: string, index: number | null) => void;
+	go: (to: Go) => void;
+	exporter: Exports;
+	/** Something else runs (an export, a check): export buttons wait. */
+	exportBusy: boolean;
+	/** Whether the editor is free for a render now. */
+	idle: () => boolean;
+} = $props();
+
+// ------------------------------------------------------------ languages
+
+const langs = $derived.by(() => {
+	const m = project.files.get(MANIFEST);
+	const l = m ? languagesOf(readManifest(textOf(m)).doc) : null;
+	return l && validCode(l.source)
+		? { source: l.source, targets: l.targets.filter((t) => validCode(t) && t !== l.source) }
+		: null;
+});
+const lang = $derived(langs?.targets.includes(project.lang) ? project.lang : (langs?.targets[0] ?? ""));
+// The place shows the language too (#/translate/…?lang=en).
+$effect(() => {
+	if (project.lang !== lang) project.lang = lang;
+});
+const path = $derived(lang ? stringsPath(lang) : "");
+const strings = $derived(lang ? readStrings(lang, project.files.get(path)) : null);
+const locked = $derived(strings?.error ?? "");
+
+$effect(() => {
+	const check = project.check;
+	if (check && lang) void ui.load(lang, check);
+});
+const result = $derived(ui.result && (ui.result.lang ?? "") === lang ? ui.result : null);
+
+/** Strings written here and not yet read back from the core, by `entryKey`. */
+let edits = $state.raw(new Map<string, string | null>());
+$effect(() => {
+	void ui.result;
+	edits = new Map();
+});
+
+// ------------------------------------------------------------ rows
+
+const params = $derived(new Map(project.sets.map((s) => [s.name, s.params])));
+const fileDiags = $derived((result?.diagnostics ?? []).filter((d) => d.file === path));
+const rows = $derived(
+	makeRows(
+		result?.entries ?? [],
+		{ params, diagnostics: fileDiags, fit: (set, card) => ui.cardFit(lang, set, card) },
+		edits,
+	),
+);
+const filter = $derived({ set: ui.set, status: ui.status, query: ui.query, designs: ui.designs, free: ui.free });
+const shown = $derived(ui.status === "unused" ? [] : filterRows(rows, filter));
+const tallies = $derived(statusCounts(rows, filter));
+const unused = $derived(fileDiags.filter((d) => d.code === 1123));
+const progress = $derived(new Map(lang ? [[lang, progressOf(rows)]] : []));
+const setNames = $derived([...new Set(rows.map((r) => r.entry.set))]);
+const sel = $derived(rows.find((r) => r.key === ui.selected) ?? null);
+
+function select(key: string) {
+	ui.selected = key;
+	const r = rows.find((x) => x.key === key);
+	if (!r) return;
+	const e = r.entry;
+	// The card is the place: Design, Data and Review show it too.
+	if (e.kind === "card") {
+		if (e.set !== project.setName || e.index !== project.cardIndex) goToCard(e.set, e.index);
+	} else if (e.set !== project.setName) goToCard(e.set, null);
+}
+
+/** The card the preview draws: the picked text's, else the current one. */
+const target = $derived.by(() => {
+	const e = sel?.entry;
+	if (e?.kind === "card") return { set: e.set, card: e.index };
+	const set = e?.set ?? (project.sets.some((s) => s.name === project.setName) ? project.setName : project.sets[0]?.name);
+	if (!set) return null;
+	return { set, card: set === project.setName ? project.cardIndex : 0 };
+});
+const targetCard = $derived(target ? project.sets.find((s) => s.name === target.set)?.cards[target.card] : undefined);
+
+let fit = $state.raw<Fit | null>(null);
+function onfit(f: Fit, files: typeof project.files) {
+	fit = f;
+	if (target && targetCard) ui.keepCard(lang, target.set, targetCard.id, files, f.problems);
+}
+
+// ------------------------------------------------------------ writing
+
+let bulk = 0;
+function writeStrings(changes: StringChange[], key: string, what: string) {
+	if (!lang || !changes.length) return;
+	try {
+		const next = withStrings(lang, project.files.get(path), changes);
+		const e = new Map(edits);
+		for (const c of changes) e.set(entryKey(c.entry), c.text);
+		edits = e;
+		write(path, next, key);
+		project.say(what);
+	} catch (err) {
+		project.say(`Not written: ${(err as Error).message}`);
+	}
+}
+
+function writeOne(r: Row, value: string | null) {
+	writeStrings(
+		[{ entry: r.entry, text: value }],
+		`strings:${lang}:${r.key}`,
+		value === null ? `Removed the ${lang} string of ${r.entry.card ?? r.entry.file} ${r.entry.key}: the source text is drawn.` : `Wrote the ${lang} string of ${r.entry.card ?? r.entry.file} ${r.entry.key}.`,
+	);
+}
+
+function writeMany(changes: { entry: StringEntry; text: string | null }[], what: string) {
+	writeStrings(changes, `strings:${lang}:bulk:${++bulk}`, `Wrote ${what} into ${path}.`);
+}
+
+function removeUnused(pointer: string) {
+	try {
+		write(path, withoutPointer(lang, project.files.get(path), pointer), `strings:${lang}:unused:${++bulk}`);
+		project.say(`Removed the string at ${pointer} from ${path}.`);
+	} catch (err) {
+		project.say(`Not removed: ${(err as Error).message}`);
+	}
+}
+
+// ------------------------------------------------------------ for translators
+
+function exportTable(d: "," | "\t") {
+	const list = shown.map((r) => r.entry);
+	const ext = d === "," ? "csv" : "tsv";
+	download(`${project.name || "project"}-${lang}.${ext}`, new TextEncoder().encode(writeTable(list, lang, d)), d === "," ? "text/csv" : "text/tab-separated-values");
+	project.say(`Exported ${list.length} text(s) as ${ext.toUpperCase()}.`);
+}
+
+let transfer = $state<"table" | "paste" | null>(null);
+/** The texts last copied for a translation tool, so the numbers pasted back find them. */
+let copied = $state.raw<StringEntry[]>([]);
+const missing = $derived(shown.filter((r) => r.status === "missing").map((r) => r.entry));
+
+async function copyMissing() {
+	copied = missing;
+	try {
+		await navigator.clipboard.writeText(copyLines(missing));
+		project.say(`Copied ${missing.length} text(s) as numbered lines: translate them, then paste the result back.`);
+	} catch {
+		project.say("The browser did not allow copying; use Export table instead.");
+	}
+}
+
+// ------------------------------------------------------------ fit
+
+const fitSets = $derived(ui.set ? [ui.set] : project.sets.filter((s) => s.ok).map((s) => s.name));
+const fitDone = $derived(fitSets.length > 0 && fitSets.every((s) => ui.fitOf(lang, s)));
+
+// ------------------------------------------------------------ review in the language
+
+const langReview = $derived(
+	sel?.entry.kind === "card" && lang ? review.langReview(sel.entry.set, sel.entry.index, lang) : null,
+);
+
+// ------------------------------------------------------------ keys
+
+function onkey(e: KeyboardEvent) {
+	if (e.defaultPrevented || overlay.dialog || overlay.menu) return;
+	const t = e.target as HTMLElement | null;
+	if (t?.closest('[role="dialog"]')) return;
+	const typing = !!t?.closest("input:not([type=checkbox]), textarea, select, [contenteditable]");
+	const mod = e.ctrlKey || e.metaKey;
+	const k = e.key.toLowerCase();
+	if (mod && !e.altKey && !typing && (k === "z" || k === "y")) {
+		e.preventDefault();
+		const again = k === "y" || e.shiftKey;
+		const paths = again ? redo() : undo();
+		project.say(paths?.length ? `${again ? "Redid" : "Undid"} a change to ${paths.join(", ")}.` : `Nothing to ${again ? "redo" : "undo"}.`);
+	}
+}
+
+const FILTERS: { id: StatusFilter; label: string }[] = [
+	{ id: "all", label: "All texts" },
+	{ id: "missing", label: "Missing" },
+	{ id: "todo", label: "Missing or = source" },
+	{ id: "done", label: "Translated" },
+	{ id: "problems", label: "Problems" },
+	{ id: "unused", label: "Unused strings" },
+];
+const countOf = (id: StatusFilter) => (id === "unused" ? unused.length : tallies[id]);
+const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
+</script>
+
+<svelte:window onkeydown={onkey} />
+
+<section class="tstage" data-testid="stage-translate" aria-label="Translate">
+  {#if !langs || !lang}
+    <div class="empty">
+      <div class="box">
+        <h2>Translate</h2>
+        {#if !langs}
+          <p>Make the same cards in more languages: the designs and card data stay in one language, the source; each other language has its texts in <code>lang/&lt;code&gt;.strings.json</code>.</p>
+          <Languages files={project.files} {text} {write} lang="" progress={new Map()} onpick={(c) => (project.lang = c)} compact />
+        {:else}
+          <p>The project is written in <code>{langs.source}</code> and has no language to translate into yet.</p>
+          <Languages files={project.files} {text} {write} lang="" progress={new Map()} onpick={(c) => (project.lang = c)} />
+        {/if}
+      </div>
+    </div>
+  {:else}
+    <div class="bar">
+      <span class="pair mono" title="Source and shown language">{langs.source} → {lang}</span>
+      <input class="search" type="search" placeholder="Filter texts…" bind:value={ui.query} aria-label="Filter texts" data-testid="translate-filter" />
+      <span class="sum">{shown.length} of {tallies.all} text(s)</span>
+      <span class="spacer"></span>
+      <span class="grp" aria-label="Table for translators">
+        <button onclick={() => exportTable(',')} disabled={!shown.length} title="The texts shown, as CSV for a translator or a spreadsheet" data-testid="export-csv">CSV</button>
+        <button onclick={() => exportTable('\t')} disabled={!shown.length} title="The texts shown, as TSV" data-testid="export-tsv">TSV</button>
+        <button onclick={() => (transfer = 'table')} disabled={!!locked} title="Read the strings of a CSV or TSV table" data-testid="import-table">Import…</button>
+      </span>
+      <span class="grp" aria-label="Export in {lang}">
+        <span class="lbl">in {lang}:</span>
+        <button disabled={exportBusy || !project.currentCard} onclick={() => exporter.exportPng(lang)} title="The current card in {lang} as PNG" data-testid="export-lang-png">PNG</button>
+        <button disabled={exportBusy || !project.currentSet} onclick={() => exporter.exportZip(lang)} title="Every card of the set in {lang}, as PNG files in a ZIP" data-testid="export-lang-zip">ZIP</button>
+        <button disabled={exportBusy || !project.currentSet} onclick={() => exporter.exportPdf(lang)} title="Every card of the set in {lang} in one PDF" data-testid="export-lang-pdf">PDF</button>
+      </span>
+    </div>
+    <div class="body">
+      <aside class="left">
+        <h3>Languages</h3>
+        <Languages files={project.files} {text} {write} {lang} {progress} onpick={(c) => (project.lang = c)} />
+        <h3>Sets</h3>
+        <ul class="list">
+          <li><button class:on={!ui.set} onclick={() => (ui.set = '')}><span class="lbl">All sets</span></button></li>
+          {#each setNames as s (s)}
+            <li><button class:on={ui.set === s} onclick={() => (ui.set = s)} data-testid="translate-set"><span class="lbl mono">{s}</span></button></li>
+          {/each}
+        </ul>
+        <h3>Show</h3>
+        <ul class="list">
+          {#each FILTERS as f (f.id)}
+            <li><button class:on={ui.status === f.id} onclick={() => (ui.status = f.id)} data-testid="translate-show-{f.id}"><span class="lbl">{f.label}</span><span class="num">{countOf(f.id)}</span></button></li>
+          {/each}
+        </ul>
+        <label class="chk"><input type="checkbox" bind:checked={ui.designs} /> design texts</label>
+        <label class="chk" title="Numbers, symbols and texts that are only {'{…}'} need no string; a string for them still works"><input type="checkbox" bind:checked={ui.free} /> texts without letters</label>
+        <h3>Translation tool</h3>
+        <div class="tool">
+          <button onclick={copyMissing} disabled={!missing.length} title="The missing texts shown, as numbered lines on the clipboard" data-testid="copy-missing">Copy {missing.length} missing</button>
+          <button onclick={() => (transfer = 'paste')} disabled={!copied.length || !!locked} title="Paste the translated lines back" data-testid="paste-translations">Paste back…</button>
+          <p class="help">Give the copied lines to any translation tool or assistant and paste its answer back. Nothing is sent from here.</p>
+        </div>
+        <h3>Fit</h3>
+        <div class="tool">
+          {#if ui.fitRunning}
+            <button onclick={() => ui.stopFit()}>Stop ({ui.fitRunning})</button>
+          {:else}
+            <button onclick={() => ui.checkFit(lang, fitSets)} disabled={!fitSets.length} title="Evaluate every card {ui.set ? 'of the set' : ''} in {lang} and in {langs.source}: text that no longer fits or is too long" data-testid="check-fit">Check fit{ui.set ? '' : ' of all sets'}</button>
+          {/if}
+          <p class="help">{fitDone ? 'Checked: the problems are in the table.' : 'Not checked for the files as they are.'}</p>
+        </div>
+      </aside>
+
+      <div class="center">
+        {#if locked}
+          <div class="callout bad" role="alert" data-testid="strings-locked">{locked} The strings are shown, not written. <button class="link" onclick={() => go({ stage: 'design', file: path })}>Open in JSON</button></div>
+        {/if}
+        {#if ui.error}<div class="callout bad" role="alert">{ui.error}</div>{/if}
+        {#if ui.status === 'unused'}
+          <ul class="unused" data-testid="unused-list">
+            {#each unused as d (d.path + d.message)}
+              <li>
+                <span class="mono">{d.path || path}</span>
+                <span class="msg">{d.message}</span>
+                {#if d.path.startsWith('/cards/') || d.path.startsWith('/designs/')}
+                  <button disabled={!!locked} onclick={() => removeUnused(d.path)} data-testid="remove-unused">Remove</button>
+                {/if}
+              </li>
+            {:else}
+              <li class="none">Every string of {path} matches a text.</li>
+            {/each}
+          </ul>
+        {:else if !result}
+          <p class="none">{ui.loading ? 'Reading the texts…' : 'No texts yet.'}</p>
+        {:else if !shown.length}
+          <p class="none">No text fits the filter.</p>
+        {:else}
+          <StringsTable rows={shown} {lang} source={langs.source} selected={ui.selected} {locked} onselect={select} onwrite={writeOne} />
+        {/if}
+      </div>
+
+      <aside class="right">
+        {#if target}
+          <TranslatePreview {engine} files={project.files} set={target.set} card={target.card} cardId={targetCard?.id ?? ''} {lang} source={langs.source} {idle} {onfit} />
+        {/if}
+        <div class="details" data-testid="translate-details">
+          {#if sel}
+            {@const r = sel}
+            {@const e = r.entry}
+            <h3>{e.kind === 'card' ? e.key : e.key.replace(/\.text$/, '')} · {lang}</h3>
+            <dl>
+              <dt>where</dt><dd class="mono" title={e.at.file}>{e.kind === 'card' ? `${e.set} › ${e.card}` : `${e.file}`}</dd>
+              <dt>{langs.source}</dt><dd class="srcbox">{e.source}</dd>
+              <dt>{lang}</dt>
+              <dd>
+                <textarea rows="2" value={e.text ?? ''} placeholder={`falls back to ${langs.source}`} disabled={!!locked} aria-label="String in {lang}" data-testid="details-text"
+                  onchange={(ev) => writeOne(r, ev.currentTarget.value === '' ? null : ev.currentTarget.value)}></textarea>
+                <span class="mini">
+                  <button class="link" disabled={!!locked || e.text === e.source} onclick={() => writeOne(r, e.source)}>= source</button>
+                  <button class="link" disabled={!!locked || e.text === null} onclick={() => writeOne(r, null)}>remove</button>
+                </span>
+              </dd>
+              <dt>length</dt><dd>{textLength(e.text ?? '')}{r.max !== null ? ` of max_length ${r.max}` : ''} (source {textLength(e.source)})</dd>
+              <dt>on the card</dt>
+              <dd data-testid="details-fit">
+                {#if !fit}
+                  …
+                {:else if !fit.shrunk.length && !fit.problems.length}
+                  <span class="ok">fits as in {langs.source}</span>
+                {:else}
+                  {#each fit.problems as d}<span class="bad">{d.message}</span><br />{/each}
+                  {#each fit.shrunk as s}<span class="warnt">{s.id}: {Math.round(s.from)} → {Math.round(s.to)} px ({pct(s.to, s.from)} %)</span><br />{/each}
+                {/if}
+              </dd>
+              {#if r.problems.length}
+                <dt>problems</dt><dd>{#each r.problems as p}<span class="bad">{p}</span><br />{/each}</dd>
+              {/if}
+              {#if langReview}
+                <dt>review</dt>
+                <dd class="rev" data-testid="lang-review">
+                  <QaBadge status={langReview.status} text />
+                  <span class="mini">
+                    <button onclick={() => review.markLang(e.set, e.index, lang, 'approved')} title="Approve this card in {lang}" data-testid="lang-approve">Approve</button>
+                    <button onclick={() => review.markLang(e.set, e.index, lang, 'needs-changes')} title="Mark this card in {lang} as needing changes">Needs changes</button>
+                    {#if langReview.entry?.status}<button class="link" onclick={() => review.markLang(e.set, e.index, lang, null)} title="{statusLabel[langReview.status]}: remove the mark">clear</button>{/if}
+                  </span>
+                </dd>
+              {/if}
+            </dl>
+          {:else}
+            <p class="none">Pick a text to see it on the card.</p>
+          {/if}
+        </div>
+      </aside>
+    </div>
+    <div class="status" data-testid="translate-status">
+      {#if lang}{progress.get(lang)?.done ?? 0} of {progress.get(lang)?.total ?? 0} texts have a string in {lang}{/if}
+      <span class="keys"><kbd>Enter</kbd> edit · <kbd>Del</kbd> remove · <kbd>Alt ↓</kbd> next missing</span>
+    </div>
+  {/if}
+</section>
+
+{#if transfer && lang}
+  <TransferWindow mode={transfer} {lang} entries={rows.map((r) => r.entry)} {copied} onapply={writeMany} onclose={() => (transfer = null)} />
+{/if}
+
+<style>
+  .tstage {
+    grid-row: 2 / -1;
+    grid-column: 1 / -1;
+    z-index: 5;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    font-size: 13px;
+  }
+  .empty {
+    flex: 1;
+    overflow: auto;
+    padding: 24px;
+  }
+  .empty .box {
+    max-width: 560px;
+    margin: 6vh auto 0;
+    line-height: 1.5;
+  }
+  .empty h2 {
+    margin: 0 0 6px;
+    font-size: 16px;
+  }
+  .empty p {
+    margin: 0 0 14px;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 8px;
+    border-bottom: 1px solid var(--line);
+    flex: none;
+    min-width: 0;
+  }
+  .pair {
+    font-size: 12px;
+    padding: 1px 6px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    white-space: nowrap;
+  }
+  .search {
+    width: 220px;
+    height: 24px;
+    font-size: 12px;
+  }
+  .sum {
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .spacer {
+    flex: 1;
+  }
+  .grp {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex: none;
+  }
+  .grp button {
+    font-size: 12px;
+    height: 24px;
+    padding: 0 8px;
+  }
+  .grp .lbl {
+    font-size: 11px;
+    color: var(--muted);
+    margin: 0 2px 0 6px;
+  }
+  .body {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 210px minmax(0, 1fr) 340px;
+  }
+  .left {
+    min-height: 0;
+    overflow: auto;
+    border-right: 1px solid var(--line);
+  }
+  h3 {
+    margin: 8px 10px 2px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  .list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .list button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    height: 24px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    font-size: 12px;
+    text-align: left;
+  }
+  .list button:hover {
+    background: var(--hover);
+  }
+  .list button.on {
+    background: var(--sel);
+  }
+  .lbl {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .num {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .mono {
+    font-family: var(--mono);
+    font-size: 11.5px;
+  }
+  .chk {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 10px;
+    font-size: 12px;
+  }
+  .tool {
+    padding: 2px 10px 6px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .tool button {
+    font-size: 12px;
+    height: 24px;
+    padding: 0 8px;
+  }
+  .help {
+    margin: 2px 0 0;
+    font-size: 11.5px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+  .center {
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .right {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid var(--line);
+  }
+  .details {
+    flex: none;
+    max-height: 52%;
+    overflow: auto;
+    border-top: 1px solid var(--line);
+    padding-bottom: 6px;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: 84px minmax(0, 1fr);
+    gap: 4px 6px;
+    margin: 4px 10px;
+    font-size: 12px;
+  }
+  dt {
+    color: var(--muted);
+    padding-top: 2px;
+  }
+  dd {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .srcbox {
+    white-space: pre-wrap;
+  }
+  dd textarea {
+    width: 100%;
+    box-sizing: border-box;
+    font: inherit;
+    resize: vertical;
+  }
+  .mini {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .mini button {
+    font-size: 12px;
+  }
+  .rev {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .link {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: var(--accent);
+    text-decoration: underline;
+    font-size: 12px;
+    height: auto;
+  }
+  .link:disabled {
+    color: var(--muted);
+    text-decoration: none;
+  }
+  .ok {
+    color: light-dark(#2a7d3f, #5fd17b);
+  }
+  .bad {
+    color: var(--err);
+  }
+  .warnt {
+    color: var(--warn-text);
+  }
+  .none {
+    color: var(--muted);
+    font-size: 12px;
+    padding: 10px;
+    margin: 0;
+  }
+  .callout {
+    border-left: 3px solid var(--err);
+    padding: 4px 8px;
+    margin: 6px 8px;
+    font-size: 12px;
+    flex: none;
+  }
+  .unused {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    overflow: auto;
+    font-size: 12px;
+  }
+  .unused li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 24px;
+    padding: 2px 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .unused .msg {
+    flex: 1;
+    min-width: 0;
+    color: var(--muted);
+  }
+  .unused button {
+    font-size: 12px;
+    height: 22px;
+  }
+  .status {
+    height: 22px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 8px;
+    border-top: 1px solid var(--line);
+    background: var(--bg-bar);
+    font-size: 11.5px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .keys {
+    margin-left: auto;
+  }
+  kbd {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    padding: 0 3px;
+    border: 1px solid var(--line);
+    border-radius: 3px;
+  }
+</style>

@@ -1,0 +1,373 @@
+<script lang="ts">
+// The texts of the project beside their strings in the shown language: one
+// row per text, only the rows in view drawn (2,000 cards scroll like 20).
+// Keys: Up/Down (Page, Home, End) move, Enter or F2 or typing edits, Enter
+// in the editor writes and goes to the next row, Tab too, Esc cancels,
+// Delete removes the string (the source is drawn again), Alt+Down / Alt+Up
+// go to the next / previous text without a string.
+import { tick } from "svelte";
+import type { Row } from "./rows";
+import { nextMissing } from "./rows";
+import { textLength } from "./strings";
+
+const ROW = 24;
+const HEAD = 26;
+
+let {
+	rows,
+	lang,
+	source,
+	selected,
+	locked,
+	onselect,
+	onwrite,
+}: {
+	rows: Row[];
+	lang: string;
+	source: string;
+	selected: string | null;
+	/** Why strings cannot be written (an unreadable strings file); "" when they can. */
+	locked: string;
+	onselect: (key: string) => void;
+	/** Writes a string (null removes it). */
+	onwrite: (row: Row, text: string | null) => void;
+} = $props();
+
+let box: HTMLDivElement | undefined = $state();
+let scrollTop = $state(0);
+let viewH = $state(400);
+let editing = $state<string | null>(null);
+let draft = $state("");
+let input: HTMLTextAreaElement | undefined = $state();
+
+const cur = $derived(selected ? rows.findIndex((r) => r.key === selected) : -1);
+const first = $derived(Math.max(0, Math.floor(scrollTop / ROW) - 8));
+const last = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewH) / ROW) + 8));
+const shown = $derived(rows.slice(first, last));
+
+function show(i: number) {
+	if (!box || i < 0) return;
+	const top = i * ROW;
+	const room = viewH - HEAD;
+	if (top < box.scrollTop) box.scrollTop = top;
+	else if (top + ROW > box.scrollTop + room) box.scrollTop = top + ROW - room;
+	scrollTop = box.scrollTop;
+}
+
+function pick(i: number) {
+	const r = rows[Math.max(0, Math.min(rows.length - 1, i))];
+	if (!r) return;
+	onselect(r.key);
+	show(rows.indexOf(r));
+}
+
+async function edit(r: Row, start?: string) {
+	if (locked) return;
+	onselect(r.key);
+	editing = r.key;
+	draft = start ?? r.entry.text ?? "";
+	await tick();
+	input?.focus();
+	if (start === undefined) input?.select();
+}
+
+function commit(move: number) {
+	const key = editing;
+	const at = rows.findIndex((x) => x.key === key);
+	const r = rows[at];
+	editing = null;
+	if (r) {
+		// An empty editor removes the string: the source text is drawn again.
+		const next = draft === "" ? null : draft;
+		if (next !== r.entry.text) onwrite(r, next);
+	}
+	box?.focus();
+	// By position before the write: the rows are new objects after it.
+	if (move && r) pick(at + move);
+}
+
+function cancel() {
+	editing = null;
+	box?.focus();
+}
+
+function onkey(e: KeyboardEvent) {
+	if (editing || e.target !== box) return;
+	const page = Math.max(1, Math.floor((viewH - HEAD) / ROW) - 1);
+	const r = rows[cur];
+	if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+		const i = nextMissing(rows, cur < 0 ? -1 : cur, e.key === "ArrowDown" ? 1 : -1);
+		if (i !== null) pick(i);
+	} else if (e.key === "ArrowDown") pick(cur + 1);
+	else if (e.key === "ArrowUp") pick(cur < 0 ? 0 : cur - 1);
+	else if (e.key === "PageDown") pick(cur + page);
+	else if (e.key === "PageUp") pick(cur - page);
+	else if (e.key === "Home" && e.ctrlKey) pick(0);
+	else if (e.key === "End" && e.ctrlKey) pick(rows.length - 1);
+	else if ((e.key === "Enter" || e.key === "F2") && r) void edit(r);
+	else if ((e.key === "Delete" || e.key === "Backspace") && r && !locked) {
+		if (r.entry.text !== null) onwrite(r, null);
+	} else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && r) void edit(r, e.key);
+	else return;
+	e.preventDefault();
+	e.stopPropagation();
+}
+
+function onEditKey(e: KeyboardEvent) {
+	if (e.key === "Enter" && !e.shiftKey) commit(1);
+	else if (e.key === "Tab") commit(e.shiftKey ? -1 : 1);
+	else if (e.key === "Escape") cancel();
+	else {
+		// The editor's own keys (Ctrl+Z, arrows) stay in the editor.
+		e.stopPropagation();
+		return;
+	}
+	e.preventDefault();
+	e.stopPropagation();
+}
+
+const STATUS: Record<Row["status"], string> = {
+	missing: "missing",
+	done: "translated",
+	same: "= source",
+	free: "no letters",
+};
+
+/** Share of max_length for the bar (0 to 1), and whether it is over. */
+function bar(r: Row) {
+	const len = textLength(r.entry.text ?? "");
+	const max = r.max ?? Math.max(textLength(r.entry.source), 1) * 1.5;
+	return { len, w: Math.min(1, len / max), over: r.max !== null && len > r.max };
+}
+
+/** Where a text is, in a few words: the card's id, or the design layer's. */
+const whereOf = (r: Row) => (r.entry.kind === "card" ? (r.entry.card ?? "") : r.entry.key.replace(/\.text$/, ""));
+const fieldOf = (r: Row) => (r.entry.kind === "card" ? r.entry.key : "text");
+
+// Kept in view when the picked row changes from outside (a click in the preview, a filter).
+$effect(() => {
+	void selected;
+	if (cur >= 0 && !editing) show(cur);
+});
+</script>
+
+<div
+  class="tbl"
+  role="grid"
+  tabindex="0"
+  aria-label="Strings in {lang}"
+  aria-rowcount={rows.length + 1}
+  data-testid="strings-table"
+  bind:this={box}
+  bind:clientHeight={viewH}
+  onscroll={() => (scrollTop = box?.scrollTop ?? 0)}
+  onkeydown={onkey}
+>
+  <div class="inner" style:height="{HEAD + rows.length * ROW}px">
+    <div class="row head" role="row" aria-rowindex={1}>
+      <span role="columnheader">where</span>
+      <span role="columnheader">field</span>
+      <span role="columnheader">{source} · source</span>
+      <span role="columnheader">{lang}</span>
+      <span role="columnheader">length</span>
+      <span role="columnheader">status</span>
+    </div>
+    {#each shown as r, k (r.key)}
+      {@const i = first + k}
+      {@const b = bar(r)}
+      <!-- svelte-ignore a11y_click_events_have_key_events (the grid takes the keys) -->
+      <div
+        class="row"
+        class:cur={r.key === selected}
+        class:design={r.entry.kind === 'design'}
+        role="row"
+        aria-rowindex={i + 2}
+        aria-selected={r.key === selected}
+        tabindex="-1"
+        data-testid="strings-row"
+        data-key={r.key}
+        style:top="{HEAD + i * ROW}px"
+        onclick={() => { onselect(r.key); box?.focus(); }}
+        ondblclick={() => edit(r)}
+      >
+        <span class="mono where" role="gridcell" title="{r.entry.file}{r.entry.card !== null ? ` › ${r.entry.card}` : ''}">{whereOf(r)}</span>
+        <span class="mono field" role="gridcell" title={r.entry.key}>{fieldOf(r)}</span>
+        <span class="src" role="gridcell" title={r.entry.source}>{r.entry.source}</span>
+        {#if editing === r.key}
+          <span class="tgt editing" role="gridcell">
+            <textarea
+              bind:this={input}
+              bind:value={draft}
+              rows="1"
+              aria-label="String in {lang} for {whereOf(r)} {fieldOf(r)}"
+              data-testid="strings-editor"
+              onkeydown={onEditKey}
+              onblur={() => { if (editing === r.key) commit(0); }}
+            ></textarea>
+          </span>
+        {:else}
+          <span class="tgt" class:none={r.entry.text === null} role="gridcell" title={r.entry.text ?? 'No string: the source text is drawn'}>
+            {r.entry.text ?? (r.status === 'free' ? '' : `falls back to ${source}`)}
+          </span>
+        {/if}
+        <span class="len" role="gridcell" title={r.max !== null ? `${b.len} of max_length ${r.max}` : `${b.len} characters`}>
+          <i class="track"><i class="fill" class:over={b.over} style:width="{b.w * 100}%"></i></i>
+          <b class:over={b.over}>{b.len}{r.max !== null ? `/${r.max}` : ''}</b>
+        </span>
+        <span class="st" role="gridcell">
+          {#if r.problems.length}
+            <span class="chip bad" title={r.problems.join('\n')}>{r.problems.length === 1 ? 'problem' : `${r.problems.length} problems`}</span>
+          {:else}
+            <span class="chip {r.status}">{STATUS[r.status]}</span>
+          {/if}
+        </span>
+      </div>
+    {/each}
+  </div>
+</div>
+
+<style>
+  .tbl {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    position: relative;
+    font-size: 12px;
+    outline: none;
+  }
+  .tbl:focus-visible .row.cur {
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+  .inner {
+    position: relative;
+    min-width: 640px;
+  }
+  .row {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 24px;
+    display: grid;
+    grid-template-columns: 92px 104px minmax(120px, 1fr) minmax(120px, 1fr) 86px 92px;
+    align-items: stretch;
+    border-bottom: 1px solid var(--line);
+    cursor: default;
+  }
+  .row > span {
+    display: flex;
+    align-items: center;
+    padding: 0 6px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    border-right: 1px solid var(--line);
+  }
+  .row > span:last-child {
+    border-right: 0;
+  }
+  .head {
+    position: sticky;
+    top: 0;
+    height: 26px;
+    z-index: 2;
+    background: var(--bg-bar);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .row:not(.head):hover {
+    background: var(--hover);
+  }
+  .row.cur {
+    background: var(--sel);
+  }
+  .mono {
+    font-family: var(--mono);
+    font-size: 11.5px;
+  }
+  .where,
+  .field {
+    color: var(--muted);
+  }
+  .design .where {
+    color: var(--component);
+  }
+  .src,
+  .tgt {
+    display: block !important;
+    line-height: 23px;
+  }
+  .tgt.none {
+    color: var(--muted);
+    font-style: italic;
+  }
+  .tgt.editing {
+    padding: 0 !important;
+  }
+  textarea {
+    width: 100%;
+    height: 23px;
+    min-height: 0;
+    resize: none;
+    border: 0;
+    border-radius: 0;
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+    padding: 3px 6px;
+    font: inherit;
+    background: var(--bg);
+    color: var(--fg);
+    white-space: pre;
+    overflow: hidden;
+  }
+  .len {
+    gap: 6px;
+  }
+  .track {
+    flex: 1;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--hover);
+    overflow: hidden;
+    display: block;
+  }
+  .fill {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+  }
+  .fill.over {
+    background: var(--err);
+  }
+  .len b {
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .len b.over {
+    color: var(--err);
+  }
+  .chip {
+    font-size: 10.5px;
+    padding: 0 5px;
+    border-radius: 8px;
+    line-height: 16px;
+    white-space: nowrap;
+    background: var(--hover);
+    color: var(--muted);
+  }
+  .chip.done {
+    background: light-dark(#e3f1e6, #1f3a26);
+    color: light-dark(#2a7d3f, #5fd17b);
+  }
+  .chip.missing {
+    background: light-dark(#fbefd2, #3a2f12);
+    color: var(--warn-text);
+  }
+  .chip.bad {
+    background: light-dark(#f8e0dc, #3d1f1b);
+    color: var(--err);
+  }
+</style>

@@ -290,7 +290,8 @@
 	import TooltipHost from "./lib/ui/TooltipHost.svelte";
 	import Window from "./lib/ui/Window.svelte";
 	import JumpPalette from "./lib/ui/JumpPalette.svelte";
-	import StageSoon from "./lib/ui/StageSoon.svelte";
+	import TranslateStage from "./lib/translate/TranslateStage.svelte";
+	import { TranslateUi } from "./lib/translate/state.svelte";
 	import DataStage from "./lib/data/DataStage.svelte";
 	import ProjectStage from "./lib/projectstage/ProjectStage.svelte";
 	import { ProjectStageUi } from "./lib/projectstage/state.svelte";
@@ -764,6 +765,8 @@
 	const projectUi = new ProjectStageUi({ project, engine });
 	/** The search window's query and choices (Ctrl+Shift+F). */
 	const searchUi = new SearchUi();
+	/** The Translate stage's texts, filters and fit checks. */
+	const translateUi = new TranslateUi({ engine, project });
 	/** Backups, and the snapshots kept before bulk changes. */
 	const backups = new Backups({
 		project,
@@ -1140,6 +1143,7 @@
 		arriving = address.takeStart();
 		if (arriving?.set) project.setName = arriving.set;
 		if (arriving?.host) project.host = arriving.host;
+		if (arriving?.lang) project.lang = arriving.lang;
 		if (id) setLastProject(id);
 		try {
 			await engine.setFiles(f);
@@ -1343,6 +1347,7 @@
 		}
 		exporter.reset();
 		searchUi.reset();
+		translateUi.reset();
 		review.reset();
 		review.overviewOpen = false;
 		review.keysOpen = false;
@@ -2472,6 +2477,7 @@
 	/** Goes to a place read from the address bar; names that are not there stay as they are. */
 	function goPlace(p: Spot) {
 		setStage(p.stage);
+		if (p.lang) project.lang = p.lang;
 		const all = [...sets, ...componentSets];
 		const target = p.set ? all.find((s) => s.name === p.set) : undefined;
 		const set = target ?? currentSet;
@@ -5819,10 +5825,34 @@
 				undo={() => history.undo()}
 				redo={() => history.redo()}
 			/>
-		{:else if project.stage !== "design"}
-			<StageSoon
-				stage="translate"
-				actions={[{ label: "Back to Design", run: () => setStage("design") }]}
+		{:else if project.stage === "translate"}
+			<TranslateStage
+				{project}
+				{engine}
+				{review}
+				ui={translateUi}
+				text={currentText}
+				write={(path, text, key) => {
+					// A file the change makes goes again on undo.
+					const before = project.files.has(path) ? currentText(path) : null;
+					history.record(path, before, key ?? "");
+					updateFile(path, text, true);
+				}}
+				undo={() => history.undo()}
+				redo={() => history.redo()}
+				{goToCard}
+				go={projectGo}
+				{exporter}
+				exportBusy={!!busy || !!editingComponent}
+				idle={() =>
+					drawing === 0 &&
+					writing === 0 &&
+					!running &&
+					timer === undefined &&
+					gestureBase === null &&
+					!liveRunning &&
+					!busy &&
+					!switching}
 			/>
 		{/if}
 	</div>
