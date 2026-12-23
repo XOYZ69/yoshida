@@ -145,12 +145,19 @@ export class Review {
 		),
 	);
 
-	mark = (mark: QaMark | null) => {
+	/** Records a mark of the current card; false when it is refused (and says why). */
+	mark = (mark: QaMark | null): boolean => {
 		const c = this.#p.currentCard;
-		if (!c) return;
+		if (!c) return false;
 		if (mark === "approved" && openComments(this.entry).length) {
 			this.#p.say("Resolve the open comments before approving.");
-			return;
+			return false;
+		}
+		if (mark === "approved" && this.#p.currentSet?.ok === false) {
+			this.#p.say(
+				"The design of this set has errors: fix them before approving its cards.",
+			);
+			return false;
 		}
 		const hash = this.hashes[this.#p.cardIndex];
 		this.#host.write(
@@ -174,6 +181,7 @@ export class Review {
 				values: c.values,
 				design: s.design,
 			});
+		return true;
 	};
 
 	add = (text: string) => {

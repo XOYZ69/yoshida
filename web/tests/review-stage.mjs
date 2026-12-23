@@ -382,25 +382,76 @@ ok(
 const day = 24 * 3600 * 1000;
 const now = 100 * day;
 const kept = [
-	{ key: "k1", hash: "a", at: now - 30 * day },
-	{ key: "k2", hash: "b", at: now - 30 * day },
-	{ key: "k3", hash: "c", at: now - 1 * day },
-	{ key: "k4", hash: "d", at: now - 2 * day },
+	{ key: "k1", hash: "a", set: "s", id: "c1", at: now - 30 * day },
+	{ key: "k2", hash: "b", set: "s", id: "c2", at: now - 30 * day },
+	{ key: "k3", hash: "c", set: "s", id: "c3", at: now - 1 * day },
+	{ key: "k4", hash: "d", set: "s", id: "c4", at: now - 2 * day },
 ];
+const gone = (...args) => prunable(...args).gone.sort();
 eq(
 	"old pictures no review uses go",
-	prunable(kept, new Set(["a", "c", "d"]), now),
+	gone(kept, new Set(["a", "c", "d"]), now),
 	["k2"],
 );
 eq(
 	"recent unused ones stay (an undo may bring them back)",
-	prunable(kept, new Set(["a"]), now).sort(),
+	gone(kept, new Set(["a"]), now),
 	["k2"],
 );
 eq(
 	"beyond the cap the oldest go",
-	prunable(kept, new Set(["a", "b", "c", "d"]), now, 2).sort(),
+	gone(kept, new Set(["a", "b", "c", "d"]), now, 2),
 	["k1", "k2"],
+);
+eq(
+	"pictures in use are marked as used now",
+	prunable(kept, new Set(["a", "c"]), now).touched.sort(),
+	["k1", "k3"],
+);
+eq(
+	"a picture used lately stays though it was kept long ago (qa.json unreadable for a while)",
+	gone([{ ...kept[1], used: now - 1 * day }, { ...kept[0] }], new Set(), now),
+	["k1"],
+);
+const history = [
+	{ key: "old", hash: "h1", set: "s", id: "c9", at: now - 40 * day },
+	{ key: "new", hash: "h2", set: "s", id: "c9", at: now - 20 * day },
+];
+eq(
+	"the latest picture of a reviewed card stays (marked as needing changes after a change)",
+	gone(
+		history,
+		new Set(["h3"]),
+		now,
+		undefined,
+		undefined,
+		new Set(["s\u0000c9"]),
+	),
+	["old"],
+);
+eq("of a card no review has, both go", gone(history, new Set(), now), [
+	"new",
+	"old",
+]);
+eq(
+	"beyond the cap the least recently used go",
+	gone(
+		[
+			{
+				key: "a",
+				hash: "a",
+				set: "s",
+				id: "1",
+				at: now - 5 * day,
+				used: now - day,
+			},
+			{ key: "b", hash: "b", set: "s", id: "2", at: now - 2 * day },
+		],
+		new Set(),
+		now,
+		1,
+	),
+	["b"],
 );
 
 console.log(failed ? `\n${failed} failed` : "\nall passed");

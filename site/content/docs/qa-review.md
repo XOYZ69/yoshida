@@ -18,20 +18,20 @@ Click a thumbnail to make it the current card (the same card as in Design and Da
 
 **Export** on the left exports the current card (PNG), the current set (ZIP, PDF) or opens the export dialog, and says how many cards of the set are approved. The export always holds every card.
 
-With **Next after a mark** ticked, <kbd>A</kbd> and <kbd>N</kbd> go on to the next card the filters keep. There is no "approve all": every approval is a look at one card.
+With **Next after a mark** ticked, <kbd>A</kbd> and <kbd>N</kbd> go on to the next card the filters keep, once the mark is made (a refused approval stays on the card). There is no "approve all": every approval is a look at one card, and holding <kbd>A</kbd> down marks one card, not one per key repeat. The keys mark the current card only while the grid shows it: after a filter hides it, pick a card first. A card whose design has errors cannot be approved until they are fixed. Two cards of a set with the same id share one review; the panel on the right says so.
 
 ## Before and after
 
 For a card that **changed since approval**, **Show what changed** (or <kbd>D</kbd>) compares the card as approved with the card as it renders now:
 
-- **Side by side**, **Swipe** (drag across the card or use the slider) and **Changed pixels** (the changed pixels in magenta on a dimmed card), with the share of pixels that changed.
+- **Side by side**, **Swipe** (drag across the card or use the slider) and **Changed pixels** (the changed pixels in magenta on a dimmed card), with the share of pixels that changed. <kbd>M</kbd> goes from one to the next.
 - The card values that changed (old and new value) and whether the design changed.
 
-`qa.json` only stores a hash, not a picture. So the editor keeps a small picture of the card (at most 480 pixels on its longest side) in this browser when you approve it here, in Review, Data or Design. An approval made elsewhere (another browser, a teammate, an older version of the editor) has no picture, and the diff says so; the status still works as before. The pictures stay in this browser only, are never written to the project, and are deleted with the project; old pictures that no review uses any more go after a week.
+`qa.json` only stores a hash, not a picture. So the editor keeps a small picture of the card (at most 480 pixels on its longest side) in this browser when you approve it here, in Review, Data or Design. An approval made elsewhere (another browser, a teammate, an older version of the editor) has no picture, and the diff says so; the status still works as before. A card marked **Needs changes** after it changed is compared with its last approved picture. The pictures stay in this browser only, are never written to the project, and are deleted with the project; a picture that no review has used for a week goes (while `qa.json` cannot be read, none goes). When the browser cannot keep the pictures (its storage is full or not available), the status bar says so once.
 
 ## Reviewing a set in Design
 
-1. Open the set in the editor, go to the **Card data** tab and pick a card. Every card shows a badge: **Unreviewed**, **Approved**, **Needs changes** or **Changed since review**.
+1. Open the set in the editor, go to the **Card data** tab and pick a card. Every card shows a badge: **Unreviewed**, **Approved**, **Needs changes** or **Changed since approval**.
 2. Look at the card, then use the review controls under it:
    - **Approve** records the card as it is now. It is disabled while the card has open comments.
    - **Needs changes** flags the card.
@@ -90,7 +90,7 @@ Under **Project settings** you can set **Your name for reviews**: a username is 
 
 ## What counts as a change
 
-An approval stores a hash of what the card's render depends on, so it only turns into **Changed since review** when the card could look different:
+An approval stores a hash of what the card's render depends on, so it only turns into **Changed since approval** when the card could look different:
 
 - **The card's values.** Editing any field of the card changes it. Reordering keys or reformatting the card file does not.
 - **The design it uses**, and the components that design includes (also through other components). Editing a component only affects the designs that include it, so cards of other designs keep their approval. Reformatting a design or component file does not count; changing its content does.
@@ -102,7 +102,7 @@ Images and fonts are not part of the hash. After a change to a design, every car
 
 ## Renaming and moving cards
 
-A review follows the card, not its name. If you rename a card id, move a card to another set, or rename a card file, the review is found again by matching the card's content, and the mark and comments come with it. If the design draws the card id (`card.id`), a renamed card looks different, so its approval shows as **Changed since review** while its marks and comments stay. Matching only works while the card's values and its design are unchanged; if you rename and edit a card in one step, it counts as a new card. Two cards with identical content share one review once: the first one in the set gets it.
+A review follows the card, not its name. If you rename a card id, move a card to another set, or rename a card file, the review is found again by matching the card's content, and the mark and comments come with it. If the design draws the card id (`card.id`), a renamed card looks different, so its approval shows as **Changed since approval** while its marks and comments stay. Matching only works while the card's values and its design are unchanged; if you rename and edit a card in one step, it counts as a new card. Two cards with identical content share one review once: the first one in the set gets it.
 
 The file is brought up to date the next time you record a review. Until then the old entry just sits in `qa.json`.
 

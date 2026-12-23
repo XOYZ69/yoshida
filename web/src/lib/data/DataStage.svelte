@@ -747,7 +747,7 @@ const qaOptions = [
 	{ value: "review", label: "Needs review" },
 	{ value: "unreviewed", label: "Unreviewed" },
 	{ value: "needs-changes", label: "Needs changes" },
-	{ value: "stale", label: "Changed since review" },
+	{ value: "stale", label: "Changed since approval" },
 	{ value: "approved", label: "Approved" },
 ];
 
@@ -924,6 +924,7 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
       {#if project.currentCard && set && path}
         <div class="qa">
           <QaControl
+            card={`${project.setName}\u0000${project.cardIndex}\u0000${project.currentCard.id}`}
             status={review.statuses[project.cardIndex] ?? 'unreviewed'}
             entry={review.entry}
             onmark={review.mark}

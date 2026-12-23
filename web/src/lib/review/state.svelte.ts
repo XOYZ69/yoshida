@@ -12,6 +12,8 @@ import { loadPref, savePref } from "../ui/drag";
 import {
 	type ApprovedPicture,
 	getPicture,
+	latestPicture,
+	onStorageError,
 	pictureKey,
 	pictureScale,
 	prunePictures,
@@ -110,6 +112,7 @@ export class ReviewStageUi {
 	#id: string | null = null;
 	#name = "";
 	#pruned = new Set<string>();
+	#storageTold = false;
 
 	constructor(host: Host) {
 		this.#host = host;
@@ -134,6 +137,14 @@ export class ReviewStageUi {
 			this.problems = saved.problems;
 		this.advance = saved.advance === true;
 		this.thumbs.box = SIZES[this.size];
+		// Said once a session: the diffs need the pictures.
+		onStorageError(() => {
+			if (this.#storageTold) return;
+			this.#storageTold = true;
+			host.project.say(
+				"This browser cannot keep pictures of approved cards (its storage is full or not available), so the before and after cannot be shown.",
+			);
+		});
 		$effect.pre(() => this.follow(host.project.id, host.project.name));
 		// Shown again (after another stage, or a project finished loading):
 		// draw what is in view.
@@ -323,31 +334,44 @@ export class ReviewStageUi {
 		}
 	}
 
-	/** Once per project and session: drops old pictures no review uses. */
-	prune(used: Set<string>) {
-		const project = this.projectKeys()[0];
-		if (this.#pruned.has(project)) return;
-		this.#pruned.add(project);
-		void prunePictures(project, used);
+	/**
+	 * Once per project and session: drops old pictures no review uses, under
+	 * every key of the project. `what` gives the hashes reviews record and the
+	 * cards (`cardSlot`) that have a review; null leaves the pictures alone
+	 * for now (qa.json cannot be read).
+	 */
+	prune(what: () => { used: Set<string>; cards: Set<string> } | null) {
+		const keys = this.projectKeys().filter((k) => !this.#pruned.has(k));
+		if (!keys.length) return;
+		const w = what();
+		if (!w) return;
+		for (const project of keys) {
+			this.#pruned.add(project);
+			void prunePictures(project, w.used, w.cards);
+		}
 	}
 
 	// ------------------------------------------------------------ before and after
 
 	/**
-	 * Loads the before/after of `card` of `set` (approved with `hash`) unless
-	 * it is loaded or loading. `version` names the project's files as they
-	 * are (another number after an edit).
+	 * Loads the before/after of `card` of `set` unless it is loaded or
+	 * loading. `mark` is the card's review: an approval compares with the
+	 * picture of its hash; a card marked as needing changes (which records
+	 * the hash it was marked at) with the picture of that hash or else the
+	 * card's latest approved picture. `version` names the project's files as
+	 * they are (another number after an edit).
 	 */
 	async loadDiff(
 		set: SetInfo,
 		index: number,
-		hash: string,
+		mark: { status?: string; hash: string } | undefined,
 		version: number,
 		force = false,
 	) {
 		const card = set.cards[index];
 		if (!card) return;
-		const forKey = `${set.name}\u0000${index}\u0000${card.id}\u0000${JSON.stringify(card.values)}\u0000${version}\u0000${hash}`;
+		const hash = mark?.status ? mark.hash : "";
+		const forKey = `${set.name}\u0000${index}\u0000${card.id}\u0000${JSON.stringify(card.values)}\u0000${version}\u0000${mark?.status ?? ""}\u0000${hash}`;
 		if (!force && this.diff?.for === forKey) return;
 		const gen = this.#gen;
 		if (!hash) {
@@ -359,19 +383,35 @@ export class ReviewStageUi {
 			return;
 		}
 		this.diff = { state: "loading", for: forKey };
-		const pic = await getPicture(this.projectKeys(), hash);
+		const keys = this.projectKeys();
+		let pic = await getPicture(keys, hash);
+		if (!pic && mark?.status === "needs-changes")
+			pic = await latestPicture(keys, set.name, card.id);
 		if (gen !== this.#gen || this.diff?.for !== forKey) return;
 		if (!pic) {
 			this.diff = {
 				state: "none",
 				for: forKey,
-				why: "No picture of the approved card in this browser. yoshida keeps one when a card is approved here; this approval was made elsewhere (another browser, a teammate, or before pictures were kept).",
+				why:
+					mark?.status === "approved"
+						? "No picture of the approved card in this browser. yoshida keeps one when a card is approved here; this approval was made elsewhere (another browser, a teammate, or before pictures were kept)."
+						: "This card has not been approved in this browser, so there is no approved picture to compare with.",
 			};
 			return;
 		}
 		try {
 			const before = await decode(pic.blob);
-			if (!(await this.#waitIdle(gen)) || this.diff?.for !== forKey) return;
+			if (this.diff?.for !== forKey) return;
+			if (!(await this.#waitIdle(gen))) {
+				if (gen === this.#gen && this.diff?.for === forKey)
+					this.diff = {
+						state: "error",
+						for: forKey,
+						why: "The editor stayed busy.",
+					};
+				return;
+			}
+			if (this.diff?.for !== forKey) return;
 			const { r } = await this.#render(set.name, index, card, pic.scale);
 			if (gen !== this.#gen || this.diff?.for !== forKey) return;
 			if (!r.width) {

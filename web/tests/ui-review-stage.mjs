@@ -4,7 +4,10 @@
 // before/after of a card changed since its approval (with a picture kept at
 // approval in this browser, and the honest message when there is none).
 // Then 100 sets with 2,000 cards: thumbnails only for the cards in view and
-// a bounded number kept. Screenshots at 1280x720 go to SHOTS (default
+// a bounded number kept. In between, the guards of marking and the keys
+// (refused marks, held keys, hidden cards, floating windows), shared ids,
+// broken designs, and the kept pictures (after needs changes, pruning,
+// storage that fails, a slow load, a deleted card). Screenshots at 1280x720 go to SHOTS (default
 // ../design-mockups/shell).
 //
 //   node tests/ui-review-stage.mjs [http://localhost:4173/]
@@ -581,6 +584,424 @@ await p.keyboard.press("g");
 await p.waitForTimeout(400);
 await shot("review-dark");
 await p.emulateMedia({ colorScheme: "light" });
+
+// ------------------------------------------------------------ marks, keys and pictures
+
+const plain = {
+	format: 1,
+	name: "Plain",
+	canvas: { width: 200, height: 280, background: "#FFFFFF" },
+	params: { title: { type: "text", default: "" } },
+	layers: [
+		{
+			id: "bg",
+			type: "rect",
+			box: { x: 0, y: 0, w: 200, h: 100 },
+			fill: "#3366CC",
+		},
+		{ id: "t", type: "text", text: "{title}", at: { x: 20, y: 160 }, size: 24 },
+	],
+};
+const fixes = {
+	"yoshida.json": {
+		format: 1,
+		name: "Review fixes",
+		sets: [
+			{
+				name: "alpha",
+				design: "designs/plain.design.json",
+				cards: "cards/alpha.cards.json",
+			},
+			{
+				name: "twins",
+				design: "designs/plain.design.json",
+				cards: "cards/twins.cards.json",
+			},
+			{
+				name: "broken",
+				design: "designs/broken.design.json",
+				cards: "cards/broken.cards.json",
+			},
+		],
+	},
+	"designs/plain.design.json": plain,
+	"designs/broken.design.json": {
+		format: 1,
+		name: "Broken",
+		canvas: { width: 200, height: 280 },
+		layers: [{ id: "x", type: "no-such-layer" }],
+	},
+	"cards/alpha.cards.json": {
+		format: 1,
+		design: "designs/plain.design.json",
+		cards: Array.from({ length: 14 }, (_, i) => ({
+			id: `a${i + 1}`,
+			title: `alpha ${i + 1}`,
+		})),
+	},
+	"cards/twins.cards.json": {
+		format: 1,
+		design: "designs/plain.design.json",
+		cards: [
+			{ id: "x", title: "one" },
+			{ id: "x", title: "two" },
+			{ id: "y", title: "three" },
+		],
+	},
+	"cards/broken.cards.json": {
+		format: 1,
+		design: "designs/broken.design.json",
+		cards: [{ id: "z1" }],
+	},
+};
+// An old picture kept under the project's name (before it had an id here).
+await p.evaluate(async () => {
+	const db = await new Promise((res, rej) => {
+		const r = indexedDB.open("yoshida-approved", 1);
+		r.onupgradeneeded = () =>
+			r.result
+				.createObjectStore("pictures", { keyPath: "key" })
+				.createIndex("project", "project");
+		r.onsuccess = () => res(r.result);
+		r.onerror = () => rej(r.error);
+	});
+	const tx = db.transaction("pictures", "readwrite");
+	const old = Date.now() - 30 * 24 * 3600 * 1000;
+	for (const project of ["name:review-fixes"])
+		tx.objectStore("pictures").put({
+			key: `${project}\u0000gone`,
+			project,
+			hash: "gone",
+			set: "alpha",
+			id: "nobody",
+			values: {},
+			print: "",
+			width: 1,
+			height: 1,
+			scale: 1,
+			blob: new Blob([]),
+			at: old,
+		});
+	await new Promise((r) => (tx.oncomplete = r));
+	db.close();
+});
+await openZip("review-fixes", fixes);
+const pictureIds = () =>
+	p.evaluate(async () => {
+		const db = await new Promise((res, rej) => {
+			const r = indexedDB.open("yoshida-approved");
+			r.onsuccess = () => res(r.result);
+			r.onerror = () => rej(r.error);
+		});
+		const all = await new Promise((r) => {
+			const q = db.transaction("pictures").objectStore("pictures").getAll();
+			q.onsuccess = () => r(q.result);
+		});
+		db.close();
+		return all.map((v) => `${v.project}|${v.id}`);
+	});
+await blur();
+await p.keyboard.press("5");
+await p.locator("[data-testid=stage-review]").waitFor();
+ok(
+	"old pictures kept under the project's name go too",
+	await eventually(
+		async () => !(await pictureIds()).some((k) => k.endsWith("|nobody")),
+	),
+	(await pictureIds()).join(" "),
+);
+const msg = () => p.locator("[data-testid=review-status] .msg").innerText();
+const keepingDone = () =>
+	until(
+		() =>
+			!/keeping/.test(
+				document.querySelector("[data-testid=review-summary]")?.textContent ??
+					"",
+			),
+		null,
+		10000,
+	);
+await p.click('[data-testid=review-set][data-set="alpha"]');
+
+// Next after a mark moves on only when the mark was made.
+await thumb("alpha", "a1").click();
+await p.keyboard.press("c");
+await p.keyboard.type("fix it");
+await p.keyboard.press("Enter");
+await blur();
+await p.click("[data-testid=review-advance]");
+await blur();
+await p.keyboard.press("a");
+await p.waitForTimeout(300);
+ok(
+	"a refused approval does not move on",
+	(await current()) === "a1" && (await statusOf("alpha", "a1")) !== "approved",
+	`${await current()} ${await msg()}`,
+);
+
+// A held key marks one card, not one per repeat.
+await thumb("alpha", "a3").click();
+await blur();
+for (let i = 0; i < 5; i++) {
+	await p.keyboard.down("a");
+	await p.waitForTimeout(30);
+}
+await p.keyboard.up("a");
+await p.waitForTimeout(400);
+ok(
+	"holding A approves one card",
+	(await statusOf("alpha", "a3")) === "approved" &&
+		(await statusOf("alpha", "a5")) === "unreviewed" &&
+		(await current()) === "a4",
+	`${await current()} a4:${await statusOf("alpha", "a4")} a5:${await statusOf("alpha", "a5")}`,
+);
+await p.click("[data-testid=review-advance]");
+await blur();
+await keepingDone();
+
+// Enter opens the card J went to, not the one clicked before.
+await thumb("alpha", "a6").click();
+await p.keyboard.press("j");
+await p.keyboard.press("Enter");
+ok(
+	"Enter after J opens the current card",
+	(await p.locator("[data-testid=review-large]").isVisible()) &&
+		(await current()) === "a7",
+	await current(),
+);
+await p.keyboard.press("Escape");
+
+// The comment being written stays with its card.
+await thumb("alpha", "a8").click();
+await p.locator("[data-testid=stage-review] input.composer").fill("about a8");
+await thumb("alpha", "a9").click();
+ok(
+	"a comment draft does not follow to another card",
+	(await p
+		.locator("[data-testid=stage-review] input.composer")
+		.inputValue()) === "",
+);
+
+// A filter that hides the current card: keys do not mark what is not shown.
+await thumb("alpha", "a2").click();
+await p.click("[data-testid=review-status-needs-changes]");
+await blur();
+await p.keyboard.press("a");
+await p.waitForTimeout(300);
+await p.click("[data-testid=review-status-all]");
+ok("a2 is still unreviewed", (await statusOf("alpha", "a2")) === "unreviewed");
+
+// ↓ after a mark under a filter goes on from where the card was.
+await p.click("[data-testid=review-status-unreviewed]");
+await thumb("alpha", "a4").click();
+await blur();
+await p.keyboard.press("a");
+await p.waitForTimeout(300);
+await p.keyboard.press("ArrowDown");
+const below = Number((await current()).slice(1));
+ok(
+	"↓ after a mark goes a row down, not to the first card",
+	below > 6,
+	await current(),
+);
+await p.click("[data-testid=review-status-all]");
+await keepingDone();
+
+// The diff titles name the key that works there.
+await thumb("alpha", "a3").click();
+await blur();
+await p.keyboard.press("d");
+ok(
+	"the compare modes do not promise digit keys",
+	!(await p
+		.locator("[data-testid=review-diff] [role=tab]")
+		.evaluateAll((els) => els.some((e) => /\(\d\)/.test(e.title)))),
+);
+await p.keyboard.press("g");
+
+// Needs changes on a changed card keeps the approved picture to compare with.
+await p.keyboard.press("Alt+3");
+await p.locator("[data-testid=data-grid]").waitFor();
+const tcol = await p.evaluate(() =>
+	[
+		...document.querySelectorAll("[data-testid=data-grid] [role=columnheader]"),
+	].findIndex(
+		(h) => h.querySelector("[data-testid]")?.dataset.testid === "sort-title",
+	),
+);
+await p
+	.locator(`[data-testid=data-grid] [data-r="2"][data-c="${tcol}"]`)
+	.click();
+await p.keyboard.type("changed");
+await p.locator("[data-testid=cell-editor]").waitFor();
+await p.keyboard.press("Enter");
+await p.waitForTimeout(400);
+await p.keyboard.press("Alt+5");
+await p.locator("[data-testid=stage-review]").waitFor();
+await thumb("alpha", "a3").click();
+ok("a3 is changed since approval", (await statusOf("alpha", "a3")) === "stale");
+await blur();
+await p.keyboard.press("n");
+await p.keyboard.press("d");
+ok(
+	"after N the diff still compares with the approved picture",
+	await until(
+		() =>
+			document.querySelector("[data-testid=review-diff]")?.dataset.state ===
+			"ready",
+		null,
+		15000,
+	),
+	await p.locator("[data-testid=review-diff]").innerText(),
+);
+await p.keyboard.press("g");
+await thumb("alpha", "a10").click();
+await blur();
+await p.keyboard.press("n");
+await p.keyboard.press("d");
+await until(
+	() =>
+		document.querySelector("[data-testid=review-diff]")?.dataset.state ===
+		"none",
+);
+const never = await p.locator("[data-testid=review-diff-none]").innerText();
+ok(
+	"a card never approved does not claim an approval elsewhere",
+	!/elsewhere/.test(never) && /not been approved/.test(never),
+	never,
+);
+await p.keyboard.press("g");
+
+// The keys window of Design does not stop the Review keys.
+await p.keyboard.press("2");
+await p.waitForTimeout(400);
+await blur();
+await p.keyboard.press("?");
+await p.keyboard.press("5");
+await p.locator("[data-testid=stage-review]").waitFor();
+await thumb("alpha", "a11").click();
+await blur();
+await p.keyboard.press("j");
+ok(
+	"Review keys work with the Design keys window open",
+	(await current()) === "a12",
+	await current(),
+);
+await p.evaluate(() => {
+	for (const b of document.querySelectorAll(
+		'[role=dialog][aria-label="Card review keys"] button',
+	))
+		if (/close/i.test(b.getAttribute("aria-label") ?? "")) b.click();
+});
+
+// Two cards with one id share one review: the stage says so.
+await p.click('[data-testid=review-set][data-set="twins"]');
+await thumbs().nth(0).click();
+ok(
+	"a shared id is pointed out",
+	/2 cards/.test(
+		(await p
+			.locator("[data-testid=review-shared]")
+			.innerText()
+			.catch(() => "")) ?? "",
+	),
+);
+
+// A card whose design has errors cannot be approved.
+await p.click('[data-testid=review-set][data-set="broken"]');
+await thumb("broken", "z1").click();
+await blur();
+await p.keyboard.press("a");
+await p.waitForTimeout(300);
+ok(
+	"a card of a design with errors is not approved",
+	(await statusOf("broken", "z1")) !== "approved" && /errors/.test(await msg()),
+	await msg(),
+);
+
+// Storage that fails is said once.
+await p.click('[data-testid=review-set][data-set="alpha"]');
+await p.evaluate(() => {
+	window.__put = IDBObjectStore.prototype.put;
+	IDBObjectStore.prototype.put = function (...args) {
+		if (this.name === "pictures")
+			throw new DOMException("full", "QuotaExceededError");
+		return window.__put.apply(this, args);
+	};
+});
+await thumb("alpha", "a13").click();
+await blur();
+await p.keyboard.press("a");
+ok(
+	"a picture that cannot be kept is said",
+	await eventually(async () => /picture/i.test(await msg())),
+	await msg(),
+);
+await p.evaluate(() => {
+	IDBObjectStore.prototype.put = window.__put;
+});
+
+// A diff that waits too long can be asked for again.
+await p.evaluate(() => {
+	window.__get = IDBObjectStore.prototype.get;
+	IDBObjectStore.prototype.get = function (...args) {
+		return this.name === "pictures" ? {} : window.__get.apply(this, args);
+	};
+});
+await thumb("alpha", "a3").click();
+await blur();
+await p.keyboard.press("d");
+ok(
+	"a diff still loading offers to try again",
+	await until(
+		() => !!document.querySelector("[data-testid=review-diff-retry]"),
+		null,
+		12000,
+	),
+);
+await p.evaluate(() => {
+	IDBObjectStore.prototype.get = window.__get;
+});
+await p.click("[data-testid=review-diff-retry]");
+ok(
+	"trying again loads it",
+	await until(
+		() =>
+			document.querySelector("[data-testid=review-diff]")?.dataset.state ===
+			"ready",
+		null,
+		15000,
+	),
+);
+await p.keyboard.press("g");
+
+// A deleted card's thumbnail is not shown for the card after it.
+await thumb("alpha", "a14").waitFor();
+await until(
+	() =>
+		document.querySelector('[data-testid=review-thumb][data-id="a2"]')?.dataset
+			.rendered === "true",
+);
+const srcOf = (id) =>
+	thumb("alpha", id).evaluate((el) => el.querySelector("img")?.src ?? "");
+const a1src = await srcOf("a1");
+await thumb("alpha", "a1").click();
+await p.keyboard.press("Alt+3");
+await p.locator("[data-testid=data-grid]").waitFor();
+await p
+	.locator(`[data-testid=data-grid] [data-r="0"][data-c="${tcol}"]`)
+	.click();
+await p.click("[data-testid=delete-cards]");
+await p.locator('[role=dialog] button:has-text("Delete")').click();
+await p.waitForTimeout(200);
+await p.keyboard.press("Alt+5");
+await thumb("alpha", "a2").waitFor();
+const a2src = await srcOf("a2");
+ok(
+	"after a delete, the next card does not show the deleted card's picture",
+	!!a1src && a2src !== a1src,
+	`${a1src} ${a2src}`,
+);
 
 // ------------------------------------------------------------ 100 sets with 2,000 cards
 

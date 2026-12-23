@@ -7,17 +7,19 @@
 // The card picked is the editor's current card (the place), so the large
 // view is the main preview's picture and the review controls are the same
 // as in Design and Data.
-import { onMount } from "svelte";
+import { untrack } from "svelte";
 import DataPreview from "../data/DataPreview.svelte";
 import type { CardInfo } from "../engine";
 import type { Files } from "../project";
 import type { Go } from "../projectstage/go";
 import type { ProjectStageUi } from "../projectstage/state.svelte";
-import { needsReview, statusLabel } from "../qa";
+import { needsReview, QA_FILE } from "../qa";
+import { textOf } from "../project";
 import type { Project } from "../state/project.svelte";
 import type { Review } from "../state/review.svelte";
 import { overlay } from "../ui/overlay.svelte";
 import QaControl from "../ui/QaControl.svelte";
+import { cardSlot } from "./approved";
 import CardDiff from "./CardDiff.svelte";
 import {
 	cardProblems,
@@ -219,26 +221,49 @@ function step(by: 1 | -1, todo = false) {
 	pick(items[i]);
 }
 
-/** A row up or down in the grid. */
+/** Each item's position in `items`. */
+const order = $derived(new Map(items.map((it, i) => [it, i])));
+
+/**
+ * A row up or down in the grid. A current card the filters no longer keep
+ * (just marked) goes from the card that took its place.
+ */
 function stepRow(by: 1 | -1) {
 	if (!shown.length) return;
-	if (shownAt < 0) return pick(shown[0]);
-	const to = grid?.vertical(shownAt, by) ?? -1;
+	let from = shownAt;
+	if (from < 0) {
+		if (at < 0) return pick(shown[0]);
+		from = shown.findIndex((it) => (order.get(it) ?? 0) > at);
+		if (from < 0) from = shown.length - 1;
+	}
+	const to = grid?.vertical(from, by) ?? -1;
 	if (to >= 0) pick(shown[to]);
 }
 
+/** The card marked last here, which keeps its keys after the filters hide it. */
+let marked = $state("");
+const slotKey = (it: ReviewItem) => `${it.set}\u0000${it.index}\u0000${it.id}`;
+
 function mark(m: "approved" | "needs-changes" | null) {
 	if (!project.currentCard || !current) return;
-	review.mark(m);
+	if (ui.view === "grid" && shownAt < 0 && marked !== slotKey(current)) {
+		project.say(
+			`${current.id} is not among the cards shown: pick a card first, or show all cards.`,
+		);
+		return;
+	}
+	if (!review.mark(m)) return;
+	marked = slotKey(current);
 	if (ui.advance && m) queueMicrotask(() => step(1));
 }
 
+/** A modal dialog, a menu or a picker is open. Floating windows (the keys, the overview) are not in the way. */
 function overlayOpen() {
 	return (
 		!!overlay.dialog ||
 		!!overlay.menu ||
 		!!document.querySelector(
-			'[aria-modal="true"], [role="menu"], [role="dialog"]:not([data-keys=pass])',
+			'[aria-modal="true"], [role="menu"], .pop [role="listbox"], .picker [role="listbox"], [role="dialog"][aria-label="Color picker"]',
 		)
 	);
 }
@@ -246,6 +271,8 @@ function overlayOpen() {
 function onkey(e: KeyboardEvent) {
 	if (e.defaultPrevented || overlayOpen()) return;
 	const t = e.target as HTMLElement | null;
+	// Keys pressed in a floating window are its own.
+	if (t?.closest('[role="dialog"]')) return;
 	const typing = !!t?.closest(
 		"input:not([type=range]):not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable]",
 	);
@@ -263,6 +290,11 @@ function onkey(e: KeyboardEvent) {
 		return;
 	}
 	if (typing || mod || e.altKey) return;
+	// A held key marks one card, not one per repeat.
+	if (e.repeat && (k === "a" || k === "n" || k === "x")) {
+		e.preventDefault();
+		return;
+	}
 	if (k === "j" || k === "arrowright") step(1);
 	else if (k === "k" || k === "arrowleft") step(-1);
 	else if (k === "arrowdown" && ui.view === "grid") stepRow(1);
@@ -303,16 +335,46 @@ const filesId = (f: Files) => {
 
 $effect(() => {
 	if (ui.view !== "diff" || !currentSet || !project.currentCard) return;
-	const hash = entry?.status ? entry.hash : "";
-	void ui.loadDiff(currentSet, project.cardIndex, hash, filesId(project.files));
+	void ui.loadDiff(
+		currentSet,
+		project.cardIndex,
+		entry,
+		filesId(project.files),
+	);
 });
 
-onMount(() => {
-	// Pictures of approvals no review uses any more go after a while.
-	const used = new Set<string>();
-	for (const byId of Object.values(review.doc.cards))
-		for (const e of Object.values(byId)) if (e.hash) used.add(e.hash);
-	ui.prune(used);
+/** Whether qa.json is there but cannot be read (then nothing is pruned). */
+function qaUnreadable() {
+	const f = project.files.get(QA_FILE);
+	if (!f) return false;
+	try {
+		JSON.parse(textOf(f));
+		return false;
+	} catch {
+		return true;
+	}
+}
+
+// Pictures of approvals no review uses any more go after a while: once a
+// session per project, when its cards are known (the check of its files
+// came; a project opened while the stage is shown counts too).
+$effect(() => {
+	if (!project.check) return;
+	void project.id;
+	void project.name;
+	untrack(() =>
+		ui.prune(() => {
+			if (qaUnreadable()) return null;
+			const used = new Set<string>();
+			for (const byId of Object.values(review.doc.cards))
+				for (const e of Object.values(byId)) if (e.hash) used.add(e.hash);
+			const cards = new Set<string>();
+			for (const it of items)
+				if (it.status !== "unreviewed" || it.open)
+					cards.add(cardSlot(it.set, it.id));
+			return { used, cards };
+		}),
+	);
 });
 
 // ---------------------------------------------------------------- export
@@ -329,6 +391,13 @@ const checkable = $derived(
 		.map((s) => s.name),
 );
 const checkedNow = $derived(checkable.filter((s) => bySet.has(s)).length);
+/** How many cards of the current card's set share its id (and so its review). */
+const twins = $derived(
+	current
+		? items.filter((it) => it.set === current.set && it.id === current.id)
+				.length
+		: 0,
+);
 const why = $derived.by(() => {
 	if (!current) return "";
 	if (current.status === "stale")
@@ -431,7 +500,7 @@ const why = $derived.by(() => {
           <DataPreview {image} {stale} label={project.currentCard?.id ?? 'the card'} />
         </div>
       {:else}
-        <CardDiff diff={ui.diff} mode={ui.diffMode} bind:swipe={ui.swipe} onmode={(m) => { ui.diffMode = m; ui.save(); }} onretry={() => currentSet && void ui.loadDiff(currentSet, project.cardIndex, entry?.hash ?? '', filesId(project.files), true)} />
+        <CardDiff diff={ui.diff} mode={ui.diffMode} bind:swipe={ui.swipe} onmode={(m) => { ui.diffMode = m; ui.save(); }} onretry={() => currentSet && void ui.loadDiff(currentSet, project.cardIndex, entry, filesId(project.files), true)} />
       {/if}
     </div>
 
@@ -453,10 +522,14 @@ const why = $derived.by(() => {
               {#if current.status === 'stale' && ui.view !== 'diff'}<button class="link" onclick={() => setView('diff')} data-testid="review-show-diff">Show what changed (D)</button>{/if}
             </p>
           {/if}
+          {#if twins > 1}
+            <p class="why" data-testid="review-shared">{twins} cards of {current.set} have the id {current.id}, so they share one review. Give each its own id in Data.</p>
+          {/if}
           {#if current.status === 'approved' && ui.view !== 'diff'}
             <p class="muted small"><button class="link" onclick={() => setView('diff')}>Compare with the approved picture (D)</button></p>
           {/if}
           <QaControl
+            card={slotKey(current)}
             status={current.status}
             {entry}
             onmark={(m) => mark(m)}

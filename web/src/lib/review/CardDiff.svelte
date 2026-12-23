@@ -19,11 +19,23 @@ let {
 	onretry: () => void;
 } = $props();
 
-const MODES: { id: DiffMode; label: string; key: string }[] = [
-	{ id: "side", label: "Side by side", key: "1" },
-	{ id: "swipe", label: "Swipe", key: "2" },
-	{ id: "pixels", label: "Changed pixels", key: "3" },
+// M goes through them (the digits switch stages).
+const MODES: { id: DiffMode; label: string }[] = [
+	{ id: "side", label: "Side by side" },
+	{ id: "swipe", label: "Swipe" },
+	{ id: "pixels", label: "Changed pixels" },
 ];
+
+/** A load that takes this long offers to try again. */
+const SLOW_MS = 4000;
+let slow = $state(false);
+$effect(() => {
+	slow = false;
+	if (diff && diff.state !== "loading") return;
+	void diff?.for;
+	const t = setTimeout(() => (slow = true), SLOW_MS);
+	return () => clearTimeout(t);
+});
 
 let area = $state({ w: 0, h: 0 });
 const ready = $derived(diff?.state === "ready" ? diff : null);
@@ -88,7 +100,7 @@ function drag(e: PointerEvent) {
   <div class="bar">
     <div class="seg" role="tablist" aria-label="How to compare">
       {#each MODES as m}
-        <button role="tab" aria-selected={mode === m.id} class:on={mode === m.id} onclick={() => onmode(m.id)} title="{m.label} ({m.key})" data-testid="review-diff-{m.id}">{m.label}</button>
+        <button role="tab" aria-selected={mode === m.id} class:on={mode === m.id} onclick={() => onmode(m.id)} title="{m.label} (M goes to the next way)" data-testid="review-diff-{m.id}">{m.label}</button>
       {/each}
     </div>
     {#if ready}
@@ -103,7 +115,7 @@ function drag(e: PointerEvent) {
   </div>
   <div class="area" bind:clientWidth={area.w} bind:clientHeight={area.h}>
     {#if !diff || diff.state === 'loading'}
-      <p class="msg">Loading the approved picture…</p>
+      <p class="msg">Loading the approved picture…{#if slow} <button class="link" onclick={onretry} data-testid="review-diff-retry">Try again</button>{/if}</p>
     {:else if diff.state === 'none'}
       <p class="msg" data-testid="review-diff-none">{diff.why}</p>
     {:else if diff.state === 'error'}

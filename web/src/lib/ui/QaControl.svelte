@@ -2,10 +2,12 @@
 // Review controls for the current card: approve, mark as needing changes,
 // clear, and a list of comments that can be pinned to the card. The state
 // lives in qa.json (see ../qa.ts); the keys are handled in App.svelte.
+import { untrack } from "svelte";
 import { type QaComment, type QaEntry, type QaMark, type QaStatus, openComments, statusLabel } from "../qa";
 import QaBadge from "./QaBadge.svelte";
 
 let {
+	card = "",
 	status,
 	entry,
 	onmark,
@@ -20,6 +22,8 @@ let {
 	onoverview,
 	composer = $bindable(),
 }: {
+	/** Names the card shown; a comment being written is dropped when it changes. */
+	card?: string;
 	status: QaStatus;
 	entry: QaEntry | undefined;
 	/** Records a review of the card as it is now; null removes the mark. */
@@ -41,6 +45,11 @@ let {
 const comments = $derived(entry?.comments ?? []);
 const open = $derived(openComments(entry).length);
 let draft = $state("");
+// A comment being written belongs to the card it was started on.
+$effect.pre(() => {
+	void card;
+	untrack(() => (draft = ""));
+});
 
 function add() {
 	const t = draft.trim();
@@ -55,7 +64,7 @@ function add() {
     <QaBadge {status} text />
     {#if open}<span class="open" title="Comments still to address">{open} open</span>{/if}
     <span class="spacer"></span>
-    <button class="ok" class:on={status === 'approved'} disabled={open > 0} onclick={() => onmark('approved')} title={open ? 'Resolve the open comments first' : 'Approve the card as it is now (A). A later change to the card or its design shows it as changed since review.'}>Approve</button>
+    <button class="ok" class:on={status === 'approved'} disabled={open > 0} onclick={() => onmark('approved')} title={open ? 'Resolve the open comments first' : 'Approve the card as it is now (A). A later change to the card or its design shows it as changed since approval.'}>Approve</button>
     <button class="bad" class:on={status === 'needs-changes'} onclick={() => onmark('needs-changes')} title="Mark the card as needing changes (N)">Needs changes</button>
     <button disabled={!entry?.status} onclick={() => onmark(null)} title="Remove the mark of this card. Comments stay.">Clear</button>
   </div>

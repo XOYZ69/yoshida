@@ -6,7 +6,7 @@
 // An approval stores a hash of what the card's render depends on: the card's
 // values (and its id when the design reads `card.id`) plus the design inputs
 // (see `designFingerprint`). Renamed or moved cards keep their review (`reconcileQa`). When the hash no
-// longer matches, the approval counts as stale ("changed since review").
+// longer matches, the approval counts as stale ("changed since approval").
 //
 // An approval may also keep the card's look: a hash of its pixels from the
 // core (the "look" request of the engine). Where the editor has the current
@@ -285,7 +285,7 @@ export const statusLabel: Record<QaStatus, string> = {
 	unreviewed: "Unreviewed",
 	approved: "Approved",
 	"needs-changes": "Needs changes",
-	stale: "Changed since review",
+	stale: "Changed since approval",
 };
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
