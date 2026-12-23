@@ -919,6 +919,7 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
       {#if project.currentCard && set && path}
         <div class="qa">
           <QaControl
+            card={`${project.setName}\u0000${project.cardIndex}\u0000${project.currentCard.id}`}
             status={review.statuses[project.cardIndex] ?? 'unreviewed'}
             entry={review.entry}
             onmark={review.mark}

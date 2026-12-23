@@ -4893,6 +4893,7 @@
 			{/if}
 			{#if currentCard && !editingComponent}
 				<QaControl
+					card={`${project.setName}\u0000${project.cardIndex}\u0000${currentCard.id}`}
 					status={review.statuses[project.cardIndex] ?? "unreviewed"}
 					entry={review.entry}
 					onmark={review.mark}
