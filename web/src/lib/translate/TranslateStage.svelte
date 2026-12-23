@@ -156,14 +156,18 @@ function onfit(f: Fit, files: typeof project.files) {
 // ------------------------------------------------------------ writing
 
 let bulk = 0;
-function writeStrings(changes: StringChange[], key: string, what: string) {
-	if (!lang || !changes.length) return;
+/** Writes strings of language `code` (the shown one, or the one copied for a translation tool). */
+function writeStrings(code: string, changes: StringChange[], key: string, what: string) {
+	if (!code || !changes.length) return;
+	const file = stringsPath(code);
 	try {
-		const next = withStrings(lang, project.files.get(path), changes);
-		const e = new Map(edits);
-		for (const c of changes) e.set(entryKey(c.entry), c.text);
-		edits = e;
-		write(path, next, key);
+		const next = withStrings(code, project.files.get(file), changes);
+		if (code === lang) {
+			const e = new Map(edits);
+			for (const c of changes) e.set(entryKey(c.entry), c.text);
+			edits = e;
+		}
+		write(file, next, key);
 		project.say(what);
 	} catch (err) {
 		project.say(`Not written: ${(err as Error).message}`);
@@ -172,14 +176,15 @@ function writeStrings(changes: StringChange[], key: string, what: string) {
 
 function writeOne(r: Row, value: string | null) {
 	writeStrings(
+		lang,
 		[{ entry: r.entry, text: value }],
 		`strings:${lang}:${r.key}`,
 		value === null ? `Removed the ${lang} string of ${r.entry.card ?? r.entry.file} ${r.entry.key}: the source text is drawn.` : `Wrote the ${lang} string of ${r.entry.card ?? r.entry.file} ${r.entry.key}.`,
 	);
 }
 
-function writeMany(changes: { entry: StringEntry; text: string | null }[], what: string) {
-	writeStrings(changes, `strings:${lang}:bulk:${++bulk}`, `Wrote ${what} into ${path}.`);
+function writeMany(code: string, changes: { entry: StringEntry; text: string | null }[], what: string) {
+	writeStrings(code, changes, `strings:${code}:bulk:${++bulk}`, `Wrote ${what} into ${stringsPath(code)}.`);
 }
 
 function removeUnused(pointer: string) {
@@ -201,12 +206,18 @@ function exportTable(d: "," | "\t") {
 }
 
 let transfer = $state<"table" | "paste" | null>(null);
-/** The texts last copied for a translation tool, so the numbers pasted back find them. */
-let copied = $state.raw<StringEntry[]>([]);
+/**
+ * The texts last copied for a translation tool and their language, so the
+ * numbers pasted back find them and go into that language's strings, also
+ * after another language is shown.
+ */
+let copied = $state.raw<{ lang: string; entries: StringEntry[] }>({ lang: "", entries: [] });
+const pasteInto = $derived(langs?.targets.includes(copied.lang) ? copied.lang : "");
+const pasteLocked = $derived(pasteInto ? readStrings(pasteInto, project.files.get(stringsPath(pasteInto))).error : "");
 const missing = $derived(shown.filter((r) => r.status === "missing").map((r) => r.entry));
 
 async function copyMissing() {
-	copied = missing;
+	copied = { lang, entries: missing };
 	try {
 		await navigator.clipboard.writeText(copyLines(missing));
 		project.say(`Copied ${missing.length} text(s) as numbered lines: translate them, then paste the result back.`);
@@ -311,7 +322,7 @@ const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
         <h3>Translation tool</h3>
         <div class="tool">
           <button onclick={copyMissing} disabled={!missing.length} title="The missing texts shown, as numbered lines on the clipboard" data-testid="copy-missing">Copy {missing.length} missing</button>
-          <button onclick={() => (transfer = 'paste')} disabled={!copied.length || !!locked} title="Paste the translated lines back" data-testid="paste-translations">Paste back…</button>
+          <button onclick={() => (transfer = 'paste')} disabled={!pasteInto || !copied.entries.length || !!pasteLocked} title={pasteInto ? `Paste the translated lines back into ${pasteInto}` : "Paste the translated lines back"} data-testid="paste-translations">Paste back…</button>
           <p class="help">Give the copied lines to any translation tool or assistant and paste its answer back. Nothing is sent from here.</p>
         </div>
         <h3>Fit</h3>
@@ -415,7 +426,11 @@ const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
 </section>
 
 {#if transfer && lang}
-  <TransferWindow mode={transfer} {lang} entries={rows.map((r) => r.entry)} {copied} onapply={writeMany} onclose={() => (transfer = null)} />
+  {#if transfer === 'paste'}
+    <TransferWindow mode="paste" lang={pasteInto} entries={[]} copied={copied.entries} onapply={(c, what) => writeMany(pasteInto, c, what)} onclose={() => (transfer = null)} />
+  {:else}
+    <TransferWindow mode="table" {lang} entries={rows.map((r) => r.entry)} copied={[]} onapply={(c, what) => writeMany(lang, c, what)} onclose={() => (transfer = null)} />
+  {/if}
 {/if}
 
 <style>

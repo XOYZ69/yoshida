@@ -266,6 +266,42 @@ ok(
 );
 await show("all");
 
+// ------------------------------------------------------------ paste back after switching languages
+
+await openZip("edge-paste", make(abc, {}, ["en", "fr"]));
+await p.keyboard.press("4");
+await eventually(async () => (await rows().count()) > 0);
+await p.click("[data-testid=language-en]");
+await show("missing");
+await p.click("[data-testid=copy-missing]");
+const copiedEn = await p.evaluate(() => navigator.clipboard.readText());
+await p.click("[data-testid=language-fr]");
+await eventually(async () =>
+	/[?&]lang=fr/.test(await p.evaluate(() => location.hash)),
+);
+await p.click("[data-testid=paste-translations]");
+ok(
+	"the paste window names the language copied",
+	/into en/.test(await p.locator("[role=dialog]").first().getAttribute("aria-label")),
+	await p.locator("[role=dialog]").first().getAttribute("aria-label"),
+);
+await p.fill(
+	"[data-testid=transfer-text]",
+	copiedEn.replace("Apfel", "Apple") || "(nothing copied)",
+);
+await p.click("[data-testid=transfer-apply]");
+strings = await storedJson(
+	"lang/en.strings.json",
+	(v) => v?.cards?.["cards/drinks.cards.json"]?.a,
+);
+ok(
+	"pasted back into the language copied",
+	strings?.cards?.["cards/drinks.cards.json"]?.a?.title === "Apple",
+	JSON.stringify(strings),
+);
+ok("not into the language shown", (await stored("lang/fr.strings.json")) === null);
+await show("all");
+
 ok("no page errors", errors.length === 0, errors.join("\n"));
 await b.close();
 console.log(failed ? `\n${failed} check(s) failed` : "\nall checks passed");
