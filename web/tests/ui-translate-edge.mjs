@@ -215,6 +215,57 @@ ok(
 ok("no page errors so far", errors.length === 0, errors.join("\n"));
 errors.length = 0;
 
+// ------------------------------------------------------------ writing while the filter hides the row
+
+const abc = [
+	{ id: "a", title: "Apfel" },
+	{ id: "b", title: "Birne" },
+	{ id: "c", title: "Kirsche" },
+	{ id: "d", title: "Dattel" },
+];
+await openZip("edge-filter", make(abc, enStrings({})));
+await p.keyboard.press("4");
+await eventually(async () => (await rows().count()) > 0);
+await show("missing");
+await row("a", "title").click();
+await p.keyboard.type("Apple");
+await p.keyboard.press("Enter");
+const curWhere = () =>
+	p
+		.locator("[data-testid=strings-row].cur .where")
+		.innerText()
+		.catch(() => "none");
+ok(
+	"Missing: Enter goes to the text after the written one",
+	await eventually(async () => (await curWhere()) === "b"),
+	await curWhere(),
+);
+await p.keyboard.type("Pear");
+await p.keyboard.press("Tab");
+let strings = await storedJson(
+	"lang/en.strings.json",
+	(v) => v?.cards?.["cards/drinks.cards.json"]?.b,
+);
+ok(
+	"Missing: the next string goes to that text",
+	strings?.cards?.["cards/drinks.cards.json"]?.b?.title === "Pear" &&
+		!strings?.cards?.["cards/drinks.cards.json"]?.c,
+	JSON.stringify(strings),
+);
+ok(
+	"Missing: Tab goes on to the next one",
+	await eventually(async () => (await curWhere()) === "c"),
+	await curWhere(),
+);
+await p.keyboard.type("Cherry");
+await p.keyboard.press("Enter");
+ok(
+	"Missing: and on",
+	await eventually(async () => (await curWhere()) === "d"),
+	await curWhere(),
+);
+await show("all");
+
 ok("no page errors", errors.length === 0, errors.join("\n"));
 await b.close();
 console.log(failed ? `\n${failed} check(s) failed` : "\nall checks passed");

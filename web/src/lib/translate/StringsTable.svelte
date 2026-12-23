@@ -71,10 +71,14 @@ async function edit(r: Row, start?: string) {
 	if (start === undefined) input?.select();
 }
 
-function commit(move: number) {
+async function commit(move: number) {
 	const key = editing;
 	const at = rows.findIndex((x) => x.key === key);
 	const r = rows[at];
+	// The row to go to, by key and before the write: the write can take the
+	// written row out of the rows (a Missing or Problems filter), and then a
+	// position would skip one.
+	const goal = move && r ? rows[Math.max(0, Math.min(rows.length - 1, at + move))] : undefined;
 	editing = null;
 	if (r) {
 		// An empty editor removes the string: the source text is drawn again.
@@ -82,8 +86,11 @@ function commit(move: number) {
 		if (next !== r.entry.text) onwrite(r, next);
 	}
 	box?.focus();
-	// By position before the write: the rows are new objects after it.
-	if (move && r) pick(at + move);
+	if (goal && goal.key !== r?.key) {
+		onselect(goal.key);
+		await tick();
+		show(rows.findIndex((x) => x.key === goal.key));
+	}
 }
 
 function cancel() {
