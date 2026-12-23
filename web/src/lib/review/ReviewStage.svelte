@@ -574,7 +574,7 @@ const twins = $derived(
 const why = $derived.by(() => {
 	if (!current) return "";
 	if (current.status === "stale")
-		return "Approved before the card or its design changed. Look at what changed, then approve it again.";
+		return `Approved before the card${lang ? ", its translation" : ""} or its design changed. Look at what changed, then approve it again.`;
 	if (current.status === "needs-changes" && current.open)
 		return `${current.open} open comment${current.open === 1 ? "" : "s"} to address.`;
 	return "";

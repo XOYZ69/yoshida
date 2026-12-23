@@ -409,7 +409,11 @@ await blur();
 await p.keyboard.press("5");
 await id("stage-review").waitFor();
 await p.keyboard.press("g");
-ok("the language is still English", /en/.test(await langButton.innerText()));
+ok(
+	"the language stays the one picked",
+	/de/.test(await langButton.innerText()),
+);
+await choose("en");
 ok(
 	"English is as it was",
 	await eventually(async () => (await status(0)) === "needs-changes"),
