@@ -185,11 +185,98 @@ export function parseCsv(text: string): string[][] {
 	return rows;
 }
 
+/**
+ * A card data file's CSV as the core reads it (src/core/project.zig,
+ * parseCsv): RFC 4180, a quote only at the start of a cell. Throws where the
+ * core reports [1202], so a file it cannot read is never rewritten from a
+ * guess. `crlf`: the first record ends with "\r\n" (a break inside a quoted
+ * cell does not count).
+ */
+export function parseCardsCsv(text: string): {
+	rows: string[][];
+	crlf: boolean;
+} {
+	const rows: string[][] = [];
+	const n = text.length;
+	let i = text.startsWith("﻿") ? 1 : 0;
+	let crlf: boolean | null = null;
+	const fail = (at: number, msg: string): never => {
+		let line = 1;
+		for (
+			let k = text.indexOf("\n");
+			k >= 0 && k < at;
+			k = text.indexOf("\n", k + 1)
+		)
+			line++;
+		throw new Error(`line ${line}: ${msg}`);
+	};
+	const hint = "; quote the whole field and double inner quotes";
+	if (i >= n) return { rows, crlf: false };
+	let row: string[] = [];
+	for (;;) {
+		const start = i;
+		let cell = "";
+		if (text[i] === '"') {
+			i++;
+			for (;;) {
+				const q = text.indexOf('"', i);
+				if (q < 0) fail(start, "unterminated quoted field");
+				cell += text.slice(i, q);
+				if (text[q + 1] === '"') {
+					cell += '"';
+					i = q + 2;
+					continue;
+				}
+				i = q + 1;
+				break;
+			}
+			const ch = text[i];
+			if (i < n && ch !== "," && ch !== "\n" && ch !== "\r")
+				fail(i, `unexpected character after a quoted field${hint}`);
+		} else {
+			for (; i < n; i++) {
+				const ch = text[i];
+				if (ch === "," || ch === "\n" || ch === "\r") break;
+				if (ch === '"') fail(i, `quote inside an unquoted field${hint}`);
+			}
+			cell = text.slice(start, i);
+		}
+		row.push(cell);
+		if (text[i] === ",") {
+			i++;
+			continue;
+		}
+		let end = "";
+		if (text[i] === "\r") {
+			i++;
+			end = "\r";
+		}
+		if (text[i] === "\n") {
+			i++;
+			end += "\n";
+		}
+		if (crlf === null && end) crlf = end === "\r\n";
+		if (!(row.length === 1 && row[0] === "")) rows.push(row);
+		row = [];
+		if (i >= n) break;
+	}
+	return { rows, crlf: !!crlf };
+}
+
+/** A CSV header name as the core reads it: spaces (only) around it do not count. */
+export const csvName = (h: string) => h.replace(/^ +| +$/g, "");
+
 export function writeCsv(rows: string[][]): string {
 	const q = (s: string) =>
 		/[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 	return `${rows.map((r) => r.map(q).join(",")).join("\n")}\n`;
 }
+
+/** Reading and writing a card file's CSV for the design's renames: strict, as the core reads it. */
+export const cardsCsv = {
+	parse: (t: string) => parseCardsCsv(t).rows,
+	write: writeCsv,
+};
 
 // ---------------------------------------------------------------- card edits
 
@@ -205,8 +292,8 @@ export function setCardValue(
 	value: unknown,
 ): string {
 	if (path.endsWith(".csv")) {
-		const rows = parseCsv(text);
-		let col = rows[0].indexOf(param);
+		const rows = parseCardsCsv(text).rows;
+		let col = rows[0].findIndex((h) => csvName(h) === param);
 		if (col < 0) {
 			if (value === undefined) return text;
 			rows[0].push(param);
@@ -273,9 +360,9 @@ export function editCardList(
 	let cards: unknown[] = [];
 	let doc: Record<string, unknown> = {};
 	if (csv) {
-		rows = parseCsv(text);
+		rows = parseCardsCsv(text).rows;
 		if (!rows.length) rows = [["id"]];
-		if (!rows[0].includes("id")) {
+		if (!rows[0].some((h) => csvName(h) === "id")) {
 			rows[0].unshift("id");
 			for (const r of rows.slice(1)) r.unshift("");
 		}
@@ -284,7 +371,7 @@ export function editCardList(
 		if (!Array.isArray(doc.cards)) doc.cards = [];
 		cards = doc.cards as unknown[];
 	}
-	const idCol = csv ? rows[0].indexOf("id") : -1;
+	const idCol = csv ? rows[0].findIndex((h) => csvName(h) === "id") : -1;
 	const count = csv ? rows.length - 1 : cards.length;
 	let index = 0;
 

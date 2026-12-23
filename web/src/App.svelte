@@ -160,7 +160,6 @@
 		MANIFEST,
 		PROJECT_EXT,
 		PROJECT_MIME,
-		parseCsv,
 		projectFileRe,
 		projectZip,
 		slug,
@@ -169,7 +168,7 @@
 		groupSets,
 		newProjectFiles,
 		withSet,
-		writeCsv,
+		cardsCsv,
 	} from "./lib/project";
 	import {
 		type QaDoc,
@@ -293,7 +292,7 @@
 	import JumpPalette from "./lib/ui/JumpPalette.svelte";
 	import StageSoon from "./lib/ui/StageSoon.svelte";
 	import DataStage from "./lib/data/DataStage.svelte";
-	import { hasBom, setCardValueById } from "./lib/data/cardsfile";
+	import { cardText, hasBom, setCardValueById } from "./lib/data/cardsfile";
 	import { DataUi } from "./lib/data/state.svelte";
 	import StageTabs from "./lib/ui/StageTabs.svelte";
 	import { type JumpItem, jumpItems } from "./lib/jump";
@@ -2302,6 +2301,11 @@
 		return d ? textOf(d) : "";
 	}
 
+	/** A card file's text to change; throws for one that is not UTF-8 (writing it would garble it). */
+	function cardFileText(path: string) {
+		return cardText(path, project.files.get(path));
+	}
+
 	/** The current state of a file, for an undo step. */
 	function snap(path: string) {
 		return { path, data: project.files.get(path) ?? null };
@@ -2348,8 +2352,8 @@
 	function setCard(param: string, value: unknown) {
 		const cf = currentSet?.cards_file;
 		if (!cf) return;
-		const text = currentText(cf);
 		try {
+			const text = cardFileText(cf);
 			const next = setCardValueById(cf, text, { id: currentCard?.id ?? "", index: project.cardIndex }, param, value, hasBom(project.files.get(cf)));
 			history.record(cf, text, `card:${project.cardIndex}:${param}`);
 			updateFile(cf, next, true);
@@ -2612,8 +2616,8 @@
 	function editCards(op: CardListOp) {
 		const cf = currentSet?.cards_file;
 		if (!cf || !currentSet) return;
-		const text = currentText(cf);
 		try {
+			const text = cardFileText(cf);
 			const r = editCardList(
 				cf,
 				text,
@@ -2674,7 +2678,7 @@
 					text,
 					from,
 					to,
-					{ parse: parseCsv, write: writeCsv },
+					cardsCsv,
 					formatJson,
 				),
 			args,
@@ -2692,7 +2696,7 @@
 					param,
 					from,
 					to,
-					{ parse: parseCsv, write: writeCsv },
+					cardsCsv,
 					formatJson,
 				),
 		);
@@ -2715,7 +2719,7 @@
 					field,
 					from,
 					to,
-					{ parse: parseCsv, write: writeCsv },
+					cardsCsv,
 					formatJson,
 				),
 		);
@@ -2737,6 +2741,7 @@
 		for (const [path, d] of others)
 			if (!changes.some((c) => c.path === path))
 				changes.push({ path, data: bytesOf(formatJson(d)) });
+		const left: string[] = [];
 		for (const s of sets) {
 			if (
 				s.design !== designPath ||
@@ -2744,15 +2749,18 @@
 				!project.files.has(s.cards_file)
 			)
 				continue;
-			const text = currentText(s.cards_file);
 			try {
+				const text = cardFileText(s.cards_file);
 				const out = cards(s.cards_file, text);
 				if (out !== text)
 					changes.push({ path: s.cards_file, data: bytesOf(out) });
-			} catch {
-				// A card file with a syntax error is left alone; the core reports it.
+			} catch (e) {
+				// A card file with a syntax error (or not UTF-8) is left alone; the core reports it.
+				left.push(`${s.cards_file} (${(e as Error).message})`);
 			}
 		}
+		if (left.length)
+			project.status = `Not changed: ${left.join("; ")}. Change it by hand to match.`;
 		if (!changes.length) return;
 		history.recordMany(changes.map((c) => snap(c.path)));
 		writeFiles(changes);
@@ -3072,8 +3080,8 @@
 		const h = project.hostSet;
 		const cf = h?.cards_file;
 		if (!cf) return;
-		const text = currentText(cf);
 		try {
+			const text = cardFileText(cf);
 			const next = setCardValueById(cf, text, { id: project.hostCardInfo?.id ?? "", index: project.hostCard }, param, value, hasBom(project.files.get(cf)));
 			history.record(cf, text, `card:${project.hostCard}:${param}`);
 			updateFile(cf, next, true);

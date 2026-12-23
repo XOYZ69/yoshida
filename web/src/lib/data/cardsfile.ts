@@ -9,7 +9,7 @@
 // A card whose position changes and that has no id of its own gets its
 // current (position-based) id written first, so it keeps its review, pins
 // and file names.
-import { formatJson, parseCsv, writeCsv } from "../project.ts";
+import { csvName, formatJson, parseCardsCsv, writeCsv } from "../project.ts";
 
 export type JsonCards = {
 	kind: "json";
@@ -38,21 +38,40 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
 export const hasBom = (d: Uint8Array | undefined) =>
 	!!d && d[0] === 0xef && d[1] === 0xbb && d[2] === 0xbf;
 
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+
+/**
+ * A card file's bytes as text to edit. Throws for bytes that are not UTF-8
+ * (a CSV saved as Windows-1252, say): the core reads them, but text decoded
+ * with replacement characters and written back would lose those letters.
+ */
+export function cardText(_path: string, bytes: Uint8Array | undefined): string {
+	if (!bytes) return "";
+	try {
+		return utf8.decode(bytes);
+	} catch {
+		throw new Error(
+			'it is not UTF-8 text, and a change written here would garble its letters; save it as UTF-8 (in Excel: "CSV UTF-8") to edit it in the editor',
+		);
+	}
+}
+
 /**
  * Reads a card data file; throws when it cannot be read (broken JSON, no
- * cards array). `bom`: the file's bytes start with a byte order mark (the
- * decoded text has lost it), so a CSV file is written back with it.
+ * cards array, a CSV the core does not read). `bom`: the file's bytes start
+ * with a byte order mark (the decoded text has lost it), so a CSV file is
+ * written back with it.
  */
 export function readCards(path: string, text: string, bom = false): CardsFile {
 	if (path.endsWith(".csv")) {
-		const rows = parseCsv(text);
+		const { rows, crlf } = parseCardsCsv(text);
 		const header = rows.shift() ?? [];
 		return {
 			kind: "csv",
 			header,
 			rows,
 			bom: bom || text.startsWith("\uFEFF"),
-			eol: /\r\n/.test(text) ? "\r\n" : "\n",
+			eol: crlf ? "\r\n" : "\n",
 		};
 	}
 	const doc = JSON.parse(text);
@@ -101,7 +120,30 @@ export function rowOk(f: CardsFile, i: number): boolean {
 
 /** The column of a key in a CSV file (the core trims spaces around header names), or -1. */
 export function colOf(f: CsvCards, key: string): number {
-	return f.header.findIndex((h) => h.trim() === key);
+	return f.header.findIndex((h) => csvName(h) === key);
+}
+
+/**
+ * Adds a column to a CSV file (first or last), with an empty cell in every
+ * card. Rows the core skips (wrong number of cells) are left as written; one
+ * that would then have as many cells as the header, and so turn into a card
+ * with its values in the wrong columns, stops the change.
+ */
+function addColumn(f: CsvCards, name: string, first: boolean): number {
+	const n = f.header.length;
+	const flips = f.rows.findIndex((r) => r.length === n + 1);
+	if (flips >= 0)
+		throw new Error(
+			`card ${flips + 1} has ${n + 1} cells and the header ${n}; with a '${name}' column it would read as a card with its values in the wrong columns. Fix that row in the file first`,
+		);
+	if (first) {
+		f.header.unshift(name);
+		for (const r of f.rows) if (r.length === n) r.unshift("");
+		return 0;
+	}
+	f.header.push(name);
+	for (const r of f.rows) if (r.length === n) r.push("");
+	return n;
 }
 
 /** The id the row was given, or null. */
@@ -140,7 +182,8 @@ export function extraKeys(f: CardsFile, known: Set<string>): string[] {
 		for (const c of f.cards)
 			if (isObj(c))
 				for (const k of Object.keys(c)) if (!known.has(k)) out.add(k);
-	} else for (const h of f.header) if (!known.has(h.trim())) out.add(h.trim());
+	} else
+		for (const h of f.header) if (!known.has(csvName(h))) out.add(csvName(h));
 	out.delete("id");
 	return [...out];
 }
@@ -170,14 +213,27 @@ export function applyEdits(f: CardsFile, edits: Edit[]) {
 		let col = colOf(f, e.key);
 		if (col < 0) {
 			if (e.value === undefined) continue;
-			// Rows the core skips (wrong number of cells) are left as written.
-			const n = f.header.length;
-			f.header.push(e.key);
-			for (const r of f.rows) if (r.length === n) r.push("");
-			col = f.header.length - 1;
+			col = addColumn(f, e.key, false);
 		}
 		f.rows[e.row][col] = cellText(e.value);
 	}
+	if (f.kind === "csv" && f.header.length === 1) keepBlankRows(f);
+}
+
+/**
+ * The core skips a line with one empty cell, so in a one-column file a
+ * card whose only value is cleared would disappear (and the cards after it
+ * get other ids). It keeps its place instead: a cleared id becomes its
+ * position, a cleared value gets every card its id in a new id column.
+ */
+function keepBlankRows(f: CsvCards) {
+	const blank = (i: number) => f.rows[i].length === 1 && f.rows[i][0] === "";
+	if (colOf(f, "id") === 0) {
+		for (let i = 0; i < f.rows.length; i++)
+			if (blank(i)) f.rows[i][0] = defaultId(i);
+		return;
+	}
+	if (f.rows.some((_, i) => blank(i))) pinIds(f, 0);
 }
 
 /** Gives a card an id of its own (first key in JSON; an id column is added to CSV). */
@@ -193,14 +249,8 @@ export function setId(f: CardsFile, i: number, id: string) {
 }
 
 function ensureIdColumn(f: CsvCards): number {
-	let col = colOf(f, "id");
-	if (col < 0) {
-		const n = f.header.length;
-		f.header.unshift("id");
-		for (const r of f.rows) if (r.length === n) r.unshift("");
-		col = 0;
-	}
-	return col;
+	const col = colOf(f, "id");
+	return col < 0 ? addColumn(f, "id", true) : col;
 }
 
 /** Writes the position-based id of every card from `from` on that has none, before positions change. */

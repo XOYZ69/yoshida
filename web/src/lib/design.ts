@@ -1272,6 +1272,9 @@ export function functionUses(doc: Obj, name: string): string[] {
 	return out;
 }
 
+/** A CSV header name as the core reads it: spaces (only) around it do not count. */
+const csvName = (h: string) => h.replace(/^ +| +$/g, "");
+
 /** Same rename in card data: JSON keys or the CSV header. */
 export function renameParamInCards(
 	path: string,
@@ -1284,7 +1287,7 @@ export function renameParamInCards(
 	if (path.endsWith(".csv")) {
 		const rows = csv.parse(text);
 		if (!rows.length) return text;
-		rows[0] = rows[0].map((h) => (h === from ? to : h));
+		rows[0] = rows[0].map((h) => (csvName(h) === from ? to : h));
 		return csv.write(rows);
 	}
 	const d = JSON.parse(text);
@@ -1404,7 +1407,7 @@ export function renameValueInCards(
 ): string {
 	if (path.endsWith(".csv")) {
 		const rows = csv.parse(text);
-		const col = rows[0]?.indexOf(param) ?? -1;
+		const col = rows[0]?.findIndex((h) => csvName(h) === param) ?? -1;
 		if (col < 0) return text;
 		let changed = false;
 		for (const r of rows.slice(1))
@@ -1486,7 +1489,7 @@ export function renameItemValueInCards(
 ): string {
 	if (path.endsWith(".csv")) {
 		const rows = csv.parse(text);
-		const col = rows[0]?.indexOf(param) ?? -1;
+		const col = rows[0]?.findIndex((h) => csvName(h) === param) ?? -1;
 		if (col < 0) return text;
 		let changed = false;
 		for (const r of rows.slice(1)) {
