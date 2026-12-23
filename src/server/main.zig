@@ -2,7 +2,7 @@
 //! sets on the server ("hybrid" mode for home labs).
 //!
 //!   GET  /api/capabilities   {"version", "channel", "format", "render", "max_cards", "max_body_mb",
-//!                            "limits": {"layers", "repeat", "canvas", "image_mp", "set_cards"}} (null: unlimited)
+//!                            "threads", "limits": {"layers", "repeat", "canvas", "image_mp", "set_cards"}} (null: unlimited)
 //!   POST /api/render         {"files": {path: base64}, "set", "date", "now", "utc_offset", "lang",
 //!                            "format": "png"|"png16"|"jpg"|"webp"|"pdf"|"svg"}
 //!                            -> application/zip with <set>/<card id>.png (.jpg, .webp, .svg for those formats),
@@ -17,6 +17,7 @@
 //!                            the image pdf, default 1; of the parts that stay pixels for svg and the vector pdf,
 //!                            default 2), "vector" (bool, PDF only: pages drawn as vectors), "crop_marks" (bool,
 //!                            PDF only), "compression" ("fast"|"default"|"smallest", PNG only),
+//!                            "threads" (at most this many of --threads for this request),
 //!                            "quality" (1 to 100, default 90, jpg and webp only; 100 is lossless for webp),
 //!                            "background" ("#RRGGBB", jpg and webp only: the colour under transparent
 //!                            pixels; jpg uses white without one, webp keeps the transparency)
@@ -656,6 +657,13 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
     // Vector files (svg, vector pdf) use the scale for the parts that stay
     // pixels: 2 when it is not given.
     const raster_scale: f32 = @floatCast(scale orelse 2);
+    // "threads": fewer than --threads for this request (the desktop app's
+    // setting for the cores it may use).
+    var max_threads: usize = cfg.threads;
+    if (doc.get("threads")) |t| {
+        if (t.data != .number or !(t.data.number >= 1 and t.data.number <= 1024) or t.data.number != @floor(t.data.number)) return jsonError(req, .bad_request, "\"threads\" must be a whole number from 1 to 1024");
+        max_threads = @min(max_threads, @as(usize, @intFromFloat(t.data.number)));
+    }
     var compression: y.raster.Compression = .default;
     if (doc.get("compression")) |c| {
         const level = if (c.data == .string) std.meta.stringToEnum(y.raster.Compression, c.data.string) else null;
@@ -752,7 +760,7 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
         gpa.free(pages);
     }
     @memset(pages, null);
-    const n_jobs = @min(cfg.threads, @max(1, set.cards.len));
+    const n_jobs = @min(max_threads, @max(1, set.cards.len));
     const shown_scale: f64 = if (want_svg) raster_scale else scale orelse 1;
     std.debug.print("render #{d}: {d} files, set '{s}', {d} cards as {s} at {d}x on {d} thread(s)\n", .{
         req_n, files.data.object.len, set.name, set.cards.len, @tagName(format), shown_scale, n_jobs,
@@ -1133,7 +1141,7 @@ const stats_page = @embedFile("stats.html");
 fn capabilities(arena: Allocator, cfg: *const Config) ![]u8 {
     var aw: Io.Writer.Allocating = .init(arena);
     const w = &aw.writer;
-    try w.print("{{\"version\":\"{s}\",\"channel\":\"{s}\",\"format\":{d},\"render\":{},\"max_cards\":{d},\"max_body_mb\":{d},\"limits\":", .{ y.version, y.channel, y.format_version, cfg.render, cfg.max_cards, cfg.max_body_mb });
+    try w.print("{{\"version\":\"{s}\",\"channel\":\"{s}\",\"format\":{d},\"render\":{},\"max_cards\":{d},\"max_body_mb\":{d},\"threads\":{d},\"limits\":", .{ y.version, y.channel, y.format_version, cfg.render, cfg.max_cards, cfg.max_body_mb, cfg.threads });
     try y.limits.writeJson(w, y.limits.current);
     try w.writeAll(",\"telemetry\":");
     if (cfg.store == null) {

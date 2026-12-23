@@ -13,6 +13,10 @@ The core is built as `yoshida.wasm` (`zig build wasm`, target `wasm32-freestandi
 | `vfs_put(path_ptr, path_len, data_ptr, data_len)` | Put a file into the module's virtual file system             |
 | `vfs_remove(path_ptr, path_len)`                  | Remove a file                                                |
 | `vfs_clear()`                                     | Remove all files                                             |
+| `vfs_stub(path_ptr, path_len)`                    | Name a file without its content, see [Several instances](#several-instances) |
+| `vfs_fill(path_ptr, path_len, data_ptr, data_len)` | The content of a file named by `vfs_stub`                   |
+| `trim(limit)`                                     | Drop decoded images and filled stubs when together they take more than `limit` bytes; returns 1 when it did |
+| `request_input(ptr, len)`                         | Hand bytes from `alloc` to the next request, which frees them |
 | `request(ptr, len)`                               | Send a JSON request; returns 0 on success, non-zero on error |
 | `result_json_ptr()`, `result_json_len()`          | Read the JSON answer                                         |
 | `result_bin_ptr()`, `result_bin_len()`            | Read the binary answer (an image, an SVG or a PDF file)      |
@@ -81,7 +85,7 @@ In this mode `path` of `scope` and `eval` is a JSON Pointer into the component f
 | `now`     | none | UTC instant `YYYY-MM-DDTHH:MM:SSZ`: `render.now`. `render.date` and `render.time` are it shifted by the offset. Overrides `date`. An invalid value is ignored, so the render falls back to `date` at midnight |
 | `utc_offset` | project's | Hours from UTC, -14 to 14, replaces the project's `utc_offset`. Other values are ignored |
 | `preview` | `true`         | Missing or undecodable images become a placeholder and a warning                   |
-| `format`  | `"rgba"`       | `rgba` (raw 8-bit RGBA for a canvas), `png`, `png16` or `jpg` (a JPEG file, the same as [`yoshida render --jpg`](@/docs/command-line.md#jpeg-and-webp) writes, with the dpi) |
+| `format`  | `"rgba"`       | `rgba` (raw 8-bit RGBA for a canvas), `png`, `png16` or `jpg` (a JPEG file, the same as [`yoshida render --jpg`](@/docs/command-line.md#jpeg-and-webp) writes, with the dpi); `page` is a page for `pdf_page` of [another instance](#several-instances) |
 | `layout`  | `false`        | Also return the resolved bounds of every layer                                     |
 | `scale`   | `1`            | Bitmap pixels per canvas pixel. Below 1 a smaller preview render; above 1 a larger export. Each side of the bitmap must stay within 10000 pixels (else error 5001 and no image). Layout and expressions stay in canvas pixels |
 | `compression` | `"default"` | PNG deflate effort: `fast`, `default` or `smallest`. The pixels are the same      |
@@ -127,6 +131,17 @@ A [deck sheet](@/docs/command-line.md#sheets) is built one card per request: `{ 
 `sheet_finish` takes an optional `"format"`: `"png"` (the default), `"jpg"` (a JPEG file with `quality` and `background` as for `render`, the same as `--sheet --jpg` writes) or `"rgba"` (the raw 8-bit RGBA pixels, straight alpha, `width` x `height`). The module has no WebP encoder, which would make it much larger: the editor asks for `"rgba"` and makes a WebP sheet with the browser's encoder. Another format answers `{ "error": ... }`.
 
 `sheet_card` puts the card into the first free cell, counted left to right, top to bottom from 0. With `"slot": n` (0 to `cols x rows - 1`) it goes into cell `n` instead: that is how the back (a card of another set) or the reserved card of `last` goes into the last cell, `cols x rows - 1`. A slot that already holds a card is an error, and a card without a slot skips the cells that hold one, so no card is drawn over another. A `blank` last cell needs no request. The answer is `{ "cards", "filled", "full", "diagnostics" }`: `cards` counts the cards placed without a slot, `filled` the cells that hold a card, and `full` is true when every cell holds one (a card without a slot is then an error until `sheet_finish`). With a reserved last cell a sheet holds `cols x rows - 1` cards in order; the editor counts them and starts the next sheet itself (`core/sheetplan.zig` has the rules).
+
+### Several instances
+
+An instance runs on one thread. To draw an export on several, as the editor's render workers do (`web/src/lib/pool.ts`), give each instance the project and let them render cards; one instance puts the PDF or the sheet together. The files are the same, byte for byte, as from one instance.
+
+- **PDF pages as images**: `render` with `"format": "page"` (and `"crop_marks"` as for `pdf_page`; leave it out for a print layout) answers with the page as opaque bytes. Pass them with `request_input` to a `pdf_page` with `"prepared": true` and the same `set` and `card`. Vector pages share their glyphs, so they are drawn in order by one instance.
+- **Sheets**: pass the pixels of a `render` with `"format": "rgba"` with `request_input` to a `sheet_card` with `"prepared": true` and the `width`, `height` and `dpi` of that render.
+
+The diagnostics of the card are in the answer of its `render`.
+
+`vfs_stub` keeps large images out of instances that do not draw them: a `render` or `svg` that reads such a file lists it in `"missing_files"` (left out when there are none). Add the content with `vfs_fill`, which keeps the loaded project, and send the request again.
 
 ### `scope`
 

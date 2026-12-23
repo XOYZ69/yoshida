@@ -102,6 +102,20 @@
 //! project's utc_offset unless "utc_offset" is given). Without it, "date" is
 //! used at midnight. The page supplies the instant: this module has no clock.
 //!
+//! Splitting an export over several instances of this module (the editor's
+//! render workers, web/src/lib/pool.ts): render with "format":"page"
+//! ("crop_marks" as for pdf_page) answers with one PDF page prepared as
+//! `core/pdf.zig` `Page`, and pdf_page with "prepared":true adds the page
+//! that `request_input` hands it. sheet_card with "prepared":true,
+//! "width","height" and "dpi" places the RGBA pixels of a render given the
+//! same way. The files are the same, byte for byte, as when one instance
+//! draws every card.
+//!
+//! Files that are not here yet: `vfs_stub` names one without its content. A
+//! render or svg that reads it lists it in "missing_files" (the page adds it
+//! with `vfs_fill` and asks again), so an instance only holds the pictures
+//! it draws. `trim` drops the decoded pictures above a size.
+//!
 //! Each request leaves a JSON result and an optional binary result (pixels,
 //! a PNG or JPEG file, an SVG or a PDF) that the page reads through the
 //! result_* exports.
@@ -113,12 +127,99 @@ const gpa = std.heap.wasm_allocator;
 
 var fs: y.project.MemFs = .{ .gpa = std.heap.wasm_allocator };
 var assets: ?y.render.Assets = null;
+/// The files named by `vfs_stub`, and whether their content came
+/// (`vfs_fill`). Without it the file is in `fs` with no bytes, so it is listed.
+var stubs: std.StringArrayHashMapUnmanaged(bool) = .empty;
+/// The stubs without content that the current request read (keys of `stubs`).
+var wanted: std.StringArrayHashMapUnmanaged(void) = .empty;
+/// The bytes `request_input` gave for the next request.
+var input: []u8 = &.{};
 var result_json: std.ArrayList(u8) = .empty;
 var result_bin: []u8 = &.{};
 /// The PDF being built by pdf_begin / pdf_page / pdf_finish.
 var pdf_pages: ?y.pdf.Writer = null;
 /// The print layout of the PDF being built, when pdf_begin asked for one.
 var print_sheets: ?y.print.Sheets = null;
+
+/// The project's files as the core reads them: a stub without content reads
+/// as missing and is noted.
+fn files() y.project.Vfs {
+    const read = struct {
+        fn read(_: *anyopaque, path: []const u8) ?[]const u8 {
+            if (stubs.getEntry(path)) |e| if (!e.value_ptr.*) {
+                wanted.put(gpa, e.key_ptr.*, {}) catch {};
+                return null;
+            };
+            return fs.files.get(path);
+        }
+    }.read;
+    const inner = fs.vfs();
+    return .{ .ctx = inner.ctx, .readFn = read, .listFn = inner.listFn };
+}
+
+fn dropStub(path: []const u8) void {
+    if (stubs.fetchSwapRemove(path)) |kv| gpa.free(kv.key);
+}
+
+/// ,"missing_files":[...] with the stubs the request read; nothing without.
+fn writeMissingFiles(w: *std.Io.Writer) !void {
+    if (wanted.count() == 0) return;
+    try w.writeAll(",\"missing_files\":[");
+    for (wanted.keys(), 0..) |p, i| {
+        if (i > 0) try w.writeAll(",");
+        try y.json.writeString(w, p);
+    }
+    try w.writeAll("]");
+}
+
+/// A prepared page as bytes: eight little-endian f64 (w, h, dpi, bleed,
+/// margin, scale, length of the colours, length of the alpha or -1), then
+/// the two compressed streams.
+fn packPage(pg: *const y.pdf.Page) ![]u8 {
+    const alpha: []const u8 = pg.alpha orelse &.{};
+    const out = try gpa.alloc(u8, 64 + pg.rgb.len + alpha.len);
+    const head = [8]f64{
+        @floatFromInt(pg.w),       @floatFromInt(pg.h),
+        pg.dpi,                    pg.bleed,
+        pg.margin,                 pg.scale,
+        @floatFromInt(pg.rgb.len), if (pg.alpha == null) -1 else @floatFromInt(alpha.len),
+    };
+    for (head, 0..) |v, i| std.mem.writeInt(u64, out[i * 8 ..][0..8], @bitCast(v), .little);
+    @memcpy(out[64..][0..pg.rgb.len], pg.rgb);
+    @memcpy(out[64 + pg.rgb.len ..], alpha);
+    return out;
+}
+
+/// The page `packPage` wrote, pointing into `bytes`; null when it is not one.
+fn unpackPage(bytes: []u8) ?y.pdf.Page {
+    if (bytes.len < 64) return null;
+    var head: [8]f64 = undefined;
+    for (&head, 0..) |*v, i| v.* = @bitCast(std.mem.readInt(u64, bytes[i * 8 ..][0..8], .little));
+    const rest: f64 = @floatFromInt(bytes.len - 64);
+    if (!(head[0] >= 1 and head[1] >= 1 and head[0] <= 100000 and head[1] <= 100000)) return null;
+    if (!(head[6] >= 0 and head[7] >= -1 and head[6] + @max(0, head[7]) == rest)) return null;
+    const rgb_len: usize = @intFromFloat(head[6]);
+    return .{
+        .w = @intFromFloat(head[0]),
+        .h = @intFromFloat(head[1]),
+        .dpi = head[2],
+        .bleed = head[3],
+        .margin = head[4],
+        .scale = head[5],
+        .rgb = bytes[64..][0..rgb_len],
+        .alpha = if (head[7] < 0) null else bytes[64 + rgb_len ..],
+    };
+}
+
+fn numberOf(req: *const y.json.Node, key: []const u8) f64 {
+    const v = req.get(key) orelse return 0;
+    return if (v.data == .number) v.data.number else 0;
+}
+
+/// True when the request has "prepared": true: its card is in `input`.
+fn isPrepared(req: *const y.json.Node) bool {
+    return if (req.get("prepared")) |p| (p.data == .bool and p.data.bool) else false;
+}
 
 fn printReset() void {
     if (print_sheets) |*s| s.deinit();
@@ -229,7 +330,7 @@ fn loadProject(diags: *y.diag.List) !y.project.Project {
         errdefer l.arena.deinit();
         const a = l.arena.allocator();
         l.diags = y.diag.List.init(a);
-        l.project = try y.project.load(a, fs.vfs(), &l.diags);
+        l.project = try y.project.load(a, files(), &l.diags);
         loaded = l;
     }
     try diags.items.appendSlice(diags.arena, loaded.?.diags.items.items);
@@ -248,7 +349,7 @@ fn translatedProject(code: []const u8, diags: *y.diag.List, hints: bool) !y.proj
     const known = if (l.project.languages) |ls| ls.has(code) else false;
     if (!known) {
         var ld = y.diag.List.init(diags.arena);
-        const p = try y.lang.apply(diags.arena, &ld, fs.vfs(), &l.project, try diags.arena.dupe(u8, code), .{ .hints = true });
+        const p = try y.lang.apply(diags.arena, &ld, files(), &l.project, try diags.arena.dupe(u8, code), .{ .hints = true });
         for (ld.items.items) |d| if (hints or d.code != 1124) try diags.items.append(diags.arena, d);
         return p;
     }
@@ -257,7 +358,7 @@ fn translatedProject(code: []const u8, diags: *y.diag.List, hints: bool) !y.proj
         // The code outlives this request: it is the sets' `lang`.
         const kept = try a.dupe(u8, code);
         var ld = y.diag.List.init(a);
-        const p = try y.lang.apply(a, &ld, fs.vfs(), &l.project, kept, .{ .hints = true });
+        const p = try y.lang.apply(a, &ld, files(), &l.project, kept, .{ .hints = true });
         try l.langs.put(a, kept, .{ .project = p, .diags = ld.items.items });
     }
     const t = l.langs.get(code).?;
@@ -266,7 +367,7 @@ fn translatedProject(code: []const u8, diags: *y.diag.List, hints: bool) !y.proj
 }
 
 fn getAssets() *y.render.Assets {
-    if (assets == null) assets = y.render.Assets.init(gpa, fs.vfs());
+    if (assets == null) assets = y.render.Assets.init(gpa, files());
     return &assets.?;
 }
 
@@ -282,20 +383,81 @@ export fn free(ptr: [*]u8, len: usize) void {
 export fn vfs_put(path_ptr: [*]const u8, path_len: usize, data_ptr: [*]const u8, data_len: usize) i32 {
     const path = path_ptr[0..path_len];
     dropProject();
+    dropStub(path);
     fs.put(path, data_ptr[0..data_len]) catch return -1;
     if (assets) |*a| a.invalidate(path);
     return 0;
 }
 
+/// Names a file (a picture) without its content: see `vfs_fill`.
+export fn vfs_stub(path_ptr: [*]const u8, path_len: usize) i32 {
+    const path = path_ptr[0..path_len];
+    dropProject();
+    dropStub(path);
+    fs.put(path, &.{}) catch return -1;
+    const key = gpa.dupe(u8, path) catch return -1;
+    stubs.put(gpa, key, false) catch {
+        gpa.free(key);
+        return -1;
+    };
+    if (assets) |*a| a.invalidate(path);
+    return 0;
+}
+
+/// The content of a file named by `vfs_stub`. The loaded project stays: it
+/// was the same file all along.
+export fn vfs_fill(path_ptr: [*]const u8, path_len: usize, data_ptr: [*]const u8, data_len: usize) i32 {
+    const path = path_ptr[0..path_len];
+    const filled = stubs.getPtr(path) orelse return -1;
+    fs.put(path, data_ptr[0..data_len]) catch return -1;
+    filled.* = true;
+    if (assets) |*a| a.invalidate(path);
+    return 0;
+}
+
+/// Drops the decoded pictures, and the content of the stubs, when together
+/// they take more than `limit` bytes; they are read again when needed.
+/// Returns 1 when it did.
+export fn trim(limit: usize) i32 {
+    const a = if (assets) |*a| a else return 0;
+    var bytes: usize = 0;
+    var it = a.images.valueIterator();
+    while (it.next()) |e| if (e.* == .ok) {
+        var img: ?*y.raster.Image = e.ok;
+        while (img) |i| : (img = i.half) bytes +|= i.px.len * 2;
+    };
+    for (stubs.keys(), stubs.values()) |k, filled| if (filled) {
+        if (fs.files.get(k)) |d| bytes +|= d.len;
+    };
+    if (bytes <= limit) return 0;
+    a.deinit();
+    assets = null;
+    for (stubs.keys(), stubs.values()) |k, *filled| if (filled.*) {
+        fs.put(k, &.{}) catch continue;
+        filled.* = false;
+    };
+    return 1;
+}
+
+/// Hands the next request `len` bytes at `ptr`, from `alloc`; they are freed
+/// after it.
+export fn request_input(ptr: [*]u8, len: usize) void {
+    if (input.len > 0) gpa.free(input);
+    input = ptr[0..@max(len, 1)];
+}
+
 export fn vfs_remove(path_ptr: [*]const u8, path_len: usize) void {
     const path = path_ptr[0..path_len];
     dropProject();
+    dropStub(path);
     fs.remove(path);
     if (assets) |*a| a.invalidate(path);
 }
 
 export fn vfs_clear() void {
     dropProject();
+    for (stubs.keys()) |k| gpa.free(k);
+    stubs.clearRetainingCapacity();
     fs.clear();
     if (assets) |*a| {
         a.deinit();
@@ -325,6 +487,11 @@ export fn request(ptr: [*]const u8, len: usize) i32 {
     result_json.clearRetainingCapacity();
     if (result_bin.len > 0) gpa.free(result_bin);
     result_bin = &.{};
+    wanted.clearRetainingCapacity();
+    defer if (input.len > 0) {
+        gpa.free(input);
+        input = &.{};
+    };
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
     return handle(arena_state.allocator(), ptr[0..len]) catch -1;
@@ -416,7 +583,7 @@ fn resolveSet(arena: std.mem.Allocator, req: *const y.json.Node, proj: *const y.
         opts.values = cp.get("values");
     };
     const path = name[y.project.component_prefix.len..];
-    var set = (try y.project.componentSet(arena, fs.vfs(), diags, path, opts)) orelse return null;
+    var set = (try y.project.componentSet(arena, files(), diags, path, opts)) orelse return null;
     set.utc_offset = proj.utc_offset;
     // `lang` works in a component on its own; its texts stay as written.
     if (proj.sets.len > 0) set.lang = proj.sets[0].lang else if (proj.languages) |l| {
@@ -452,7 +619,7 @@ fn stringsOp(arena: std.mem.Allocator, w: *std.Io.Writer, proj: *const y.project
     if (code) |c| if (base.languages) |l| if (!std.mem.eql(u8, c, l.source) and l.has(c)) {
         var scratch = y.diag.List.init(arena);
         var missing = false;
-        strings = try y.lang.loadStrings(arena, &scratch, fs.vfs(), c, &missing);
+        strings = try y.lang.loadStrings(arena, &scratch, files(), c, &missing);
     };
     _ = proj;
     try w.writeAll("{\"languages\":");
@@ -647,7 +814,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
         // Without "lang": the problems of every strings file (as
         // `lang.checkAll`, but with the translated projects kept).
         if (req_lang == null) if (proj.languages) |l| for (l.targets) |code| {
-            if (fs.vfs().read(try y.lang.stringsPath(arena, code)) == null) continue;
+            if (files().read(try y.lang.stringsPath(arena, code)) == null) continue;
             _ = try translatedProject(code, &diags, false);
         };
         try y.outname.check(arena, &diags, &proj);
@@ -656,7 +823,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
         try w.writeAll(",\"project\":");
         try y.api.writeProject(w, &proj);
         try w.writeAll(",\"components\":");
-        try y.api.writeComponents(w, try y.project.components(arena, fs.vfs()));
+        try y.api.writeComponents(w, try y.project.components(arena, files()));
         try w.writeAll("}");
         return 0;
     }
@@ -712,6 +879,16 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
                 bleed = bmp.bleed;
                 if (std.mem.eql(u8, format, "png") or std.mem.eql(u8, format, "png16")) {
                     result_bin = try y.raster.encodePngLevel(gpa, &bmp, std.mem.eql(u8, format, "png16"), compression);
+                } else if (std.mem.eql(u8, format, "page")) {
+                    // One page of an image PDF, for pdf_page of another instance.
+                    if (if (req.get("crop_marks")) |p| (p.data == .bool and p.data.bool) else false) {
+                        const marked = try y.raster.withCropMarks(gpa, &bmp);
+                        bmp.deinit(gpa);
+                        bmp = marked;
+                    }
+                    var page = try y.pdf.Page.init(gpa, &bmp);
+                    defer page.deinit(gpa);
+                    result_bin = try packPage(&page);
                 } else if (jpg) {
                     result_bin = y.raster.encodeJpeg(gpa, &bmp, lossy) catch |e| switch (e) {
                         error.OutOfMemory => return error.OutOfMemory,
@@ -732,6 +909,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
         try diags.writeJson(w);
         try w.writeAll(",\"missing_urls\":");
         try y.api.writeMissingUrls(w, a);
+        try writeMissingFiles(w);
         if (want_layout) {
             try w.writeAll(",\"layout\":");
             try y.api.writeOutline(w, outline.items.items);
@@ -785,6 +963,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
         try diags.writeJson(w);
         try w.writeAll(",\"missing_urls\":");
         try y.api.writeMissingUrls(w, a);
+        try writeMissingFiles(w);
         try w.writeAll("}");
         return 0;
     }
@@ -906,9 +1085,14 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
             try w.writeAll("{\"error\":\"unknown set\"}");
             return 1;
         };
+        const page: ?y.pdf.Page = if (!isPrepared(&req)) null else unpackPage(input) orelse {
+            try w.writeAll("{\"error\":\"no prepared page\"}");
+            return 1;
+        };
         if (print_sheets) |*sheets| {
             var fits = true;
-            if (set.ok) if (try printCard(pdf, set, card_index, date, clock, &req, &diags)) |card| {
+            const placed = if (page) |*pg| try pdf.preparedCard(pg) else if (set.ok) try printCard(pdf, set, card_index, date, clock, &req, &diags) else null;
+            if (placed) |card| {
                 fits = sheets.add(card) catch |e| switch (e) {
                     error.CardTooLarge => {
                         try w.print("{{\"error\":\"the card ({d:.1} x {d:.1} mm) does not fit on the page inside the margins\"}}", .{ card.w / y.print.mm, card.h / y.print.mm });
@@ -916,13 +1100,15 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
                     },
                     else => |other| return other,
                 };
-            };
+            }
             try w.print("{{\"pages\":{d},\"cards\":{d},\"fits\":{},\"diagnostics\":", .{ pdf.pages.items.len, sheets.count, fits });
             try diags.writeJson(w);
             try w.writeAll("}");
             return 0;
         }
-        if (set.ok and wantsVector(&req)) {
+        if (page) |*pg| {
+            try pdf.addPrepared(pg);
+        } else if (set.ok and wantsVector(&req)) {
             _ = try addVectorPage(pdf, getAssets(), set, card_index, date, clock, marks, rasterScale(&req), &diags);
         } else if (set.ok) if (try y.render.renderCard(gpa, getAssets(), set, card_index, .{ .date = date, .now = clock.now, .utc_offset = clock.utc_offset, .scale = scaleOf(&req) }, &diags)) |bmp_const| {
             var bmp = bmp_const;
@@ -1007,23 +1193,43 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
             try w.writeAll("{\"error\":\"the sheet is full: sheet_finish first\"}");
             return 1;
         };
-        if (set.ok) if (try y.render.renderCard(gpa, getAssets(), set, card_index, .{ .date = date, .now = clock.now, .utc_offset = clock.utc_offset, .scale = scaleOf(&req) }, &diags)) |bmp_const| {
-            var bmp = bmp_const;
-            defer bmp.deinit(gpa);
+        // The card as RGBA pixels drawn by another instance, or drawn here.
+        const prepared = isPrepared(&req);
+        var card_size: [2]u32 = .{ 0, 0 };
+        var card_dpi: f64 = 0;
+        var drawn: ?y.raster.Bitmap = null;
+        defer if (drawn) |*b| b.deinit(gpa);
+        if (prepared) {
+            const pw = numberOf(&req, "width");
+            const ph = numberOf(&req, "height");
+            if (!(pw >= 1 and ph >= 1 and pw <= 100000 and ph <= 100000) or pw * ph * 4 != @as(f64, @floatFromInt(input.len))) {
+                try w.writeAll("{\"error\":\"no prepared card\"}");
+                return 1;
+            }
+            card_size = .{ @intFromFloat(pw), @intFromFloat(ph) };
+            card_dpi = numberOf(&req, "dpi");
+        } else if (set.ok) {
+            drawn = try y.render.renderCard(gpa, getAssets(), set, card_index, .{ .date = date, .now = clock.now, .utc_offset = clock.utc_offset, .scale = scaleOf(&req) }, &diags);
+            if (drawn) |b| {
+                card_size = .{ b.w, b.h };
+                card_dpi = b.dpi;
+            }
+        }
+        if (prepared or drawn != null) {
             if (sheet_now == null) {
-                sheet_now = y.raster.Sheet.init(gpa, grid[0], grid[1], bmp.w, bmp.h) catch |e| switch (e) {
+                sheet_now = y.raster.Sheet.init(gpa, grid[0], grid[1], card_size[0], card_size[1]) catch |e| switch (e) {
                     error.OutOfMemory => return error.OutOfMemory,
                     error.TooLarge => {
-                        try w.print("{{\"error\":\"a {d}x{d} sheet of {d} x {d} cards is above the limit of {d} pixels per side\"}}", .{ grid[0], grid[1], bmp.w, bmp.h, y.raster.Sheet.max_side });
+                        try w.print("{{\"error\":\"a {d}x{d} sheet of {d} x {d} cards is above the limit of {d} pixels per side\"}}", .{ grid[0], grid[1], card_size[0], card_size[1], y.raster.Sheet.max_side });
                         return 1;
                     },
                 };
-                sheet_now.?.dpi = bmp.dpi;
+                sheet_now.?.dpi = card_dpi;
             }
-            sheet_now.?.put(cell, &bmp);
+            if (drawn) |*b| sheet_now.?.put(cell, b) else sheet_now.?.putRgba8(cell, input, card_size[0], card_size[1]);
             sheet_used.set(cell);
             if (slot == null) sheet_cards += 1;
-        };
+        }
         const filled = sheet_used.count();
         try w.print("{{\"cards\":{d},\"filled\":{d},\"full\":{},\"diagnostics\":", .{ sheet_cards, filled, filled >= capacity });
         try diags.writeJson(w);
