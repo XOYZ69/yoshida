@@ -180,6 +180,16 @@
 		]
 	},
 	{
+		"name": "editor-translate-grid",
+		"section": "stages",
+		"page": "translation.md",
+		"alt": "The Translate stage with the preview as a grid: the card in English, German, French and Spanish",
+		"images": [
+			"editor-translate-grid-light.png",
+			"editor-translate-grid-dark.png"
+		]
+	},
+	{
 		"name": "editor-review",
 		"section": "stages",
 		"page": "qa-review.md",
@@ -187,6 +197,16 @@
 		"images": [
 			"editor-review-light.png",
 			"editor-review-dark.png"
+		]
+	},
+	{
+		"name": "editor-settings",
+		"section": "stages",
+		"page": "builder-project.md",
+		"alt": "The settings window on its User tab: theme, saturation, layer colours, set lists and quick export buttons",
+		"images": [
+			"editor-settings-light.png",
+			"editor-settings-dark.png"
 		]
 	},
 	{

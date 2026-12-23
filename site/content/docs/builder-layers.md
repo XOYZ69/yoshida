@@ -7,7 +7,7 @@ The **Layers** tab lists the design's layers **topmost first**, as a tree.
 
 ## The tree
 
-- **Groups** fold open and closed (▸ / ▾) and show how many layers they hold.
+- **Groups** fold open and closed (▸ / ▾) and show how many layers they hold; the buttons above the tree fold or unfold all of them.
 - **Dividers** (`"type": "divider"`) show as titled lines that organise the list and are never drawn. See [Layer: divider](@/docs/layer-divider.md).
 - **Components** are groups whose layers come from a shared component file. They have their own icon and colour (groups are blue), show the component's name, and fold like groups. The layers inside have a coloured rail: they are shared with every design that includes the component. See [Components](#components).
 - The **eye** sets `visible`. The **lock** stops canvas clicks (editor only).

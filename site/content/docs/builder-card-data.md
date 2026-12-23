@@ -18,7 +18,7 @@ The **Card data** tab of the Design stage edits the cards of the design's set, i
 
 ## The card form
 
-Below the list is the form for the selected card, built from the params and shown in sections by param group.
+Below the list is the form for the selected card, built from the params and shown in sections by param group, which fold (also all at once).
 
 - A param's note shows as ⓘ next to its name, and under the field while it is being edited.
 - Color params open the color picker, enums a dropdown, image params the image picker (choose an existing file or upload one).

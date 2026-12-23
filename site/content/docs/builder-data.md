@@ -3,12 +3,18 @@ title = "Builder: Data stage"
 description = "All cards of a set in a grid or one at a time, with filtering, range editing and import from a spreadsheet."
 +++
 
-The **Data** stage (key <kbd>3</kbd>) is for working on the cards themselves. The list on the left picks the set; the middle shows its cards; on the right is the current card, rendered, with its [review](@/docs/qa-review.md) controls (the picture button in the toolbar hides it). The current card is the same as in the other stages.
+The **Data** stage (key <kbd>3</kbd>) is for working on the cards themselves. The list on the left picks the set, with its number of cards; the middle shows its cards; on the right is the current card, rendered, with its [review](@/docs/qa-review.md) controls (the picture button in the toolbar hides it). The current card is the same as in the other stages.
 
 Every change is written into the set's card file, JSON or CSV, as an undo step (<kbd>Ctrl</kbd>+<kbd>Z</kbd>). A CSV file keeps its byte order mark, line endings and extra columns, rows that cannot be read stay as written, and keys that no param reads are shown read-only and kept. A set without a card file offers **Create card file**.
 
 <img class="only-light" src="../images/editor-data-light.png" alt="The Data stage: the cards of a set in a grid, with the current card and its review beside it" width="1500" height="950">
 <img class="only-dark" src="../images/editor-data-dark.png" alt="The Data stage: the cards of a set in a grid, with the current card and its review beside it" width="1500" height="950">
+
+## Set list
+
+With more than one group (a set's `group` in the [manifest](@/docs/project-layout-and-manifest.md), by default its design), the sets are listed under group headings. A click on a heading folds it, and the buttons above the list fold or unfold all of them; a folded group shows how many sets it has and still lists the picked set. The folds are remembered per project and shared with [Translate](@/docs/translation.md#in-the-editor) and [Review](@/docs/qa-review.md), which use the same list.
+
+A set is called by its `title`, else its name (give titles in the [project settings](@/docs/builder-project.md#settings), or choose names or design files under **User** there). Hover a set for its title, name, design file and card file.
 
 ## Grid
 

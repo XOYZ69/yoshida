@@ -14,8 +14,9 @@ The **Review** tab in the top bar (key <kbd>5</kbd>) shows every card of every s
 
 - **Status** on the left filters the cards: all, still to review, unreviewed, changed since approval, needs changes, approved. Each line counts the cards it would show.
 - **Problems** keeps the cards with errors, or with errors or warnings: from the project check, the cards' own thumbnails and, after **Check cards**, every card of the sets shown (text that does not fit, missing images).
-- **Sets** shows one set, or all of them (with a filter when there are many).
-- **Grid**, **Large** and **Diff** at the top switch between the thumbnails, the current card large, and its before and after. **S**, **M**, **L** and **XL** set the thumbnail size. Each card is rendered once and scaled to the size; only XL draws the cards on screen again, sharper. While thumbnails are missing, the bar beside the sizes counts them.
+- **Sets** shows one set, or all of them (with a filter when there are many, which matches names and titles). Groups fold as in the [Data stage](@/docs/builder-data.md#set-list).
+- **Grid**, **Large** and **Diff** at the top switch between the thumbnails, the current card large, and its before and after.
+- **S**, **M**, **L** and **XL** set the thumbnail size (the proxy size). Each card is rendered once and scaled, so changing the size renders nothing again; XL, about 2.3 times L, then draws the cards on screen once more where scaling up would blur them. While proxies are missing, the bar beside the sizes says **rendered N of M proxies**, counting the cards in and near view, not the whole project.
 
 Click a thumbnail to make it the current card (the same card as in Design and Data); the panel on the right shows it with the review controls and **Open in Data** / **Open in Design**. Thumbnails are drawn one at a time, only for the cards on screen and only while the editor is otherwise idle, so a project with thousands of cards stays quick.
 
@@ -89,7 +90,7 @@ Pins are placed on the card in Design.
 
 ## Your name
 
-In the [settings](@/docs/builder-project.md#settings), under **User**, you can set **Your name**: a username is enough, it is optional, and it is kept in this browser only. When set, it is written next to the marks and comments you add, with the date. It is a label in a file that anyone can edit, not a login.
+In the [settings window](@/docs/builder-project.md#the-settings-window), under **User**, you can set **Your name**: a username is enough, it is optional, and it is kept in this browser only. When set, it is written next to the marks and comments you add, with the date. It is a label in a file that anyone can edit, not a login.
 
 ## What counts as a change
 

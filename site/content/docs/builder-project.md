@@ -10,7 +10,7 @@ The **Project** stage (key <kbd>1</kbd>) looks at the project as a whole. It has
 <img class="only-light" src="../images/editor-project-light.png" alt="The Project stage: every design and set with card counts, review progress and checks" width="1500" height="950">
 <img class="only-dark" src="../images/editor-project-dark.png" alt="The Project stage: every design and set with card counts, review progress and checks" width="1500" height="950">
 
-Every design with its sets, grouped and foldable. Per set it shows:
+Every design with its sets, grouped and foldable (all at once with the buttons in the column header). Per set it shows:
 
 | Column | What it counts |
 | --- | --- |
@@ -33,11 +33,25 @@ Files and bytes by kind, the number of designs, sets, cards, params, layers (as 
 
 ## Settings
 
-Every field of [`yoshida.json`](@/docs/project-layout-and-manifest.md): **Name**, **Note**, **UTC offset**, **Find sets** (`discover`), and the sets, which can be added, removed, moved and renamed. A set has its title (a name for people; the name stays the identifier), design, card file and group; unfolding it shows the canvas overrides, the param defaults (with fields typed by the design's params), the [sheet and back](@/docs/project-layout-and-manifest.md#sheets-and-backs). Sets that are found by their file names are listed below and can be added to the file.
+Every field of [`yoshida.json`](@/docs/project-layout-and-manifest.md): **Name**, **Note**, **UTC offset**, **Find sets** (`discover`), and the sets, which can be added, removed, moved and renamed. A set has its title (a name for people; the name stays the identifier), design, card file and group; unfolding it (or all of them with **Expand all**) shows the canvas overrides, the param defaults (with fields typed by the design's params), the [sheet and back](@/docs/project-layout-and-manifest.md#sheets-and-backs). **Use this browser's** under the UTC offset fills in the offset of where you are. Sets that are found by their file names are listed below and can be added to the file.
 
-<kbd>Ctrl</kbd>+<kbd>,</kbd> or the button at the end of the top bar opens the settings window from any stage. Its **Project** tab has these same fields. Its **User** tab is yours, kept in this browser for every project: the theme, the saturation and palette of the layer colours (two are safe for colour blindness), what set lists show (title, name or design file), which quick export buttons the top bar has, your name for reviews, and **Reset layout**.
+### The settings window
 
-The edge between two panels, and the corner of a window, can be dragged or moved with the arrow keys; a double-click gives the first size back. The sizes are remembered in this browser.
+<kbd>Ctrl</kbd>+<kbd>,</kbd> or the button at the end of the top bar opens it from any stage (also **User settings** and **Project settings** in the jump palette, and **Project settings…** in the project menu); <kbd>Esc</kbd> closes it. Its categories fold.
+
+<img class="only-light" src="../images/editor-settings-light.png" alt="The settings window on its User tab: theme, saturation, layer colours, set lists and quick export buttons" width="754" height="794">
+<img class="only-dark" src="../images/editor-settings-dark.png" alt="The settings window on its User tab: theme, saturation, layer colours, set lists and quick export buttons" width="754" height="794">
+
+The **Project** tab has the same fields as this section. The **User** tab is yours, kept in this browser for every project:
+
+| Category | Settings |
+| --- | --- |
+| **Appearance** | **Theme**: system, light or dark (the same as the theme button). **Saturation**: low, medium or full, for the accent, layer, file and code colours; error, warning and review colours stay. **Layer colours**: the palette of the colour tags and components: Standard, two colour-blind safe ones (Okabe-Ito and Tol's muted scheme) or Dark to light. The design file keeps the tag's name whatever it looks like |
+| **Set lists** | What lists, pickers and search call a set: its **Title** (the name when it has none), its **Name** or its **Design file** |
+| **Top bar** | Which quick export buttons show: **PNG**, **ZIP**, **PDF**, **Export…**, or none |
+| **Review** | [Your name](@/docs/qa-review.md#your-name) |
+| **Panels and windows** | **Reset layout** |
+| **Privacy** | **Privacy and usage statistics…** |
 
 Each change is one undo step and keys the editor does not know stay as written. A `yoshida.json` that cannot be read as a JSON object, or that a rewrite would change, is shown read-only with **Open in JSON**.
 

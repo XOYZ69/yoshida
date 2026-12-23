@@ -7,6 +7,8 @@ The right panel shows every field of the selected layer.
 
 ## One layer selected
 
+Each section folds with the arrow at its heading, or all of them with **collapse all**; the folds are remembered and apply to every layer. The errors of a folded section's fields are hidden with them, and stay listed in the [problems panel](@/docs/builder-problems.md).
+
 Fields are grouped as:
 
 1. **Layer**: id, type, note, visible, opacity, `clip_to`, anchor and so on.

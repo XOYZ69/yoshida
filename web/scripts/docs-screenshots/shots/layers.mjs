@@ -4,7 +4,7 @@
 /** Switches the poker project to the court-card design and previews the Queen of spades. */
 async function courtQueen(h) {
 	await h.p.locator('button[aria-label="Design file"]').click();
-	await h.p.locator('[role=option]:has-text("Court cards")').click();
+	await h.p.locator('[role=option]:has-text("courts")').click();
 	await h.rendered();
 	await h.p.locator('button[title="Next card"]').click();
 	await h.rendered();

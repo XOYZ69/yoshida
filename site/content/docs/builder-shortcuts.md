@@ -16,6 +16,8 @@ On macOS use <kbd>Cmd</kbd> where the tables say <kbd>Ctrl</kbd>. Single-key sho
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Undo |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd> | Redo |
 | <kbd>F1</kbd> | The function reference |
+| Arrow keys on a focused panel edge or window corner | Resize (<kbd>Shift</kbd>: bigger steps; on an edge <kbd>Home</kbd> / <kbd>End</kbd>: smallest, largest); <kbd>Enter</kbd> or a double-click: the first size |
+| <kbd>Esc</kbd> | Close the window in front, one at a time |
 
 ## Design stage
 

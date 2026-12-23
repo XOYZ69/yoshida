@@ -20,6 +20,33 @@ async function thumbs(p, root) {
 	await p.waitForTimeout(1500);
 }
 
+/** Sets up German on the Translate stage and pastes a few translations. */
+async function translated(h) {
+	const p = h.p;
+	await stage(h, "translate");
+	await p.fill("[data-testid=setup-source]", "en");
+	await p.fill("[data-testid=setup-target]", "de");
+	await p.click("[data-testid=setup-languages]");
+	await p.locator("[data-testid=strings-row]").first().waitFor();
+	await h.ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
+	await paste(p, [
+		"Gießerei",
+		"2 {icon:steel}-Symbole",
+		"<b>Aktion:</b> gib 1 {icon:energy} aus und erhalte 2 {icon:steel}. Wenn du ein Gebäude spielst, erhalte 1 {icon:gold}.",
+		"Fusionsreaktor",
+		"Erhöhe deine {icon:energy}-Produktion um <b>3</b>. Ziehe 1 {icon:card}.",
+		"Nachtmarkt",
+	]);
+}
+
+/** Pastes translations into the language shown, by the numbers of its missing texts. */
+async function paste(p, texts) {
+	await p.click("[data-testid=copy-missing]");
+	await p.click("[data-testid=paste-translations]");
+	await p.locator("[data-testid=transfer-text]").fill(texts.map((t, i) => `${i + 1}. ${t}`).join("\n"));
+	await p.click("[data-testid=transfer-apply]");
+}
+
 export const shots = [
 	{
 		name: "editor-project",
@@ -40,7 +67,7 @@ export const shots = [
 		project: "forge",
 		async run(h) {
 			await stage(h, "data");
-			await h.p.locator("[data-testid=data-sets] button").first().click();
+			await h.p.locator("[data-testid=data-sets] button.row").first().click();
 			await h.p.waitForTimeout(1500);
 		},
 	},
@@ -63,29 +90,34 @@ export const shots = [
 		alt: "The Translate stage: each text beside its German string, and the card in both languages",
 		project: "forge",
 		async run(h) {
+			await translated(h);
+			await h.p.locator("[data-testid=strings-row]").first().click();
+			await h.p.waitForTimeout(2500);
+		},
+	},
+	{
+		name: "editor-translate-grid",
+		page: "translation.md",
+		alt: "The Translate stage with the preview as a grid: the card in English, German, French and Spanish",
+		project: "forge",
+		async run(h) {
 			const p = h.p;
-			await stage(h, "translate");
-			await p.fill("[data-testid=setup-source]", "en");
-			await p.fill("[data-testid=setup-target]", "de");
-			await p.click("[data-testid=setup-languages]");
-			const rows = p.locator("[data-testid=strings-row]");
-			await rows.first().waitFor();
-			// Paste back a few translations by their numbers.
-			await h.ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
-			await p.click("[data-testid=copy-missing]");
-			await p.click("[data-testid=paste-translations]");
-			const german = [
-				"Gießerei",
-				"2 {icon:steel}-Symbole",
-				"<b>Aktion:</b> gib 1 {icon:energy} aus und erhalte 2 {icon:steel}. Wenn du ein Gebäude spielst, erhalte 1 {icon:gold}.",
-				"Fusionsreaktor",
-				"Erhöhe deine {icon:energy}-Produktion um <b>3</b>. Ziehe 1 {icon:card}.",
-				"Nachtmarkt",
-			];
-			await p.locator("[data-testid=transfer-text]").fill(german.map((t, i) => `${i + 1}. ${t}`).join("\n"));
-			await p.click("[data-testid=transfer-apply]");
-			await rows.first().click();
-			await p.waitForTimeout(2500);
+			await translated(h);
+			const add = p.locator("[data-testid=language-add]");
+			for (const [code, texts] of [
+				["fr", ["Fonderie", "2 symboles {icon:steel}", "<b>Action :</b> dépensez 1 {icon:energy} pour gagner 2 {icon:steel}. Quand vous jouez un bâtiment, gagnez 1 {icon:gold}."]],
+				["es", ["Fundición", "2 símbolos {icon:steel}", "<b>Acción:</b> gasta 1 {icon:energy} para ganar 2 {icon:steel}. Cuando juegues un edificio, gana 1 {icon:gold}."]],
+			]) {
+				await add.fill(code);
+				await add.press("Enter");
+				await p.click(`[data-testid=language-${code}]`);
+				await p.waitForTimeout(400);
+				await paste(p, texts);
+			}
+			await p.click("[data-testid=language-de]");
+			await p.locator("[data-testid=strings-row]").first().click();
+			await p.click("[data-testid=preview-layout-grid]");
+			await p.waitForTimeout(3500);
 		},
 	},
 	{
@@ -107,6 +139,21 @@ export const shots = [
 			await p.evaluate(() => document.activeElement?.blur());
 			await thumbs(p, "[data-testid=stage-review]");
 			await p.waitForTimeout(2000);
+		},
+	},
+	{
+		name: "editor-settings",
+		page: "builder-project.md",
+		alt: "The settings window on its User tab: theme, saturation, layer colours, set lists and quick export buttons",
+		async run(h) {
+			await h.p.keyboard.press("Control+,");
+			const win = h.p.locator("[data-testid=settings-window]");
+			await win.waitFor();
+			// Tall enough for every category.
+			const grip = h.p.getByRole("button", { name: "Resize the window" });
+			for (let i = 0; i < 5; i++) await grip.press("Shift+ArrowDown");
+			await h.p.evaluate(() => document.activeElement?.blur());
+			return h.clipOf(h.p.locator("[role=dialog]").filter({ has: win }), 16);
 		},
 	},
 	{
