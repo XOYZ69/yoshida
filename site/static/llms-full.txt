@@ -96,7 +96,8 @@ lang    --lang CODE draws the cards in that language of the project's
         "languages": the strings of lang/CODE.strings.json replace the
         source texts, and render writes into <out>/CODE/. check --lang
         also gives a hint for every text without a string; check
-        without --lang checks every strings file.
+        without --lang checks every strings file and evaluates the
+        cards in each of those languages too.
 fmt     rewrites JSON files in the canonical layout; --check only lists
         the files that are not formatted (exit status 1 if any).
         check and fmt take several projects (or files) in one run.

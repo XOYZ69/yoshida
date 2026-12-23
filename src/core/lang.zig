@@ -676,15 +676,22 @@ fn reportUnused(arena: Allocator, diags: *diag.List, s: *const Strings, proj: *c
     };
 }
 
-/// Checks the strings file of every target language without drawing
-/// anything (`yoshida check` without `--lang`): its shape, the templates
-/// of design strings and strings that match no text. No hints.
-pub fn checkAll(arena: Allocator, diags: *diag.List, vfs: project.Vfs, proj: *const project.Project) Allocator.Error!void {
-    const langs = proj.languages orelse return;
+/// The project in one target language, as `checkAll` gives it.
+pub const Translation = struct { code: []const u8, project: project.Project };
+
+/// Checks the strings file of every target language that has one
+/// (`yoshida check` without `--lang`): its shape, the templates of design
+/// strings and strings that match no text. No hints. Gives the project
+/// in each of those languages, for the caller to evaluate its cards: what
+/// goes wrong only while a card is drawn shows up there.
+pub fn checkAll(arena: Allocator, diags: *diag.List, vfs: project.Vfs, proj: *const project.Project) Allocator.Error![]Translation {
+    const langs = proj.languages orelse return &.{};
+    var out: std.ArrayList(Translation) = .empty;
     for (langs.targets) |code| {
         if (vfs.read(try stringsPath(arena, code)) == null) continue;
-        _ = try apply(arena, diags, vfs, proj, code, .{});
+        try out.append(arena, .{ .code = code, .project = try apply(arena, diags, vfs, proj, code, .{}) });
     }
+    return out.items;
 }
 
 test "language codes" {
@@ -882,7 +889,7 @@ test "strings file shape and design strings that do not compile" {
     );
     var diags = diag.List.init(a);
     const base = try project.load(a, fs.vfs(), &diags);
-    try checkAll(a, &diags, fs.vfs(), &base);
+    _ = try checkAll(a, &diags, fs.vfs(), &base);
     var codes: std.ArrayList(u16) = .empty;
     for (diags.items.items) |d| if (d.severity == .err) try codes.append(a, d.code);
     try std.testing.expectEqualSlices(u16, &.{ 1101, 1122, 1103, 3002 }, codes.items);

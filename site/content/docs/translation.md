@@ -96,7 +96,7 @@ A param, constant, function argument or loop name called `lang` takes its place 
 ```sh
 yoshida render cocktails --lang en        # into cocktails/out/en/<set>/
 yoshida check cocktails --lang en         # also a hint for every text without a string
-yoshida check cocktails                   # checks every strings file, no hints
+yoshida check cocktails                   # every strings file, its cards evaluated, no hints
 ```
 
 `render --lang` writes into a folder named after the language below `--out`, so the languages do not overwrite each other. `--lang` with the source language draws the source texts and also writes into `out/<source>/`. Without `--lang`, everything is drawn in the source language and written where it always was.
