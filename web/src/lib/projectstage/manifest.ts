@@ -64,6 +64,96 @@ export const BACK_RE = /^[^:]+(:.+)?$/;
 const isObject = (v: unknown): v is JsonObject =>
 	!!v && typeof v === "object" && !Array.isArray(v);
 
+/**
+ * What in a valid JSON text would change when it is parsed and written
+ * again, which the core reads differently: a key given twice in an object
+ * (only the last would stay), a number too large for a double (it becomes
+ * Infinity, written as null) and a whole number past 2^53 (its last digits
+ * would change). "" when there is none.
+ */
+const NUMBER = /-?\d+(\.\d+)?([eE][+-]?\d+)?/y;
+
+export function rewriteTrouble(text: string): string {
+	let i = 0;
+	const n = text.length;
+	const ws = () => {
+		while (i < n && " \t\n\r".includes(text[i])) i++;
+	};
+	const str = () => {
+		const start = i++;
+		while (i < n && text[i] !== '"') i += text[i] === "\\" ? 2 : 1;
+		i++;
+		return JSON.parse(text.slice(start, i)) as string;
+	};
+	const value = (): string => {
+		ws();
+		const c = text[i];
+		if (c === "{") {
+			i++;
+			const keys = new Set<string>();
+			ws();
+			if (text[i] === "}") {
+				i++;
+				return "";
+			}
+			for (;;) {
+				ws();
+				const k = str();
+				if (keys.has(k)) return `the key "${k}" is given twice`;
+				keys.add(k);
+				ws();
+				i++; // :
+				const t = value();
+				if (t) return t;
+				ws();
+				if (text[i++] === "}") return "";
+			}
+		}
+		if (c === "[") {
+			i++;
+			ws();
+			if (text[i] === "]") {
+				i++;
+				return "";
+			}
+			for (;;) {
+				const t = value();
+				if (t) return t;
+				ws();
+				if (text[i++] === "]") return "";
+			}
+		}
+		if (c === '"') {
+			str();
+			return "";
+		}
+		NUMBER.lastIndex = i;
+		const m = NUMBER.exec(text);
+		if (m) {
+			i += m[0].length;
+			const v = Number(m[0]);
+			if (!Number.isFinite(v)) return `the number ${m[0]} is too large`;
+			if (!m[1] && !m[2] && !Number.isSafeInteger(v))
+				return `the number ${m[0]} has more digits than can be kept`;
+			return "";
+		}
+		// true, false, null
+		while (i < n && /[a-z]/.test(text[i])) i++;
+		return "";
+	};
+	return value();
+}
+
+/** Whether bytes are valid UTF-8 (yoshida.json must be). */
+export function isUtf8(bytes: Uint8Array): boolean {
+	try {
+		new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export function readManifest(text: string | undefined): ManifestRead {
 	if (text === undefined || !text.trim())
 		return { doc: {}, error: "", exists: text !== undefined };
@@ -81,6 +171,13 @@ export function readManifest(text: string | undefined): ManifestRead {
 		return {
 			doc: null,
 			error: "yoshida.json is not a JSON object.",
+			exists: true,
+		};
+	const trouble = rewriteTrouble(text);
+	if (trouble)
+		return {
+			doc: null,
+			error: `yoshida.json cannot be rewritten as it is: ${trouble}.`,
 			exists: true,
 		};
 	return { doc: v, error: "", exists: true };

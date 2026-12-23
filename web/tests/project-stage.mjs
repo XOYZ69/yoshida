@@ -5,6 +5,7 @@
 //   node --experimental-strip-types tests/project-stage.mjs
 import {
 	freeSetName,
+	isUtf8,
 	manifestSetName,
 	manifestSets,
 	readManifest,
@@ -96,6 +97,33 @@ throws("a change to broken JSON throws (the file is kept)", () =>
 	withValue("{ nope", ["name"], "x"),
 );
 throws("a change to a list throws", () => withValue("[]", ["name"], "x"));
+// A file whose parse and rewrite would change what the core reads is locked.
+for (const [what, t] of [
+	["a key given twice", '{ "format": 1, "name": "A", "name": "B" }'],
+	["a key given twice in a set", '{ "sets": [{ "name": "a", "name": "b" }] }'],
+	["a number too large", '{ "format": 1, "utc_offset": 1e400 }'],
+	[
+		"an integer past 2^53",
+		'{ "sets": [{ "params": { "n": 12345678901234567891 } }] }',
+	],
+]) {
+	ok(`${what} locks the file`, readManifest(t).error !== "");
+	throws(`a change to a file with ${what} throws`, () =>
+		withValue(t, ["note"], "x"),
+	);
+}
+eq(
+	"keys and numbers that survive a rewrite are fine",
+	readManifest(
+		'{ "a": { "k": 1 }, "b": { "k": [1.5e3, -0, 9007199254740991, "}{\\"" ] } }',
+	).error,
+	"",
+);
+ok(
+	"bytes that are not UTF-8 are told apart",
+	isUtf8(new TextEncoder().encode('{"name":"Café"}')) &&
+		!isUtf8(new Uint8Array([0x7b, 0x22, 0xe9, 0x22, 0x7d])),
+);
 
 let t = withValue(base, ["name"], "Deck 2");
 let d = JSON.parse(t);

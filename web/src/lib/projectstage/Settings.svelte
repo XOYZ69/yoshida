@@ -16,6 +16,7 @@ import type { Go } from "./go";
 import {
 	CANVAS_KEYS,
 	freeSetName,
+	isUtf8,
 	type Json,
 	type JsonObject,
 	type JsonPath,
@@ -52,7 +53,18 @@ let {
 
 const exists = $derived(project.files.has(MANIFEST));
 const source = $derived(exists ? text(MANIFEST) : undefined);
-const m = $derived(readManifest(source));
+// Text that is not UTF-8 reads with replacement characters: rewriting it
+// would lose the bytes, so such a file is shown, not changed.
+const m = $derived.by(() => {
+	const bytes = project.files.get(MANIFEST);
+	if (bytes && !isUtf8(bytes))
+		return {
+			doc: null,
+			error: `${MANIFEST} is not UTF-8 text.`,
+			exists: true,
+		};
+	return readManifest(source);
+});
 const doc = $derived<JsonObject>(m.doc ?? {});
 const locked = $derived(!!m.error);
 const rawSets = $derived<Json[]>(Array.isArray(doc.sets) ? doc.sets : []);
@@ -72,6 +84,7 @@ function apply(
 	path: JsonPath | string,
 ) {
 	const key = typeof path === "string" ? path : keyOf(path);
+	if (locked) return;
 	try {
 		const next = change(source);
 		failure = "";
