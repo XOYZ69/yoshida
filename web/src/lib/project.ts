@@ -80,7 +80,8 @@ export async function filesFromInput(
 		const parts = (f.webkitRelativePath || f.name).split("/");
 		if (parts.length > 1) name = parts[0];
 		const rel = parts.length > 1 ? parts.slice(1) : parts;
-		if (rel.some((p) => skipDirs.has(p))) continue;
+		// Folders the CLI skips; a file of that name stays.
+		if (rel.slice(0, -1).some((p) => skipDirs.has(p))) continue;
 		files.set(rel.join("/"), new Uint8Array(await f.arrayBuffer()));
 	}
 	return { name, files };

@@ -23,7 +23,11 @@ import {
 	sameFiles,
 	storedBytes,
 } from "../src/lib/backup/snapshots.ts";
-import { filesFromZip, projectZip } from "../src/lib/project.ts";
+import {
+	filesFromInput,
+	filesFromZip,
+	projectZip,
+} from "../src/lib/project.ts";
 
 let failed = 0;
 const ok = (name, cond, extra = "") => {
@@ -229,6 +233,19 @@ const enc = (s) => new TextEncoder().encode(s);
 		"only folders are skipped by name, not files",
 		[...r.files.keys()].sort(),
 		["docs/out", "notes/.yoshida", "yoshida.json"],
+	);
+	const picked = (rel) => {
+		const f = new File(["x"], rel.split("/").at(-1));
+		Object.defineProperty(f, "webkitRelativePath", { value: rel });
+		return f;
+	};
+	const fromInput = await filesFromInput(
+		["p/yoshida.json", "p/docs/out", "p/out/x.png", "p/.git/HEAD"].map(picked),
+	);
+	eq(
+		"a picked folder: only folders are skipped by name",
+		[...fromInput.files.keys()].sort(),
+		["docs/out", "yoshida.json"],
 	);
 	const throws = (name, f) => {
 		try {
