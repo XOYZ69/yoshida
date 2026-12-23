@@ -74,10 +74,11 @@ const setFolds = new Folds("sets");
     {@const closed = shut(g.group)}
     {#if headed}
       <li class="head">
-        <button type="button" aria-expanded={!closed} title={g.group} onclick={() => setFolds.toggle(key(g.group))} data-testid="set-group"><Icon name={closed ? 'chevron-right' : 'chevron-down'} /><span class="lbl">{g.group}</span>{#if closed}<span class="n">{g.sets.length === 1 ? '1 set' : `${g.sets.length} sets`}</span>{/if}</button>
+        <button type="button" aria-expanded={!closed} title={`${g.group}: ${g.sets.length === 1 ? '1 set' : `${g.sets.length} sets`}`} onclick={() => setFolds.toggle(key(g.group))} data-testid="set-group"><Icon name={closed ? 'chevron-right' : 'chevron-down'} /><span class="lbl">{g.group}</span>{#if closed}<span class="n">{g.sets.length}</span>{/if}</button>
       </li>
     {/if}
-    {#each g.sets as s (s.name)}
+    <!-- Two sets can have one name (a mistake the settings mark). -->
+    {#each g.sets as s, k (`${s.name}:${k}`)}
       {#if !closed || s.name === selected}
         <li>
           <button type="button" class="row" class:sub={headed} class:on={s.name === selected} aria-pressed={current ? undefined : s.name === selected} aria-current={current && s.name === selected ? 'true' : undefined} title={setTooltip(s)} onclick={() => onpick(s.name)} data-testid={rowTestid} data-set={s.name}><span class="lbl">{setLabel(s, sets)}</span>{@render meta?.(s)}</button>

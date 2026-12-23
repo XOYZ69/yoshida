@@ -858,12 +858,15 @@ const reviewH = new Panel("review.marks", {
     min-width: 0;
   }
   .cid {
+    flex: none;
+    max-width: 60%;
     font-weight: 600;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .cset {
+    min-width: 0;
     font-size: 12px;
     white-space: nowrap;
     overflow: hidden;

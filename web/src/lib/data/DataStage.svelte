@@ -1151,6 +1151,16 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
     flex-direction: column;
     min-width: 0;
   }
+  .shead > :first-child {
+    flex: none;
+    max-width: 60%;
+  }
+  .shead > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .shead {
     display: flex;
     align-items: center;

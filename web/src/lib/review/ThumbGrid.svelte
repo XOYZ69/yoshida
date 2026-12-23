@@ -201,14 +201,14 @@ const label = (it: ReviewItem) => {
   aria-label="Cards"
   tabindex="-1">
   <div class="space" style:height="{layout.height + GAP}px">
-    {#each rows as r (r.kind === 'head' ? `h${r.set}` : `r${r.from}`)}
+    {#each rows as r (r.kind === 'head' ? `h${r.set}:${r.top}` : `r${r.from}`)}
       {#if r.kind === 'head'}
         <div class="head" style:top="{r.top + GAP}px" data-testid="review-grid-head" data-set={r.set}>
           <span class="name">{labelOf(r.set)}</span><span class="n">{r.count}</span>
         </div>
       {:else}
         <div class="row" style:top="{r.top + GAP}px" style:gap="{GAP}px" style:padding-left="{GAP}px">
-          {#each items.slice(r.from, r.to) as it, k (it.set + '\u0000' + it.index)}
+          {#each items.slice(r.from, r.to) as it, k (it.set + '\u0000' + it.index + '\u0000' + k)}
             {@const c = card(it)}
             {@const t = c ? ui.thumbs.get({ set: it.set, index: it.index, card: c }) : { thumb: ui.thumbs.cache.get(slotOf(it.set, it.index)), stale: true, sharp: false }}
             {@const p = problems.get(problemKey(it.set, it.id))}
@@ -288,7 +288,11 @@ const label = (it: ReviewItem) => {
     border-bottom: 1px solid var(--line);
   }
   .head .name {
-    font-family: var(--mono);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
     text-transform: none;
     letter-spacing: 0;
     font-size: 12px;

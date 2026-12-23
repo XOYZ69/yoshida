@@ -241,7 +241,7 @@ const detailW = new Panel("project.detail", {
       <span role="columnheader" class="c-n" title="Card values left empty where most cards have one, or required">Empty</span>
       <span role="columnheader" class="c-chk" title="Every card evaluated (render-time problems such as text that does not fit)">Card check</span>
     </div>
-    {#each rows as r, i (r.kind === 'project' ? '#project' : r.kind === 'design' ? `d:${r.d.design}` : `s:${r.s.set}`)}
+    {#each rows as r, i (r.kind === 'project' ? '#project' : r.kind === 'design' ? `d:${r.d.design}` : `s:${r.s.set}:${i}`)}
       {#if r.kind === 'project'}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus (the grid takes the keys) -->
         <div class="tr proj" class:on={isOn(r)} role="row" data-row={i} data-testid="project-row-project" onclick={() => select(r)}>
