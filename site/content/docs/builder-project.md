@@ -33,7 +33,11 @@ Files and bytes by kind, the number of designs, sets, cards, params, layers (as 
 
 ## Settings
 
-Every field of [`yoshida.json`](@/docs/project-layout-and-manifest.md): **Name**, **Note**, **UTC offset**, **Find sets** (`discover`), and the sets, which can be added, removed, moved and renamed. A set has its title (a name for people; the name stays the identifier), design, card file and group; unfolding it shows the canvas overrides, the param defaults (with fields typed by the design's params), the [sheet and back](@/docs/project-layout-and-manifest.md#sheets-and-backs). Sets that are found by their file names are listed below and can be added to the file. **Reviewer** is the name written next to your review marks and is kept in this browser, not in the project.
+Every field of [`yoshida.json`](@/docs/project-layout-and-manifest.md): **Name**, **Note**, **UTC offset**, **Find sets** (`discover`), and the sets, which can be added, removed, moved and renamed. A set has its title (a name for people; the name stays the identifier), design, card file and group; unfolding it shows the canvas overrides, the param defaults (with fields typed by the design's params), the [sheet and back](@/docs/project-layout-and-manifest.md#sheets-and-backs). Sets that are found by their file names are listed below and can be added to the file.
+
+<kbd>Ctrl</kbd>+<kbd>,</kbd> or the button at the end of the top bar opens the settings window from any stage. Its **Project** tab has these same fields. Its **User** tab is yours, kept in this browser for every project: the theme, the saturation and palette of the layer colours (two are safe for colour blindness), what set lists show (title, name or design file), which quick export buttons the top bar has, your name for reviews, and **Reset layout**.
+
+The edge between two panels, and the corner of a window, can be dragged or moved with the arrow keys; a double-click gives the first size back. The sizes are remembered in this browser.
 
 Each change is one undo step and keys the editor does not know stay as written. A `yoshida.json` that cannot be read as a JSON object, or that a rewrite would change, is shown read-only with **Open in JSON**.
 

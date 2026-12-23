@@ -10,6 +10,7 @@ On macOS use <kbd>Cmd</kbd> where the tables say <kbd>Ctrl</kbd>. Single-key sho
 | Keys | Does |
 | --- | --- |
 | <kbd>1</kbd> to <kbd>5</kbd> | Project, Design, Data, Translate, Review (in the card grid: <kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>5</kbd>) |
+| <kbd>Ctrl</kbd>+<kbd>,</kbd> | The [settings](@/docs/builder-project.md#settings), yours and the project's |
 | <kbd>Ctrl</kbd>+<kbd>K</kbd> | [Jump](@/docs/builder.md#finding-things) to a design, set, card, component, layer, file or command |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> | [Search and replace in the whole project](@/docs/search-and-backup.md) (in an expression field: format the expression) |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Undo |
