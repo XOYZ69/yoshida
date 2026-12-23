@@ -679,11 +679,11 @@ fn namesOp(arena: std.mem.Allocator, w: *std.Io.Writer, base: *const y.project.P
     };
     const folder = if (req.get("folder")) |f| f.data == .bool and f.data.bool else false;
     const names: y.outname.Names = .{ .proj = &proj, .folder = if (folder) lang else null };
-    const files: []const y.json.Node = if (req.get("files")) |f| (if (f.data == .array) f.data.array else &.{}) else &.{};
+    const list: []const y.json.Node = if (req.get("files")) |f| (if (f.data == .array) f.data.array else &.{}) else &.{};
     var taken: y.outname.Taken = .{ .arena = arena };
-    const custom = try arena.alloc(bool, files.len);
+    const custom = try arena.alloc(bool, list.len);
     try w.writeAll("{\"names\":[");
-    for (files, custom, 0..) |*f, *own, i| {
+    for (list, custom, 0..) |*f, *own, i| {
         const set_name = if (f.get("set")) |s| (if (s.data == .string) s.data.string else "") else "";
         const ext = if (f.get("ext")) |e| (if (e.data == .string) e.data.string else "png") else "png";
         const set = proj.findSet(set_name) orelse {
