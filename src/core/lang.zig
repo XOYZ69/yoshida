@@ -210,28 +210,76 @@ pub const Entry = struct {
     pub const Kind = enum { card, design };
 };
 
-/// True when `s` has a letter outside `<…>` tags and `{…}` holes: text
-/// that reads differently in another language.
+/// True when `s` has a letter outside the markup tags (`<b>`, `</b>`,
+/// `<i>`, `</i>`) and `{…}` holes: text that reads differently in another
+/// language. Digits, punctuation, currency signs, arrows, stars and other
+/// symbols are no letters; a `<` that starts no tag is text.
 pub fn hasWords(s: []const u8) bool {
-    var depth_tag = false;
     var depth_hole: usize = 0;
     var i: usize = 0;
-    while (i < s.len) : (i += 1) {
+    while (i < s.len) {
         const ch = s[i];
         if (depth_hole > 0) {
             if (ch == '{') depth_hole += 1 else if (ch == '}') depth_hole -= 1;
+            i += 1;
             continue;
         }
-        if (depth_tag) {
-            if (ch == '>') depth_tag = false;
+        if (ch == '{') {
+            depth_hole = 1;
+            i += 1;
             continue;
         }
-        switch (ch) {
-            '{' => depth_hole = 1,
-            '<' => depth_tag = true,
-            else => if (std.ascii.isAlphabetic(ch) or ch >= 0x80) return true,
+        if (ch == '<') {
+            const tag = for ([_][]const u8{ "<b>", "</b>", "<i>", "</i>" }) |t| {
+                if (std.mem.startsWith(u8, s[i..], t)) break t.len;
+            } else 0;
+            if (tag > 0) {
+                i += tag;
+                continue;
+            }
         }
+        if (ch < 0x80) {
+            if (std.ascii.isAlphabetic(ch)) return true;
+            i += 1;
+            continue;
+        }
+        const n = std.unicode.utf8ByteSequenceLength(ch) catch return true;
+        if (i + n > s.len) return true;
+        const cp = std.unicode.utf8Decode(s[i .. i + n]) catch return true;
+        if (isLetter(cp)) return true;
+        i += n;
     }
+    return false;
+}
+
+/// A letter of a script (not a digit, punctuation mark or symbol), by the
+/// Unicode blocks of the scripts in use; good enough to tell "5 €" or
+/// "★★★" from a word.
+fn isLetter(cp: u21) bool {
+    const ranges = [_][2]u21{
+        .{ 0xAA, 0xAA }, .{ 0xB5, 0xB5 }, .{ 0xBA, 0xBA },
+        .{ 0xC0, 0xD6 },   .{ 0xD8, 0xF6 },   .{ 0xF8, 0x2AF }, // Latin
+        .{ 0x370, 0x373 }, .{ 0x376, 0x377 }, .{ 0x37B, 0x37D },
+        .{ 0x386, 0x386 }, .{ 0x388, 0x3FF }, // Greek
+        .{ 0x400, 0x481 }, .{ 0x48A, 0x52F }, // Cyrillic
+        .{ 0x531, 0x556 }, .{ 0x561, 0x587 }, // Armenian
+        .{ 0x5D0, 0x5EA }, .{ 0x620, 0x64A }, .{ 0x66E, 0x6D3 }, .{ 0x6FA, 0x6FC }, // Hebrew, Arabic
+        .{ 0x900, 0xDFF }, .{ 0xE01, 0xE30 }, .{ 0xE40, 0xE46 }, .{ 0xE81, 0xEDF }, // Indic, Thai, Lao
+        .{ 0xF00, 0xF00 }, .{ 0xF40, 0xF6C }, .{ 0x1000, 0x102A }, // Tibetan, Myanmar
+        .{ 0x10A0, 0x10FF }, .{ 0x1100, 0x11FF }, .{ 0x1200, 0x137F }, // Georgian, Jamo, Ethiopic
+        .{ 0x1780, 0x17B3 }, .{ 0x1E00, 0x1FBC }, .{ 0x1FC2, 0x1FFC }, // Khmer, Latin and Greek extended
+        .{ 0x2C00, 0x2DFF }, .{ 0x3041, 0x3096 }, .{ 0x309D, 0x309F }, // Glagolitic, Coptic, hiragana
+        .{ 0x30A1, 0x30FA }, .{ 0x30FC, 0x30FF }, .{ 0x3105, 0x312F }, // katakana, bopomofo
+        .{ 0x3131, 0x318E }, .{ 0x3400, 0x4DBF }, .{ 0x4E00, 0x9FFF }, // Hangul, CJK
+        .{ 0xA000, 0xA48C }, .{ 0xA640, 0xA69D }, .{ 0xA722, 0xA7FF }, // Yi, Cyrillic and Latin extended
+        .{ 0xAC00, 0xD7A3 }, .{ 0xF900, 0xFAFF }, .{ 0xFB00, 0xFB4F }, // Hangul, CJK, ligatures
+        .{ 0xFB50, 0xFDFB }, .{ 0xFE70, 0xFEFC }, // Arabic forms
+        .{ 0xFF21, 0xFF3A }, .{ 0xFF41, 0xFF5A }, .{ 0xFF66, 0xFFDC }, // full and half width
+    };
+    // The supplementary planes: historic scripts (letters) up to the symbol
+    // blocks at 0x1D000, CJK beyond 0x20000.
+    if (cp >= 0x10000) return (cp < 0x1D000) or (cp >= 0x20000 and cp < 0x3FFFF);
+    for (ranges) |r| if (cp >= r[0] and cp <= r[1]) return true;
     return false;
 }
 
@@ -638,6 +686,15 @@ test "language codes" {
     try std.testing.expect(!hasWords("42 / 7"));
     try std.testing.expect(!hasWords("{title} <b>{cost}</b> {icon:gold}"));
     try std.testing.expect(hasWords("<b>Cost</b>"));
+    // Symbols, currency and punctuation outside ASCII are no words.
+    try std.testing.expect(!hasWords("★★★ 5 € — 3½ ±2 → ✓ 🍋"));
+    try std.testing.expect(hasWords("€ für 3"));
+    try std.testing.expect(hasWords("日本"));
+    try std.testing.expect(hasWords("Ελλάδα"));
+    // A '<' that starts no tag is text: the words after it count.
+    try std.testing.expect(hasWords("3 < 5 apples"));
+    try std.testing.expect(hasWords("<3 love"));
+    try std.testing.expect(!hasWords("1 < 2"));
 }
 
 /// A project in German with English strings, for the tests below.
