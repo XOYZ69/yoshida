@@ -28,6 +28,7 @@ let {
 	onpick,
 	onopen,
 	cols = $bindable(1),
+	empty = "No card matches these filters.",
 }: {
 	ui: ReviewStageUi;
 	/** The cards shown, in order. */
@@ -45,6 +46,8 @@ let {
 	/** Double click or Enter: the large view. */
 	onopen: (it: ReviewItem) => void;
 	cols?: number;
+	/** What to say when no card is shown. */
+	empty?: string;
 } = $props();
 
 const GAP = 10;
@@ -117,6 +120,19 @@ $effect(() => {
 	if (next !== el.scrollTop) el.scrollTop = next;
 });
 
+/** The position a row below (1) or above (-1) `pos`, in the same column where it can; -1 at the edge. */
+export function vertical(pos: number, by: 1 | -1): number {
+	const ri = rowOf(layout.rows, pos);
+	const r = layout.rows[ri];
+	if (!r || r.kind !== "cards") return -1;
+	const col = pos - r.from;
+	for (let j = ri + by; j >= 0 && j < layout.rows.length; j += by) {
+		const n = layout.rows[j];
+		if (n.kind === "cards") return Math.min(n.from + col, n.to - 1);
+	}
+	return -1;
+}
+
 /** Scrolls to the top: another filter. */
 export function top() {
 	if (el) el.scrollTop = 0;
@@ -168,6 +184,11 @@ const label = (it: ReviewItem) => {
               title={label(it)}
               onclick={() => onpick(it)}
               ondblclick={() => onopen(it)}
+              onkeydown={(e) => {
+                if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.altKey) return;
+                e.preventDefault();
+                onopen(it);
+              }}
               data-testid="review-thumb"
               data-set={it.set}
               data-id={it.id}
@@ -197,7 +218,7 @@ const label = (it: ReviewItem) => {
     {/each}
   </div>
   {#if !items.length}
-    <p class="empty" data-testid="review-grid-empty">No card matches these filters.</p>
+    <p class="empty" data-testid="review-grid-empty">{empty}</p>
   {/if}
 </div>
 

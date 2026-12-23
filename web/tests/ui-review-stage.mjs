@@ -271,6 +271,15 @@ ok(
 );
 await blur();
 
+await p.keyboard.press("ArrowDown");
+ok(
+	"↓ goes to the card a row below, past the set's heading",
+	(await current()) === "v2",
+	await current(),
+);
+await p.keyboard.press("ArrowUp");
+ok("↑ comes back", (await current()) === "h2", await current());
+
 // ------------------------------------------------------------ keyboard review
 
 await p.keyboard.press("a");
@@ -401,10 +410,9 @@ await p.click("[data-testid=review-set-all]");
 
 // The large view.
 await thumb("heroes", "h2").click();
-await blur();
 await p.keyboard.press("Enter");
 ok(
-	"Enter shows the card large",
+	"Enter on a thumbnail shows the card large",
 	await p.locator("[data-testid=review-large] canvas").isVisible(),
 );
 await p.keyboard.press("Escape");
@@ -506,7 +514,7 @@ const whyText = await p.locator("[data-testid=review-diff-why]").innerText();
 ok(
 	"it names the changed value",
 	/color/.test(whyText) && /#FF9900/i.test(whyText),
-	whyText,
+	whyText.replace(/\s+/g, " "),
 );
 await shot("review-diff");
 await p.click("[data-testid=review-diff-swipe]");

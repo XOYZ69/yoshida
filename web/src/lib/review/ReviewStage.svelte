@@ -127,7 +127,6 @@ const current = $derived(at < 0 ? undefined : items[at]);
 const shownAt = $derived(findItem(shown, project.setName, project.cardIndex));
 const entry = $derived(review.entry);
 
-let cols = $state(1);
 let grid: ReturnType<typeof ThumbGrid> | undefined = $state();
 let composer: HTMLInputElement | undefined = $state();
 let setFilter = $state("");
@@ -223,9 +222,9 @@ function step(by: 1 | -1, todo = false) {
 /** A row up or down in the grid. */
 function stepRow(by: 1 | -1) {
 	if (!shown.length) return;
-	const from = shownAt < 0 ? 0 : shownAt;
-	const to = Math.max(0, Math.min(shown.length - 1, from + by * cols));
-	if (to !== shownAt) pick(shown[to]);
+	if (shownAt < 0) return pick(shown[0]);
+	const to = grid?.vertical(shownAt, by) ?? -1;
+	if (to >= 0) pick(shown[to]);
 }
 
 function mark(m: "approved" | "needs-changes" | null) {
@@ -319,7 +318,7 @@ onMount(() => {
 // ---------------------------------------------------------------- export
 
 const setTally = $derived(
-	tallies && currentSet ? items.filter((it) => it.set === currentSet.name) : [],
+	currentSet ? items.filter((it) => it.set === currentSet.name) : [],
 );
 const setApproved = $derived(
 	setTally.filter((it) => it.status === "approved").length,
@@ -426,7 +425,7 @@ const why = $derived.by(() => {
 
     <div class="centre">
       {#if ui.view === 'grid'}
-        <ThumbGrid bind:this={grid} bind:cols {ui} items={shown} {groups} heads={!ui.set} current={shownAt} card={cardOf} {problems} onpick={pick} onopen={(it) => { pick(it); setView('large'); }} />
+        <ThumbGrid bind:this={grid} {ui} items={shown} {groups} heads={!ui.set} current={shownAt} card={cardOf} {problems} empty={items.length ? 'No card matches these filters.' : 'This project has no cards to review.'} onpick={pick} onopen={(it) => { pick(it); setView('large'); }} />
       {:else if ui.view === 'large'}
         <div class="large" data-testid="review-large">
           <DataPreview {image} {stale} label={project.currentCard?.id ?? 'the card'} />
