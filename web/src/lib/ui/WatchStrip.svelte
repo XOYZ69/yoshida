@@ -1,7 +1,8 @@
 <script lang="ts">
 // The watch strip under the canvas: small real renders of several cards of
-// the set, current first. A click makes a card the current one; the pin
-// keeps a card in the strip (see ../state/watch.svelte.ts).
+// the set, each under its id. A click makes a card the current one; the pin
+// keeps a card in the strip. Why a card is there is in its tooltip
+// (see ../watch.ts).
 
 import type { Thumb } from "../state/watch.svelte";
 import type { WatchPick } from "../watch";
@@ -113,7 +114,7 @@ function boxOf(t: Thumb | undefined) {
 					aria-pressed={p.pinned}
 					data-testid="watch-pin"><Icon name="pin" /></button
 				>
-				<span class="why">{p.reasons[0]}</span>
+				<span class="id">{p.id}</span>
 			</div>
 		{/each}
 	{/if}
@@ -227,7 +228,7 @@ function boxOf(t: Thumb | undefined) {
 	.watch-pin:focus-visible {
 		outline: 2px solid var(--accent);
 	}
-	.why {
+	.id {
 		max-width: 100%;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -236,7 +237,7 @@ function boxOf(t: Thumb | undefined) {
 		line-height: 15px;
 		color: var(--muted);
 	}
-	.current .why {
+	.current .id {
 		color: var(--fg);
 	}
 	.muted {

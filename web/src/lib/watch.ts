@@ -19,7 +19,7 @@ export type WatchCard = { id: string; values: Record<string, unknown> };
 export type WatchPick = {
 	index: number;
 	id: string;
-	/** Why it is shown, the first one is the label: "current", "pinned", "longest name", "most tags", "kind: event". */
+	/** Why it is shown: "longest name", "most tags", "kind: event", "pinned", "current". */
 	reasons: string[];
 	pinned: boolean;
 };
@@ -143,8 +143,11 @@ export function watchCandidates(
 }
 
 /**
- * The cards to watch, current first, then the pinned, then the picks from
- * the data (`candidates`, when kept from an earlier call with the same data).
+ * The cards to watch. A card never moves because another one is picked or
+ * pinned: the picks from the data come in the order of the set, then the
+ * pinned cards that are not among them, in the order they were pinned, then
+ * the current card if it is not there yet. `candidates`, when kept from an
+ * earlier call with the same data, gives the same picks.
  */
 export function pickWatchCards(
 	params: WatchParam[],
@@ -152,34 +155,40 @@ export function pickWatchCards(
 	opts: WatchOptions,
 	candidates: WatchCandidate[] = watchCandidates(params, cards, opts),
 ): WatchPick[] {
-	const out: WatchPick[] = [];
-	const at = new Map<number, WatchPick>();
-	const add = (index: number, reason: string, pinned = false) => {
-		const have = at.get(index);
-		if (have) {
-			if (!have.reasons.includes(reason)) have.reasons.push(reason);
-			if (pinned) have.pinned = true;
-			return false;
-		}
-		const p = { index, id: cards[index].id, reasons: [reason], pinned };
-		at.set(index, p);
-		out.push(p);
-		return true;
-	};
-	if (opts.current >= 0 && opts.current < cards.length)
-		add(opts.current, "current");
-	const byId = new Map(cards.map((c, i) => [c.id, i]));
-	for (const id of opts.pinned ?? []) {
-		const i = byId.get(id);
-		if (i !== undefined) add(i, "pinned", true);
-	}
-	let room = opts.auto ?? 8;
+	const room = opts.auto ?? 8;
+	const reasons = new Map<number, string[]>();
 	for (const { index, reason } of candidates) {
 		if (index >= cards.length) continue;
-		if (room <= 0 && !at.has(index)) continue;
-		if (add(index, reason)) room--;
+		const have = reasons.get(index);
+		if (have) {
+			if (!have.includes(reason)) have.push(reason);
+		} else if (reasons.size < room) reasons.set(index, [reason]);
 	}
-	return out;
+	const order = [...reasons.keys()].sort((a, b) => a - b);
+	const add = (index: number, reason: string) => {
+		const have = reasons.get(index);
+		if (have) have.push(reason);
+		else {
+			reasons.set(index, [reason]);
+			order.push(index);
+		}
+	};
+	const byId = new Map(cards.map((c, i) => [c.id, i]));
+	const pinned = new Set<number>();
+	for (const id of opts.pinned ?? []) {
+		const i = byId.get(id);
+		if (i === undefined || pinned.has(i)) continue;
+		pinned.add(i);
+		add(i, "pinned");
+	}
+	if (opts.current >= 0 && opts.current < cards.length)
+		add(opts.current, "current");
+	return order.map((index) => ({
+		index,
+		id: cards[index].id,
+		reasons: reasons.get(index)!,
+		pinned: pinned.has(index),
+	}));
 }
 
 /** Fields whose expressions only make words, not the look of a card. */

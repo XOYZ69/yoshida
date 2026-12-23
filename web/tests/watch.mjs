@@ -57,11 +57,17 @@ const cards = [
 const ids = (picks) => picks.map((p) => p.id).join(",");
 const why = (picks, id) => picks.find((p) => p.id === id)?.reasons ?? [];
 
-// --- The current card first, then the extremes of the data.
+// --- The extremes of the data, in the order of the set.
 let picks = pickWatchCards(params, cards, { current: 3 });
-ok(
-	"the current card comes first",
-	picks[0].id === "d" && picks[0].reasons[0] === "current",
+eq("the cards come in the order of the set", ids(picks), "a,b,c,d");
+eq(
+	"another current card moves nothing",
+	ids(pickWatchCards(params, cards, { current: 1 })),
+	ids(picks),
+);
+eq(
+	"a pin moves nothing",
+	ids(pickWatchCards(params, cards, { current: 3, pinned: ["c"] })),
 	ids(picks),
 );
 eq(
@@ -88,8 +94,8 @@ eq(
 	"a",
 );
 eq("the current card keeps the reasons it also has", why(picks, "d"), [
-	"current",
 	"kind: active",
+	"current",
 ]);
 eq(
 	"the largest and smallest cost",
@@ -114,20 +120,26 @@ eq(
 // --- Pins.
 picks = pickWatchCards(params, cards, {
 	current: 0,
+	auto: 0,
 	pinned: ["e", "gone", "a"],
 });
 eq(
-	"pinned cards follow the current one, unknown ids dropped",
-	picks.slice(0, 2).map((p) => [p.id, p.pinned]),
+	"pinned cards keep the order they were pinned in, unknown ids dropped",
+	picks.map((p) => [p.id, p.pinned]),
 	[
-		["a", true],
 		["e", true],
+		["a", true],
 	],
 );
 eq(
 	"the current card that is also pinned is marked pinned",
-	[picks[0].reasons.slice(0, 2), picks[0].pinned],
-	[["current", "pinned"], true],
+	[picks[1].reasons, picks[1].pinned],
+	[["pinned", "current"], true],
+);
+eq(
+	"a current card that is not picked comes last",
+	ids(pickWatchCards(params, cards, { current: 0, auto: 0, pinned: ["e"] })),
+	"e,a",
 );
 eq(
 	"keepPins drops the pins of cards that are gone",
@@ -141,17 +153,13 @@ ok(
 
 // --- Limits.
 picks = pickWatchCards(params, cards, { current: 0, auto: 2 });
-ok(
-	"auto limits the picks besides the current one",
-	picks.length === 3,
-	ids(picks),
-);
+eq("auto limits the picks, the current card comes besides", ids(picks), "b,c,a");
 picks = pickWatchCards(params, cards, {
 	current: 0,
 	auto: 0,
 	pinned: ["b", "c"],
 });
-eq("pins are not limited by auto", ids(picks), "a,b,c");
+eq("pins are not limited by auto", ids(picks), "b,c,a");
 picks = pickWatchCards(params, cards, { current: -1 });
 ok(
 	"no current card: only picks",

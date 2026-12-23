@@ -287,7 +287,7 @@ export class Watch {
 		this.#savePins();
 	};
 
-	/** The cards shown, current first. */
+	/** The cards shown, in places that do not change on a click or a pin. */
 	picks = $derived.by<WatchPick[]>(() => {
 		const t = this.#host.target();
 		if (!t) return [];

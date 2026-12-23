@@ -277,6 +277,7 @@ ok(
 await p.screenshot({ path: `${shots}/ui-watch-open.png` });
 
 // --- A click makes a card current.
+const beforeClick = (await ids()).join();
 await cell("c2").locator("[data-testid=watch-card]").click();
 await rendered();
 ok("a click shows that card", (await cardShown()) === "c2", await cardShown());
@@ -285,9 +286,9 @@ ok(
 	(await cell("c2").getAttribute("class"))?.includes("current"),
 );
 ok(
-	"the current card is first in the strip",
-	(await ids())[0] === "c2",
-	(await ids()).join(),
+	"and moves no card",
+	(await ids()).join() === beforeClick,
+	`${beforeClick} -> ${(await ids()).join()}`,
 );
 
 // --- A drag renders no thumbnail while it lasts, however long it takes.
@@ -442,9 +443,14 @@ const name = panel.locator(".fld", { hasText: "name" }).locator("textarea");
 await name.fill("An even longer name than any card of the set has");
 await name.press("Tab");
 await rendered();
+const editedLabel = () =>
+	strip.locator(".current [data-testid=watch-card]").getAttribute("aria-label");
 await p.waitForFunction(
 	() =>
-		[...document.querySelectorAll("[data-testid=watch-card]")][0]
+		document
+			.querySelector(
+				"[data-testid=watch-strip] .current [data-testid=watch-card]",
+			)
 			?.getAttribute("aria-label")
 			?.includes("longest name"),
 	null,
@@ -452,8 +458,8 @@ await p.waitForFunction(
 );
 ok(
 	"the edited card is now the longest name",
-	((await labels())[0] ?? "").includes("longest name"),
-	(await labels())[0],
+	(await editedLabel()).includes("longest name"),
+	await editedLabel(),
 );
 await filled();
 ok("its thumbnail shows the edit", (await sum()) !== before);

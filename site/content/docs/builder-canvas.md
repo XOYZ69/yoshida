@@ -40,7 +40,7 @@ Zoom goes from 5 % to 800 %. The picture size and render time are shown under th
 
 ## Watch strip
 
-**Watch** under the canvas shows small real renders of several cards of the set, so you see what a change does to more than the card in front of you. The current card comes first, then the pinned ones, then up to eight cards picked from the data because they test the design hardest: the longest text of a text param, the most items of a list param, a card for each value of an enum param, and the smallest and largest value of a number param (enum and number params only when they change the look). Each thumbnail says why it is there.
+**Watch** under the canvas shows small real renders of several cards of the set, so you see what a change does to more than the card in front of you. It shows up to eight cards picked from the data because they test the design hardest: the longest text of a text param, the most items of a list param, a card for each value of an enum param, and the smallest and largest value of a number param (enum and number params only when they change the look). They stand in the order of the set, followed by the pinned cards that are not among them, then the current card if it is not there yet, so picking or pinning a card moves none. Each thumbnail has the card's id under it; its tooltip says why it is there.
 
 - **Click** a thumbnail to make it the current card.
 - The **pin** on a thumbnail keeps that card in the strip. Pins are kept in this browser, per project and set.
