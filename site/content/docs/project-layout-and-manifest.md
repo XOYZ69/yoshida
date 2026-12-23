@@ -68,7 +68,7 @@ Optional. Needed for CSV card data and for naming sets explicitly.
 | `title` | no | A name for people, shown in the editor's set lists (for example `"Red monsters"`). `name` stays the identifier: folders, `--set`, `back` and `qa.json` use it. Has no effect on rendering or output |
 | `canvas` | no | Replaces canvas fields of the design for this set only: any of `width`, `height`, `dpi`, `bleed` (plain numbers) and `background` (a color string). See [Set overrides](#set-overrides) |
 | `params` | no | Replaces param defaults of the design for this set only: an object of param name to value. See [Set overrides](#set-overrides) |
-| `group` | no | Heading of the set in the editor's **Design** picker. Default: the design's name, so the sets of one design sit together. Has no effect on rendering or output |
+| `group` | no | Heading of the set in the editor's **Set** picker and set lists. Default: the design's name, so the sets of one design sit together. Has no effect on rendering or output |
 | `output_name` | no | Names this set's files instead of the project's `output_name`. See [File names](#file-names) |
 | `sheet` | no | The set's deck sheets: `{ "cols": 10, "rows": 7, "last": "back" }`. See [Sheets and backs](#sheets-and-backs) |
 | `back` | no | The set's back card: `"SET"` (the first card of that set) or `"SET:ID"`. See [Sheets and backs](#sheets-and-backs) |
@@ -181,7 +181,7 @@ Images and fonts can live anywhere. Reference them by project path, for example 
 
 ## Several designs in one project
 
-Put each design in `designs/`, give each its own card file, and the project has one set per pair. The editor's **New design…** command (in the project menu, or at the end of the **Design** picker in the toolbar) creates a blank design together with its card file. The **Design** picker switches between them.
+Put each design in `designs/`, give each its own card file, and the project has one set per pair. The editor's **New design…** command (in the project menu, or at the foot of the **Set** picker in the toolbar) creates a blank design together with its card file. The **Set** picker switches between them.
 
 The project menu's **Add set…** adds a card file for a design and lists it in `yoshida.json` under its own name. **New project…** starts with a manifest that lists its one set.
 

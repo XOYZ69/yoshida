@@ -200,10 +200,30 @@
 		]
 	},
 	{
+		"name": "editor-review-languages",
+		"section": "stages",
+		"page": "qa-review.md",
+		"alt": "The large view of the Review stage: the card in English and German side by side, each with its own review",
+		"images": [
+			"editor-review-languages-light.png",
+			"editor-review-languages-dark.png"
+		]
+	},
+	{
+		"name": "editor-set-picker",
+		"section": "stages",
+		"page": "builder.md",
+		"alt": "The Set picker in the toolbar: a search field, the sets with their design and card count, and the links to make a design or component",
+		"images": [
+			"editor-set-picker-light.png",
+			"editor-set-picker-dark.png"
+		]
+	},
+	{
 		"name": "editor-settings",
 		"section": "stages",
 		"page": "builder-project.md",
-		"alt": "The settings window on its User tab: theme, saturation, layer colours, set lists and quick export buttons",
+		"alt": "The settings window on its User tab: theme, colour themes, saturation, set lists, quick export buttons and performance",
 		"images": [
 			"editor-settings-light.png",
 			"editor-settings-dark.png"

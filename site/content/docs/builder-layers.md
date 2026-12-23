@@ -66,7 +66,7 @@ Fields of layers inside a component show their live values and their errors, as 
 
 ## Colour tags
 
-The layer menu (right-click a layer) starts with a row of colour dots: one click gives the selected layers one of nine colours, and the empty dot with a stroke removes it. The dot of the current colour has a ring. The colour tints the row's background faintly and adds a stripe on its left edge, so it does not compete with the icon colours. It is saved in the design as the layer's `tag` (for example `"tag": "green"`), travels with the project, and is never drawn on the card.
+The layer menu (right-click a layer) starts with a row of colour dots: one click gives the selected layers one of nine colours, and the empty dot with a stroke removes it. The dot of the current colour has a ring. The colour tints the row's background faintly and adds a stripe on its left edge, so it does not compete with the icon colours. It is saved in the design as the layer's `tag` (for example `"tag": "green"`), travels with the project, and is never drawn on the card. What a colour looks like follows the **Colours** [setting](@/docs/builder-project.md#settings) of whoever looks at it.
 
 ## Copy, cut and paste
 

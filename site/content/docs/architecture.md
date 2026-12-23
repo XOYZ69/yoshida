@@ -90,7 +90,7 @@ The C code (`stb_image`, `stb_truetype`, `simplewebp`) is compiled freestanding 
 | `yoshida-server` | `src/server/` | Static server for the editor plus `POST /api/render` ([Server API](@/docs/server-api.md)) |
 | WebAssembly | `src/wasm/main.zig` | A module with a JSON request interface ([WASM Interface](@/docs/wasm-interface.md)) |
 | Web editor | `web/` | Svelte 5 app; runs the module in a Web Worker so the UI never blocks and card data never leaves the browser |
-| Desktop app | `desktop/` | The web editor in a Tauri window, with folders on disk (`web/src/lib/folder/native.ts`) and the server as a sidecar ([Building from Source](@/docs/building-from-source.md#desktop-app)) |
+| Desktop app | `desktop/` | The web editor in a Tauri window, with folders on disk (`web/src/lib/folder/native.ts`), saving exports (`web/src/lib/saveto/`) and the server as a sidecar ([Building from Source](@/docs/building-from-source.md#desktop-app)) |
 
 ## The web editor
 
@@ -102,6 +102,8 @@ The C code (`stb_image`, `stb_truetype`, `simplewebp`) is compiled freestanding 
 - `lib/components/host.ts`, `lib/components/ComponentHost.svelte`: a component edited inside a design that includes it.
 - `lib/qa.ts`: the card review helpers (`qa.json`).
 - `lib/engine.ts`, `lib/worker.ts`: talk to the WASM module in a Web Worker; the worker fetches `https://` images the core reports as missing.
+- `lib/pool.ts`, `lib/budget.ts`: render workers beside the preview's, each with its own WASM instance, for what can wait (Review proxies, the watch strip, Translate pictures, the card browser, exports), and how many cores and how much memory they may use. See [Several instances](@/docs/wasm-interface.md#several-instances).
+- `lib/saveto/`: where exported files go (the desktop app's commands, the browser's file dialogs, or a download) and what is remembered of it.
 - `lib/design.ts`, `lib/cards.ts`, `lib/project.ts`, `lib/paths.ts`: reading and editing designs, card files and project files (renames rewrite references).
 - `lib/store.ts`: IndexedDB autosave.
 - `lib/state/`: the open project and the place in it (stage, set, card, layer, kept in the address bar), undo, folder sync, autosave, review, export and the watch strip.
@@ -117,7 +119,7 @@ The C code (`stb_image`, `stb_truetype`, `simplewebp`) is compiled freestanding 
 - `lib/fonts/FontsWindow.svelte`: the [Fonts window](@/docs/builder-fonts.md).
 - `lib/components.ts`, `lib/components/ComponentsWindow.svelte`, `lib/builder/ComponentArgs.svelte`: components (include expansion, args, extract), the [Components window](@/docs/builder-components.md) and the inspector's args form.
 - `web/public/fonts/google-fonts.json`: the Google Fonts catalog, built by `scripts/font-catalog.mjs`. It is loaded only when the Google Fonts source is opened.
-- `lib/ui/`: dialogs, menus, select, color picker, file browser, card browser and card list, splitters.
+- `lib/ui/`: dialogs, menus, select, color picker, file browser, the Set and Card pickers (`Picker.svelte`, `PickList.svelte`), card browser and card list, splitters.
 
 The editor never parses expressions itself for rendering; it asks the core. The `layout` option of the `render` request returns the resolved bounds of every layer for the canvas overlay.
 

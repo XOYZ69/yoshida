@@ -48,7 +48,7 @@ New here? [Getting Started](https://yoshida.xoyz.dev/docs/getting-started/) take
 </p>
 
 - A **visual editor** in the browser: drag, resize and rotate layers, preview every card live
-- **Stages** for the rest of the work: a project overview with what is left to do, a card **grid** with spreadsheet paste and CSV import, **translation** into more languages with fit checks, and **review** with approvals and before/after
+- **Stages** for the rest of the work: a project overview with what is left to do, a card **grid** with spreadsheet paste and CSV import, **translation** into more languages with fit checks, and **review** with approvals (per language too) and before/after
 - Project-wide **search and replace**, backups and snapshots
 - **Layers** for shapes, text, images, QR codes, barcodes and groups (if something is missing, open an issue)
 - **Formulas** in almost every field: positions, colours and text that react to the card's data
@@ -58,8 +58,11 @@ New here? [Getting Started](https://yoshida.xoyz.dev/docs/getting-started/) take
 - **Components**: share layers between designs with `include`
 - **Translation**: one design and card file, one strings file per language, `render --lang`
 - **Card data** from JSON or a CSV spreadsheet, one row per card
+- **Fast**: cards are drawn on several cores, in the editor and on the command line (`--jobs N`)
+- **Your file names**: `{set}_{id}_{lang}`, and on the desktop or in Chromium you choose where exports go
 - **Print ready**: PNG with dpi, one PDF per set with bleed and crop marks, SVG, or a deck sheet for tabletop simulators (`--sheet 10x7`)
-- **Clear error messages** with file, line and a hint. Probably the best feature
+- **Clear error messages** with file, line and a hint. Probably the best feature. `yoshida check` also reports cards that still need review
+- **Colour themes** for colour blindness, in light and dark
 - The same pixels in the **editor**, on the **command line** and on a **server**
 
 The [Feature Tour](https://yoshida.xoyz.dev/docs/feature-tour/) has a snippet for each of these.

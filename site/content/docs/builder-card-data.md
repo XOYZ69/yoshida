@@ -39,7 +39,7 @@ The right panel of the Design stage has two tabs: the inspector (**Design**, or 
 **Browse** (also at the bottom of the Card picker in the toolbar) opens a window over the Design stage with every card as:
 
 - a sortable **table**, with a choice of columns, or
-- a **grid of rendered thumbnails**, drawn only for the cards in view.
+- a **grid of rendered thumbnails**, drawn only for the cards in view, on the background workers.
 
 <img class="only-light" src="../images/editor-card-browser-light.png" alt="The card browser" width="1500" height="950">
 <img class="only-dark" src="../images/editor-card-browser-dark.png" alt="The card browser" width="1500" height="950">

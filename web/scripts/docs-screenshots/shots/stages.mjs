@@ -142,16 +142,60 @@ export const shots = [
 		},
 	},
 	{
+		name: "editor-review-languages",
+		page: "qa-review.md",
+		alt: "The large view of the Review stage: the card in English and German side by side, each with its own review",
+		project: "forge",
+		async run(h) {
+			const p = h.p;
+			await translated(h);
+			await stage(h, "review");
+			await thumbs(p, "[data-testid=stage-review]");
+			await p.click("[data-testid=review-view-large]");
+			await p.waitForFunction(
+				() => document.querySelectorAll('[data-testid=review-lang-tile][data-rendered="true"]').length === 2,
+				null,
+				{ timeout: 30000 },
+			);
+			await p.keyboard.press("a");
+			await p.evaluate(() => document.activeElement?.blur());
+			await p.waitForTimeout(800);
+		},
+	},
+	{
+		name: "editor-set-picker",
+		page: "builder.md",
+		alt: "The Set picker in the toolbar: a search field, the sets with their design and card count, and the links to make a design or component",
+		project: "forge",
+		async run(h) {
+			const p = h.p;
+			await p.click("[data-testid=set-picker]");
+			const pop = p.locator(".pop").filter({ has: p.getByRole("listbox") });
+			await pop.waitFor();
+			await p.waitForTimeout(300);
+			const a = await h.clipOf(p.locator("[data-testid=set-picker]").locator(".."), 12);
+			const b = await h.clipOf(pop, 12);
+			const x = Math.min(a.x, b.x);
+			return {
+				x,
+				y: a.y,
+				width: Math.max(a.x + a.width, b.x + b.width) - x,
+				height: b.y + b.height - a.y,
+			};
+		},
+	},
+	{
 		name: "editor-settings",
 		page: "builder-project.md",
-		alt: "The settings window on its User tab: theme, saturation, layer colours, set lists and quick export buttons",
+		viewport: { width: 1500, height: 1150 },
+		alt: "The settings window on its User tab: theme, colour themes, saturation, set lists, quick export buttons and performance",
 		async run(h) {
 			await h.p.keyboard.press("Control+,");
 			const win = h.p.locator("[data-testid=settings-window]");
 			await win.waitFor();
 			// Tall enough for every category.
 			const grip = h.p.getByRole("button", { name: "Resize the window" });
-			for (let i = 0; i < 5; i++) await grip.press("Shift+ArrowDown");
+			for (let i = 0; i < 12; i++) await grip.press("Shift+ArrowDown");
 			await h.p.evaluate(() => document.activeElement?.blur());
 			return h.clipOf(h.p.locator("[role=dialog]").filter({ has: win }), 16);
 		},

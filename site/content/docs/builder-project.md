@@ -33,24 +33,25 @@ Files and bytes by kind, the number of designs, sets, cards, params, layers (as 
 
 ## Settings
 
-Every field of [`yoshida.json`](@/docs/project-layout-and-manifest.md): **Name**, **Note**, **UTC offset**, **Find sets** (`discover`), and the sets, which can be added, removed, moved and renamed. A set has its title (a name for people; the name stays the identifier), design, card file and group; unfolding it (or all of them with **Expand all**) shows the canvas overrides, the param defaults (with fields typed by the design's params), the [sheet and back](@/docs/project-layout-and-manifest.md#sheets-and-backs). **Use this browser's** under the UTC offset fills in the offset of where you are. Sets that are found by their file names are listed below and can be added to the file.
+Every field of [`yoshida.json`](@/docs/project-layout-and-manifest.md): **Name**, **Note**, **File names** (`output_name`, see [File names](@/docs/project-layout-and-manifest.md#file-names)), **UTC offset**, **Find sets** (`discover`), and the sets, which can be added, removed, moved and renamed. A set has its title (a name for people; the name stays the identifier), design, card file and group; unfolding it (or all of them with **Expand all**) shows the canvas overrides, the param defaults (with fields typed by the design's params), its own **File names** and the [sheet and back](@/docs/project-layout-and-manifest.md#sheets-and-backs). **Use this browser's** (in the desktop app **Use this computer's**) under the UTC offset fills in the offset of where you are. Sets that are found by their file names are listed below and can be added to the file.
 
 ### The settings window
 
 <kbd>Ctrl</kbd>+<kbd>,</kbd> or the button at the end of the top bar opens it from any stage (also **User settings** and **Project settings** in the jump palette, and **Project settings…** in the project menu); <kbd>Esc</kbd> closes it. Its categories fold.
 
-<img class="only-light" src="../images/editor-settings-light.png" alt="The settings window on its User tab: theme, saturation, layer colours, set lists and quick export buttons" width="754" height="794">
-<img class="only-dark" src="../images/editor-settings-dark.png" alt="The settings window on its User tab: theme, saturation, layer colours, set lists and quick export buttons" width="754" height="794">
+<img class="only-light" src="../images/editor-settings-light.png" alt="The settings window on its User tab: theme, colour themes, saturation, set lists, quick export buttons and performance" width="754" height="970">
+<img class="only-dark" src="../images/editor-settings-dark.png" alt="The settings window on its User tab: theme, colour themes, saturation, set lists, quick export buttons and performance" width="754" height="970">
 
-The **Project** tab has the same fields as this section. The **User** tab is yours, kept in this browser for every project:
+The **Project** tab has the same fields as this section. The **User** tab is yours, kept in this browser (in the desktop app, on this computer) for every project:
 
 | Category | Settings |
 | --- | --- |
-| **Appearance** | **Theme**: system, light or dark (the same as the theme button). **Saturation**: low, medium or full, for the accent, layer, file and code colours; error, warning and review colours stay. **Layer colours**: the palette of the colour tags and components: Standard, two colour-blind safe ones (Okabe-Ito and Tol's muted scheme) or Dark to light. The design file keeps the tag's name whatever it looks like |
+| **Appearance** | **Theme**: system, light or dark (the same as the theme button). **Colours**: the colour theme of the whole editor, for errors, warnings, approvals, layer tags and components, file types and code: **Standard**, **Red-green safe** (protanopia and deuteranopia: approved is blue), **Blue-yellow safe** (tritanopia) or **By lightness** (told apart by light and dark alone, for full colour blindness and grey screens). Cards are not affected, and a design file keeps the tag's name whatever it looks like. **Saturation**: low, medium or full, for the accent, layer, file and code colours; error, warning and review colours stay |
 | **Set lists** | What lists, pickers and search call a set: its **Title** (the name when it has none), its **Name** or its **Design file** |
 | **Top bar** | Which quick export buttons show: **PNG**, **ZIP**, **PDF**, **Export…**, or none |
 | **Review** | [Your name](@/docs/qa-review.md#your-name) |
 | **Panels and windows** | **Reset layout** |
+| **Performance** | **Cores**: how many cards are drawn at a time (Review, Translate, the card browser and exports). **Auto** is one fewer than the computer reports, at most 8; with 1 they take turns with the preview. **Memory**: **Auto** (1 to 2 GB), 512 MB, 1, 2, 4 or 8 GB, a target and not a hard limit for the cards drawn at a time and the pictures kept; large cards then draw fewer at a time. In the [desktop app](@/docs/desktop-app.md) both also limit the threads of exports |
 | **Privacy** | **Privacy and usage statistics…** |
 
 Each change is one undo step and keys the editor does not know stay as written. A `yoshida.json` that cannot be read as a JSON object, or that a rewrite would change, is shown read-only with **Open in JSON**.

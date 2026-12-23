@@ -58,12 +58,15 @@ Run in `web/`. These need no browser, only the built WASM modules (`npm run wasm
 | `tests/translate.mjs` | the Translate stage: the string table, writing strings files, the translators' table |
 | `tests/typed-consts.mjs` | typed constants in the builder |
 | `tests/watch.mjs` | which cards the watch strip picks |
+| `tests/settings.mjs` | the stored user settings, and the colour themes under simulated colour blindness |
+| `tests/pool.mjs` | the render workers with made-up workers, and what the Performance settings come to |
+| `tests/prepared.mjs` | a PDF or sheet put together from cards drawn by another instance is byte for byte the same; pictures known by name are asked for |
 
-Run one with the command at the top of the file, for example `node tests/expr-core.mjs`.
+Run one with the command at the top of the file, for example `node tests/expr-core.mjs`. `tests/perf-workers.mjs` and `tests/perf-watch.mjs` are benchmarks, not part of the suite.
 
 ## Editor end-to-end tests: `npm run test:ui`
 
-Chromium driven by Playwright against the built editor. `test:ui` (`tests/run-ui.mjs`) runs every `tests/ui*.mjs` file one after another and lists every file that failed at the end; CI runs three groups in parallel with `--shard 1/3`. Run a single file while you work:
+Chromium driven by Playwright against the built editor. Tests that wait for a download import `tests/downloads.mjs`, which hides the browser's save dialog (automation cannot answer it). `test:ui` (`tests/run-ui.mjs`) runs every `tests/ui*.mjs` file one after another and lists every file that failed at the end; CI runs three groups in parallel with `--shard 1/3`. Run a single file while you work:
 
 ```sh
 cd web
@@ -103,6 +106,12 @@ node tests/ui-organise.mjs http://localhost:4173/
 | `ui-data.mjs` | the Data stage: grid editing and keys, copy and paste, sort and filter, the record view, the list editor, keeping unknown keys and CSV columns, 2,000 cards |
 | `ui-import.mjs` | card import in the Data stage: mapping, preview, update and delete, one undo step, 5,000 rows |
 | `ui-watch.mjs` | the watch strip and the Card tab |
+| `ui-review-lang.mjs` | review per language, side by side, and the Set picker |
+| `ui-saveto.mjs` | file names and where exports go: a fake desktop bridge, fake browser file dialogs, the plain download |
+| `ui-settings.mjs` | the settings window: themes, set lists, quick export buttons, performance |
+| `ui-set-list.mjs` | the grouped, foldable set lists |
+| `ui-translate-preview.mjs` | the layouts of the Translate preview |
+| `ui-panel-fit.mjs` | panels that fit their content without scrolling |
 | `ui-component-host.mjs` | a component edited inside a design that includes it |
 | `ui-component-params.mjs` | components with params and their args |
 | `ui-components-window.mjs` | the Components window |

@@ -47,7 +47,7 @@ Number cards, court cards, the joker and the back look different enough that one
 ] }
 ```
 
-JSON card files do not need a manifest, but `yoshida.json` lists the four sets so they get short names (`numbers`, `courts`, `jokers`, `back`) and render in deck order. In the editor, the **Design** picker in the toolbar switches between them. The designs share their look by using the same params (`paper`, `red`, `black`, `gold`) and the same layer names for the card face and frame; a design cannot extend layers of another design. Layers that should be edited once for several designs can live in a [shared component](@/docs/layer-group.md#shared-components-include), as the effect panel of the `forge` example does.
+JSON card files do not need a manifest, but `yoshida.json` lists the four sets so they get short names (`numbers`, `courts`, `jokers`, `back`) and render in deck order. In the editor, the **Set** picker in the toolbar switches between them. The designs share their look by using the same params (`paper`, `red`, `black`, `gold`) and the same layer names for the card face and frame; a design cannot extend layers of another design. Layers that should be edited once for several designs can live in a [shared component](@/docs/layer-group.md#shared-components-include), as the effect panel of the `forge` example does.
 
 ## `extends` for mirrored corners
 

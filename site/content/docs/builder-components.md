@@ -7,13 +7,13 @@ A [component](@/docs/layer-group.md#shared-components-include) is a file of laye
 
 ## Where components show
 
-- **Design picker**: below the designs, a **Components** group lists every `*.component.json` file of the project, sorted by name. The line under each says how many params it has and how many files use it ("2 params · used by 3", or "unused"). At the end of the list, **New component…** and **Manage components…**.
-- **Components window**: **Manage components…** opens it, from the design picker or from the end of the **Component** menu of the Add bar. It is a floating window like the Fonts and Functions windows.
+- **Set picker**: below the designs, a **Components** group lists every `*.component.json` file of the project, sorted by name. The line under each says how many params it has and how many files use it ("2 params · used by 3", or "unused"). At the foot of the list, **New component…** and **Manage components…**.
+- **Components window**: **Manage components…** opens it, from the Set picker or from the end of the **Component** menu of the Add bar. It is a floating window like the Fonts and Functions windows.
 - **Files tab**: a right-click on a `*.component.json` file has **Edit component** and **Rename component…**. With the file selected, the panel under the tree says how many params it has and which files use it.
 
 ## Editing a component on its own
 
-Pick a component in the design picker, or **Edit** in the Components window. A component that has everything it needs is drawn alone on an empty card, and the tabs work on the component file:
+Pick a component in the Set picker, or **Edit** in the Components window. A component that has everything it needs is drawn alone on an empty card, and the tabs work on the component file:
 
 - **Layers** lists the component's layers. Everything works as in a design: select, drag, the inspector, undo.
 - **Params** edits the component's `params`, as for a design. A param without a default is required: every include must give it. Renaming a param also renames the arg in every group that includes the component, in one undo step.
@@ -38,7 +38,7 @@ A component that no design includes and that cannot be drawn alone lists the mis
 
 ## New component
 
-**New component…** (design picker, Components window) asks for a name and makes an empty `components/<name>.component.json`, then opens it on its own. Add layers and params as in a design.
+**New component…** (Set picker, Components window) asks for a name and makes an empty `components/<name>.component.json`, then opens it on its own. Add layers and params as in a design.
 
 ## Extract to component
 

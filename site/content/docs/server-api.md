@@ -85,7 +85,7 @@ Other statuses (all with `{ "error": "..." }`):
 | 413    | Request body above `--max-body-mb`, or the set has more cards than `--max-cards`                          |
 | 500    | Out of memory while rendering, or the JPEG or WebP encoder failed (`"could not encode the <format> image"`) |
 
-The server renders cards in parallel (`--threads`); a vector PDF is drawn on one thread, since vector pages are quick to make. It never downloads images from URLs; an unreachable URL is error 4001, so include the images in `files`.
+The server renders cards in parallel (`--threads`); a vector PDF is drawn on one thread, since its pages share glyphs and images. It never downloads images from URLs; an unreachable URL is error 4001, so include the images in `files`.
 
 An optional `x-yoshida-job: <id>` header (up to 16 hex digits, not 0) makes the request's progress readable with `GET /api/render/progress`. Every request is logged on stderr, see [Server and Docker](@/docs/server-and-docker.md#using-server-rendering-from-the-editor).
 

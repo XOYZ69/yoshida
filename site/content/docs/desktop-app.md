@@ -3,11 +3,12 @@ title = "Desktop App"
 description = "The editor in a native window, with folders on disk and a built-in renderer."
 +++
 
-The desktop app is the [web editor](@/docs/builder.md) in a native window (built with [Tauri 2](https://tauri.app)). It is a **beta**: installers are attached to every [release](https://github.com/XOYZ69/yoshida/releases/latest), but the app has been tested on few machines so far, so expect rough edges and please report them. The projects, the designs and the pixels are the same as in the browser; three things differ.
+The desktop app is the [web editor](@/docs/builder.md) in a native window (built with [Tauri 2](https://tauri.app)). It is a **beta**: installers are attached to every [release](https://github.com/XOYZ69/yoshida/releases/latest), but the app has been tested on few machines so far, so expect rough edges and please report them. The projects, the designs and the pixels are the same as in the browser; four things differ.
 
 - **Folders on disk, everywhere.** *Link to folder…* and *Open folder…* use the system's folder dialog on every system, and there are no permission prompts, also not after a restart. Edits are written to the files as you make them, and changes made outside the editor (in another editor, by `git pull`) are offered for reload, as in Chrome. The app can only touch folders you picked, and only files inside them. See [Saving, Images and Privacy](@/docs/saving-images-and-privacy.md#work-on-a-folder-on-your-computer).
-- **A built-in renderer.** The app starts `yoshida-server` on `127.0.0.1` and renders ZIP, PDF and whole-design exports with it, using all CPU cores. There is no switch: it is always on, and the progress window says *built-in renderer* instead of *server*. Nothing leaves your computer (the server runs with `--no-telemetry`).
-- **"This app", not "this browser".** Projects you do not link to a folder are kept in the app's own storage, separate from any browser.
+- **A built-in renderer.** The app starts `yoshida-server` on `127.0.0.1` and renders ZIP, PDF and whole-design exports with it, using all CPU cores. There is no switch: it is always on, and the progress window says *built-in renderer* instead of *server*. A **Cores** or **Memory** choice under [Performance](@/docs/builder-project.md#settings) limits its threads (one for every 256 MB of the memory limit); with both on Auto it uses them all. Nothing leaves your computer (the server runs with `--no-telemetry`).
+- **Saving exports.** The system's own dialogs, full paths and **Open folder**. A linked project can export into its `out/` folder or another one without asking each time, see [Where exported files go](@/docs/saving-images-and-privacy.md#where-exported-files-go). The app writes only to files and folders you picked in a dialog, or below `out/` of a linked folder.
+- **"On this computer", not "in this browser".** Projects you do not link to a folder are kept in the app's own storage, separate from any browser.
 
 ## Install
 
@@ -54,13 +55,14 @@ cp binaries/yoshida-server-* target/release/yoshida-server
 1. Start **yoshida** from the menu (or `yoshida-desktop`).
 2. Open an example or a project, then choose *Link to folder…* in the project menu and pick a folder. The chip beside the export buttons shows the folder name and *in sync*.
 3. Edit. The files in the folder change as you work; edit one outside and the editor offers to reload.
-4. Export as usual.
+4. Export: the first time choose **In the project folder** or another one.
 
 ## Where things are
 
 | What | Where |
 | --- | --- |
 | Folders you picked | `folders.json` in the app's config folder (`~/.config/dev.xoyz.yoshida/` on Linux) |
+| Folders picked for exports | `exports.json`, next to it |
 | Projects not linked to a folder | The app's webview storage, tied to port **47810**. If that port is busy the app uses another one and starts with an empty list; the projects are back on the next start on the usual port |
 | Server log | The terminal you started the app from |
 

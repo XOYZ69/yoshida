@@ -3,7 +3,7 @@ title = "Card review (QA)"
 description = "Approve cards, mark the ones that need changes, and see what changed since you looked."
 +++
 
-Card review lets you go through a set card by card and record what you decided. It lives in the editor and keeps its state in [`qa.json`](@/docs/project-layout-and-manifest.md#card-review-qa-json) next to the rest of the project, so a reviewer's work is committed, diffed and shared like any other file. The command line does not read it.
+Card review lets you go through a set card by card and record what you decided. It lives in the editor and keeps its state in [`qa.json`](@/docs/project-layout-and-manifest.md#card-review-qa-json) next to the rest of the project, so a reviewer's work is committed, diffed and shared like any other file. [`yoshida check`](#on-the-command-line) reports it.
 
 ## The Review stage
 
@@ -18,11 +18,22 @@ The **Review** tab in the top bar (key <kbd>5</kbd>) shows every card of every s
 - **Grid**, **Large** and **Diff** at the top switch between the thumbnails, the current card large, and its before and after.
 - **S**, **M**, **L** and **XL** set the thumbnail size (the proxy size). Each card is rendered once and scaled, so changing the size renders nothing again; XL, about 2.3 times L, then draws the cards on screen once more where scaling up would blur them. While proxies are missing, the bar beside the sizes says **rendered N of M proxies**, counting the cards in and near view, not the whole project.
 
-Click a thumbnail to make it the current card (the same card as in Design and Data); the panel on the right shows it with the review controls and **Open in Data** / **Open in Design**. Thumbnails are drawn one at a time, only for the cards on screen and only while the editor is otherwise idle, so a project with thousands of cards stays quick.
+Click a thumbnail to make it the current card (the same card as in Design and Data); the panel on the right shows it with the review controls and **Open in Data** / **Open in Design**. Thumbnails are drawn only for the cards in and near view and only while the editor is otherwise idle, several at a time on background workers (**Cores** and **Memory** under [Performance](@/docs/builder-project.md#settings)), so a project with thousands of cards stays quick.
 
-**Export** on the left exports the current card (PNG), the current set (ZIP, PDF) or opens the export dialog, and says how many cards of the set are approved. The export always holds every card.
+**Export** on the left exports the current card (PNG), the current set (ZIP, PDF) or opens the export dialog, and says how many cards of the set are approved. The export always holds every card, in the source language.
 
 With **Next after a mark** ticked, <kbd>A</kbd> and <kbd>N</kbd> go on to the next card the filters keep, once the mark is made (a refused approval stays on the card). There is no "approve all": every approval is a look at one card, and holding <kbd>A</kbd> down marks one card, not one per key repeat. The keys mark the current card only while the grid shows it: after a filter hides it, pick a card first. A card whose design has errors cannot be approved until they are fixed. Two cards of a set with the same id share one review; the panel on the right says so.
+
+## Languages
+
+In a project with [languages](@/docs/translation.md), a **Language** chooser in the Review bar picks the language the grid shows. The statuses, their counts and filters, the preview on the right, the keys and the comments are then those of that [language's own review](#reviews-per-language). <kbd>L</kbd> goes to the next language, <kbd>Shift</kbd>+<kbd>L</kbd> to the one before.
+
+The **Large** view shows the card in all languages side by side, each with **Approve**, **Needs changes**, **Clear** and its comments. The panel on the right makes way for them; the card's id, **‹ ›**, **Open in Data** and **Open in Design** are in a line above. Clicking a picture picks that language.
+
+<img class="only-light" src="../images/editor-review-languages-light.png" alt="The large view of the Review stage: the card in English and German side by side, each with its own review" width="1500" height="950">
+<img class="only-dark" src="../images/editor-review-languages-dark.png" alt="The large view of the Review stage: the card in English and German side by side, each with its own review" width="1500" height="950">
+
+A few things belong to the source language only: **Diff** (before and after), comment pins, and the badge in the toolbar's Card picker. The problems of **Check cards** are the source's too; the thumbnails add what drawing them in the chosen language finds. The chosen language is not kept over a reload.
 
 ## Before and after
 
@@ -80,13 +91,14 @@ In the Review stage the same keys work on the current card, plus:
 | <kbd>J</kbd> / <kbd>K</kbd>, <kbd>→</kbd> / <kbd>←</kbd> | Next / previous card the filters keep |
 | <kbd>↓</kbd> / <kbd>↑</kbd> | The card a row below / above in the grid |
 | <kbd>U</kbd> | Next card still to review in the sets shown |
+| <kbd>L</kbd> / <kbd>Shift</kbd>+<kbd>L</kbd> | Next / previous language (projects with languages) |
 | <kbd>Enter</kbd> | Large view (again: back to the grid) |
 | <kbd>D</kbd> | Before and after |
 | <kbd>M</kbd> | Next way to compare (side by side, swipe, changed pixels) |
 | <kbd>G</kbd> / <kbd>Esc</kbd> | Back to the grid |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> | Undo / redo a review |
 
-Pins are placed on the card in Design.
+Pins are placed on the card in Design, for the source language.
 
 ## Your name
 
@@ -112,7 +124,7 @@ The file is brought up to date the next time you record a review. Until then the
 
 ## Reviews per language
 
-In a project with [languages](@/docs/translation.md), a card can be reviewed in each target language on its own, in the Translate stage (the **review** line under the picked text: **Approve**, **Needs changes**, **clear**). Such a review is kept in `qa.json` under the set's key followed by `#` and the language, `cards/drinks.cards.json#en`, so approving a card in English approves nothing in German, and the reviews of the source language stay where they always were. Its hash adds the language, the card's strings and the design strings of that language for the files the set's design uses (the design and its components), so changing a translation the card shows makes the approval **Changed since approval**, and a string of another design leaves it as it is. The Review stage shows the source language only.
+In a project with [languages](@/docs/translation.md), a card can be reviewed in each target language on its own, in the [Review stage](#languages) or in the Translate stage (the **review** line under the picked text: **Approve**, **Needs changes**, **clear**). Such a review is kept in `qa.json` under the set's key followed by `#` and the language, `cards/drinks.cards.json#en`, so approving a card in English approves nothing in German, and the reviews of the source language stay where they always were. Its hash adds the language, the card's strings and the design strings of that language for the files the set's design uses (the design and its components), so changing a translation the card shows makes the approval **Changed since approval**, and a string of another design leaves it as it is.
 
 ## On the command line
 

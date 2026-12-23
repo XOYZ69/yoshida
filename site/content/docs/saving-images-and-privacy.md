@@ -5,7 +5,7 @@ description = "Where the editor keeps your work, and what leaves your machine."
 
 ## Saved in the browser
 
-Every change is saved automatically in the browser's storage (IndexedDB), with **all files of the project**: designs, card data, images and fonts.
+Every change is saved automatically in the browser's storage (IndexedDB), with **all files of the project**: designs, card data, images and fonts. The [desktop app](@/docs/desktop-app.md) keeps it the same way in its own storage on this computer, and says *on this computer* where the web editor says *in this browser*.
 
 - Closing the tab loses nothing. The last project opens again on the next visit, and the **project menu** lists every saved project.
 - An example is only saved once you change it, and opening an example from the menu always gives a fresh copy.
@@ -25,9 +25,19 @@ The project's name in the top bar opens the menu, in sections:
 
 Next to it the editor shows whether the project is saved in this browser.
 
+## Where exported files go
+
+The editor asks for the place before it renders, and says where the file went in a line at the bottom. This covers the quick **PNG**, **ZIP** and **PDF** buttons, the export dialog, server renders, the translators' CSV and TSV, project files, backups, snapshots and the usage statistics log.
+
+- **A project linked to a folder.** The first export asks for a folder: **In the project folder** (its `out/`, which is not read as part of the project) or **Another folder…**. With **Remember for this project** ticked, later exports go there without asking, replacing files of the same name; **Change…**, on that line or under **Save to** in the export dialog, picks another. A folder among the project's own files is refused, and a folder that cannot be written to any more is asked for again. Project files, backups, snapshots and the log ask every time.
+- **Other projects.** A save dialog opens, where this project was last saved to.
+- **Without save dialogs** (Firefox, Safari, or a browser that refuses the dialog) the file goes to the browser's downloads.
+
+In the desktop app the line shows the full path, with **Open folder**. A browser does not reveal paths, so there it names the file, or `folder/out/file`. What is remembered stays on this computer and is not part of the project. [File names](@/docs/project-layout-and-manifest.md#file-names) come from the project's `output_name`.
+
 ## Work on a folder on your computer
 
-A project can live in a normal folder, so you can edit its files with other tools, keep them in git and render them with the [command line](@/docs/command-line.md). This needs a browser with the File System Access API: **Chrome, Edge and other Chromium browsers**. Firefox and Safari have no folder picker for web pages; there, *Open folder…* reads the folder once (it cannot write back) and *Link to folder…* is greyed out. Use *Export project file* to take your work out. The [desktop app](@/docs/building-from-source.md#desktop-app) (see [Desktop App](@/docs/desktop-app.md)) links folders on any system, with the system's folder dialog and without asking for access again.
+A project can live in a normal folder, so you can edit its files with other tools, keep them in git and render them with the [command line](@/docs/command-line.md). This needs a browser with the File System Access API: **Chrome, Edge and other Chromium browsers**. Firefox and Safari have no folder picker for web pages; there, *Open folder…* reads the folder once (it cannot write back) and *Link to folder…* is greyed out. Use *Export project file* to take your work out. The [desktop app](@/docs/desktop-app.md) links folders on any system, with the system's folder dialog and without asking for access again.
 
 - **Open folder…** opens a folder as a project and links it.
 - **Link to folder…** (project menu) links the open project, from this browser or an example, to a folder you pick. Files in the folder that the project also has are replaced by the project's version (the editor asks first); files only the folder has are added to the project; nothing is deleted.
@@ -43,7 +53,7 @@ The project is also kept in this browser, as always, so a linked folder is a sec
 
 ## Export and open a project file
 
-**Export project file** (project menu) downloads the whole project as `<name>.yoshida`, a zip with one folder inside, files at their project paths (images and fonts as files, not base64). It opens again with *Open project file…* (or by dropping it on the window); unpacked, it is a normal project folder for the CLI and the server.
+**Export project file** (project menu) saves the whole project as `<name>.yoshida`, a zip with one folder inside, files at their project paths (images and fonts as files, not base64). It opens again with *Open project file…* (or by dropping it on the window); unpacked, it is a normal project folder for the CLI and the server.
 
 The project file is an ordinary zip with the media type `application/vnd.yoshida+zip`, so renaming it to `.zip` lets any archive tool open it. When opening, the editor removes a single top folder and uses its name as the project name. *Open project file…* also accepts a plain `.zip` of a project folder, such as an older export, and a backup of all projects (each project in it is added as a new one). A backup may carry what only the browser had (pictures of approved cards, watch pins) in `.yoshida/editor/`; opening it puts them back, and the command line ignores that folder.
 
