@@ -92,7 +92,10 @@ The C code (`stb_image`, `stb_truetype`, `simplewebp`) is compiled freestanding 
 - `lib/engine.ts`, `lib/worker.ts`: talk to the WASM module in a Web Worker; the worker fetches `https://` images the core reports as missing.
 - `lib/design.ts`, `lib/cards.ts`, `lib/project.ts`, `lib/paths.ts`: reading and editing designs, card files and project files (renames rewrite references).
 - `lib/store.ts`: IndexedDB autosave.
+- `lib/state/`: the open project and the place in it (stage, set, card, layer, kept in the address bar), undo, folder sync, autosave, review, export and the watch strip.
 - `lib/builder/`: layer tree, stage (canvas overlay), inspector, params panel, fields.
+- `lib/data/`: the Data stage (card grid, record view, list editor, card import).
+- `lib/projectstage/`: the Project stage (what is still to do per design and set, stats with the render cost per design, the settings of `yoshida.json`).
 - `lib/expr/`: the expression editor (highlighting, completion, signature help, reference, breadcrumb, formula panel, rewrites). `core.ts` loads `expr.wasm` on the main thread for tokens, syntax trees and formatting; `live.ts` describes the live values the panel asks the worker for.
 - `lib/fonts/`: the Fonts window's data. `sfnt.ts` reads font files, `catalog.ts` the Google Fonts catalog and its downloads, `project.ts` the project's fonts and their licenses.
 - `lib/fonts/FontsWindow.svelte`: the [Fonts window](@/docs/builder-fonts.md).

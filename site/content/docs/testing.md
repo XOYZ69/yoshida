@@ -36,6 +36,7 @@ Run in `web/`. These need no browser, only the built WASM modules (`npm run wasm
 | `tests/fonts.mjs` | font readers and the Google Fonts catalog |
 | `tests/hexcolor.mjs` | the hex colour helper against the core's rules |
 | `tests/progress-math.mjs` | export progress and time left |
+| `tests/project-stage.mjs` | the Project stage: what is still to do per design and set, files and layers and unused assets, edits of `yoshida.json` that keep unknown keys |
 
 Run one with the command at the top of the file, for example `node tests/expr-core.mjs`.
 
@@ -70,6 +71,7 @@ node tests/ui-organise.mjs http://localhost:4173/
 | `ui-folder.mjs` | linking a project to a folder: writing as you work, outside changes, keeping either version, reconnecting after a reload or a lost permission, unlinking (the folder picker is replaced by a folder in the browser's private file system) |
 | `ui-file-types.mjs` | the Files tab: icons per file kind, selected file details, upload target, size column |
 | `ui-components.mjs` | components (create, include, edit in place, detach, duplicate) and colour tags |
+| `ui-project.mjs` | the Project stage: the to-do overview and its links, card checks in the background, stats and render cost, every setting of `yoshida.json` with undo, a broken manifest left alone, 100 sets with 2,000 cards |
 
 A failed run writes screenshots to `web/test-results/`; CI uploads them as the `ui-test-results` artifact. When you change an example, update the tests that read it: several look for specific cards, layers and values of the poker and board game examples.
 
