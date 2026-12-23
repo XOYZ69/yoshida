@@ -1121,7 +1121,7 @@ const folds = new Folds("inspector");
 {/snippet}
 
 {#snippet effectsSection()}
-  <section>
+  <section class:folded={folds.shut('effects')}>
     {@render head('effects', 'Effects')}
     {#each effects as fx, i}
       <div class="effect">
@@ -1152,7 +1152,7 @@ const folds = new Folds("inspector");
 {/snippet}
 
 {#snippet repeatSection()}
-    <section data-goto="repeat">
+    <section class:folded={folds.shut('repeat')} data-goto="repeat">
       {@render head('repeat', 'Repeat')}
       <div class="field-like">
         <span class="lbl">mode</span>
@@ -1211,7 +1211,7 @@ const folds = new Folds("inspector");
 
 {#snippet layoutSection()}
   {@const dir = layoutDirection}
-  <section data-goto="layout">
+  <section class:folded={folds.shut('layout')} data-goto="layout">
     {@render head('layout', 'Layout')}
     <div class="field-like">
       <span class="lbl">direction</span>
@@ -1312,7 +1312,7 @@ const folds = new Folds("inspector");
       <p class="hint">Drag any of them on the canvas to move them together. Arrow keys nudge, Ctrl+C / Ctrl+V copy and paste.</p>
     </section>
   {:else if id && own && eff}
-    <section>
+    <section class:folded={folds.shut('layer')}>
       {@render head('layer', type === 'group' || type === 'divider' ? type : `${type} layer`)}
       <div class="field-like">
         <span class="lbl">id</span>
@@ -1336,7 +1336,7 @@ const folds = new Folds("inspector");
       <p class="hint">A divider only organises the layer list: it is never drawn and cannot be referenced. Drag layers above or below it.</p>
     </section>
   {:else if ids.length === 1 && id && own && eff && isGroupLayer}
-    <section>
+    <section class:folded={folds.shut('group')}>
       {@render head('group', 'Group contents')}
       {#if typeof eff.include === 'string'}
         <div class="component-note">
@@ -1364,7 +1364,7 @@ const folds = new Folds("inspector");
     </section>
     {#if typeof eff.include === 'string'}
       {@const inc = String(eff.include)}
-      <section data-goto="args">
+      <section class:folded={folds.shut('args')} data-goto="args">
         {@render head('args', 'Args')}
         <ComponentArgs
           params={componentInfo(inc)?.params ?? null}
@@ -1385,7 +1385,7 @@ const folds = new Folds("inspector");
         />
       </section>
     {/if}
-    <section>
+    <section class:folded={folds.shut('origin')}>
       {@render head('origin', 'Origin')}
       <Field label="translate.x" kind="number" optional value={ownVal(['translate', 'x'])} fallback={0} title="Moves everything inside; coordinates inside the group are relative to this point" bindings={numberParams} error={errorAt(['translate', 'x'])} path={pathOf(['translate', 'x'])} onchange={(v) => set(['translate', 'x'], v)} />
       <Field label="translate.y" kind="number" optional value={ownVal(['translate', 'y'])} fallback={0} bindings={numberParams} error={errorAt(['translate', 'y'])} path={pathOf(['translate', 'y'])} onchange={(v) => set(['translate', 'y'], v)} />
@@ -1396,7 +1396,7 @@ const folds = new Folds("inspector");
     {@render effectsSection()}
   {:else if ids.length === 1 && id && own && eff}
 
-    <section>
+    <section class:folded={folds.shut('position')}>
       {@render head('position', 'Position and size')}
       {@render alignBar(true)}
       {#if type === 'polygon'}
@@ -1506,7 +1506,7 @@ const folds = new Folds("inspector");
       <Field label="rotate" kind="number" optional value={ownVal(['rotate'])} fallback={effVal(['rotate']) ?? 0} title="Degrees clockwise around the anchor point (polygons with a point list, paths without a box and groups: their centre)" bindings={numberParams} error={errorAt(['rotate'])} path={pathOf(['rotate'])} onchange={(v) => set(['rotate'], v)} />
     </section>
 
-    <section>
+    <section class:folded={folds.shut('appearance')}>
       {@render head('appearance', 'Appearance')}
       {#if type === 'text'}
         <Field label="text" kind="template" value={ownVal(['text']) ?? effVal(['text'])} bindings={textParams} error={errorAt(['text'])} path={pathOf(['text'])} onchange={(v) => set(['text'], v)} />
@@ -1691,7 +1691,7 @@ const folds = new Folds("inspector");
     {@render effectsSection()}
   {:else if !ids.length}
     {#if component}
-    <section>
+    <section class:folded={folds.shut('component')}>
       {@render head('component', 'Component', true)}
       <Field label="name" kind="text" value={doc.name} error={errorAt(['name'])} onchange={(v) => setDoc(['name'], v ?? '')} />
       <Field label="note" kind="text" optional value={doc.note} onchange={(v) => setDoc(['note'], v)} />
@@ -1703,7 +1703,7 @@ const folds = new Folds("inspector");
       {@render problemChip()}
     </section>
     {:else}
-    <section>
+    <section class:folded={folds.shut('design')}>
       {@render head('design', 'Design', true)}
       <Field label="name" kind="text" value={doc.name} error={errorAt(['name'])} onchange={(v) => setDoc(['name'], v ?? '')} />
       <Field label="width" kind="number" value={getPath(doc, ['canvas', 'width'])} bindings={numberParams} error={errorAt(['canvas', 'width'])} path={pathOf(['canvas', 'width'])} onchange={(v) => setDoc(['canvas', 'width'], v)} />
@@ -1714,7 +1714,7 @@ const folds = new Folds("inspector");
       <Field label="note" kind="text" optional value={doc.note} onchange={(v) => setDoc(['note'], v)} />
       {@render problemChip()}
     </section>
-    <section>
+    <section class:folded={folds.shut('constants')}>
       {@render head('constants', 'Constants')}
       {#each consts as [name, v] (name)}
         {@const shape = constShape(v)}
@@ -1760,7 +1760,7 @@ const folds = new Folds("inspector");
       <p class="hint">A value every layer can use by name, such as a tile size. An expression can use params and the constants above it; a typed constant (number, text, bool, color or a list of them) holds a value as it is.</p>
     </section>
     {/if}
-    <section>
+    <section class:folded={folds.shut('functions')}>
       {@render head('functions', 'Functions')}
       {#each functions as [name, fn]}
         <div class="effect" data-goto="function:{name}">
@@ -1791,7 +1791,7 @@ const folds = new Folds("inspector");
       </div>
       <p class="hint">A formula with arguments, such as <code>tile_x(i)</code>, that layers call instead of repeating it. Argument types: number, text, bool, color.</p>
     </section>
-    <section>
+    <section class:folded={folds.shut('fonts')}>
       <div class="section-head">
         {@render head('fonts', 'Fonts')}
         <span class="spacer"></span>
@@ -1923,9 +1923,10 @@ const folds = new Folds("inspector");
   .hd.shut {
     margin-bottom: 0;
   }
-  section:has(> .hd.shut) > :global(:not(.hd)),
-  section:has(> .section-head > .hd.shut) > :global(:not(.section-head)),
-  .section-head:has(> .hd.shut) > :global(:not(.hd)) {
+  /* A class, not `:has(.shut)`: with that the browser looked at the whole
+     inspector again for every element added to it or removed. */
+  section.folded > :global(:not(.hd, .section-head)),
+  section.folded > .section-head > :global(:not(.hd)) {
     display: none;
   }
   .field-like {
