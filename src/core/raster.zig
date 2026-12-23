@@ -1008,6 +1008,56 @@ pub fn tintReplace(b: *Bitmap, c: Color, strength: f32) void {
 
 /// Multiplies every pixel of `b` by the coverage of `mask` (a bitmap of
 /// the same position and size).
+/// `maskBy` with the mask `drawShape(mask, .rect, x, y, w, h, radius,
+/// white, null)` would draw, without drawing it: the same pixels come out,
+/// but the inside of the rounded box, which the mask keeps as it is, is
+/// skipped. Pixels outside the shape's reach are cleared.
+pub fn maskRoundRect(b: *Bitmap, x: f32, y: f32, w: f32, h: f32, radius: f32) void {
+    const white = paint(Color.white, 1);
+    const bx1 = b.x + @as(i32, @intCast(b.w));
+    const r = b.clip(@intFromFloat(@floor(x - 1)), @intFromFloat(@floor(y - 1)), @intFromFloat(@ceil(x + w + 1)), @intFromFloat(@ceil(y + h + 1))) orelse {
+        @memset(b.px, 0);
+        return;
+    };
+    const hw = w / 2;
+    const hh = h / 2;
+    const cx = x + hw;
+    const cy = y + hh;
+    const rad = std.math.clamp(radius, 0, @min(hw, hh));
+    // As in drawShape: pixels this far inside every edge are fully covered.
+    const inset = rad + 1.5;
+    const flat = hw > inset and hh > inset;
+    const sx0: i32 = if (flat) @max(r[0], @as(i32, @intFromFloat(@ceil(cx - (hw - inset) - 0.5)))) else r[2];
+    const sx1: i32 = if (flat) @min(r[2], @as(i32, @intFromFloat(@floor(cx + (hw - inset) - 0.5))) + 1) else r[2];
+    var py = b.y;
+    while (py < b.y + @as(i32, @intCast(b.h))) : (py += 1) {
+        const row = b.px[@as(usize, @intCast(py - b.y)) * b.w * 4 ..][0 .. b.w * 4];
+        if (py < r[1] or py >= r[3]) {
+            @memset(row, 0);
+            continue;
+        }
+        @memset(row[0 .. @as(usize, @intCast(r[0] - b.x)) * 4], 0);
+        @memset(row[@as(usize, @intCast(r[2] - b.x)) * 4 .. @as(usize, @intCast(bx1 - b.x)) * 4], 0);
+        const fy = @as(f32, @floatFromInt(py)) + 0.5 - cy;
+        const row_flat = flat and @abs(fy) <= hh - inset and sx0 < sx1;
+        var px = r[0];
+        while (px < r[2]) : (px += 1) {
+            if (row_flat and px == sx0) {
+                px = sx1 - 1;
+                continue;
+            }
+            const fx = @as(f32, @floatFromInt(px)) + 0.5 - cx;
+            const cov = clampf(0.5 - sdRoundBox(fx, fy, hw, hh, rad), 0, 1);
+            var q = [4]u16{ 0, 0, 0, 0 };
+            if (cov > 0) blendAt(&q, white, cov);
+            const m: u32 = q[3];
+            if (m == 65535) continue;
+            const o = row[@as(usize, @intCast(px - b.x)) * 4 ..][0..4];
+            inline for (0..4) |k| o[k] = @intCast((@as(u32, o[k]) * m + 32767) / 65535);
+        }
+    }
+}
+
 pub fn maskBy(b: *Bitmap, mask: *const Bitmap) void {
     std.debug.assert(b.x == mask.x and b.y == mask.y and b.w == mask.w and b.h == mask.h);
     var i: usize = 0;
@@ -1516,6 +1566,30 @@ fn webpFromPixels(gpa: Allocator, w: u32, h: u32, px: []const u8, channels: u8, 
     defer c.WebPFree(data);
     if (len == 0 or data == null) return error.EncodeFailed;
     return gpa.dupe(u8, data.?[0..len]);
+}
+
+test "maskRoundRect gives the pixels of drawShape and maskBy" {
+    const gpa = std.testing.allocator;
+    var prng = std.Random.DefaultPrng.init(7);
+    const rnd = prng.random();
+    const boxes = [_][5]f32{
+        .{ 3.3, 2.7, 80.4, 50.2, 12.5 }, .{ 0, 0, 90, 60, 30 },      .{ -5.5, 4.25, 120, 40, 8 },
+        .{ 10, 10, 6, 6, 2 },            .{ 1.5, 1.5, 70, 55, 0.5 }, .{ 20, -30, 40, 200, 100 },
+    };
+    for (boxes) |bx| {
+        var a = try Bitmap.init(gpa, -3, 2, 96, 64);
+        defer a.deinit(gpa);
+        for (a.px) |*v| v.* = rnd.int(u16);
+        var b = try Bitmap.init(gpa, -3, 2, 96, 64);
+        defer b.deinit(gpa);
+        @memcpy(b.px, a.px);
+        var mask = try Bitmap.init(gpa, a.x, a.y, a.w, a.h);
+        defer mask.deinit(gpa);
+        drawShape(&mask, .rect, bx[0], bx[1], bx[2], bx[3], bx[4], paint(Color.white, 1), null);
+        maskBy(&a, &mask);
+        maskRoundRect(&b, bx[0], bx[1], bx[2], bx[3], bx[4]);
+        try std.testing.expectEqualSlices(u16, a.px, b.px);
+    }
 }
 
 test "jpeg over a background" {

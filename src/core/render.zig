@@ -3365,15 +3365,15 @@ const Ctx = struct {
                 try raster.drawImage(ctx.gpa, target, drawn, dx, dy, dw, dh, .{ lf, tf, lf + wf, tf + hf }, r.smoothing == .bilinear, 1);
                 // The image is alone on `target` (see `paintsAlone`).
                 if (r.tint) |t| if (!r.tint_svg) raster.tintReplace(target, t, @floatCast(r.tint_strength));
-                if (r.clip.len >= 3 or r.radius > 0) {
-                    // Clip to the polygon or the rounded box: keep only the
-                    // pixels the shape covers.
+                if (r.clip.len < 3 and r.radius > 0) {
+                    // Clip to the rounded box: only its edge needs a look.
+                    raster.maskRoundRect(target, lf, tf, wf, hf, radius);
+                } else if (r.clip.len >= 3) {
+                    // Clip to the polygon: keep only the pixels it covers.
                     var mask = try raster.Bitmap.init(ctx.gpa, target.x, target.y, target.w, target.h);
                     defer mask.deinit(ctx.gpa);
                     const white = raster.paint(Color.white, 1);
-                    if (r.clip.len >= 3) {
-                        try raster.fillPolygon(ctx.gpa, &mask, try ctx.scalePoints(r.clip), white);
-                    } else raster.drawShape(&mask, .rect, lf, tf, wf, hf, radius, white, null);
+                    try raster.fillPolygon(ctx.gpa, &mask, try ctx.scalePoints(r.clip), white);
                     raster.maskBy(target, &mask);
                 }
             },
