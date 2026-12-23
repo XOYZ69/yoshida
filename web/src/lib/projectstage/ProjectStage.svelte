@@ -160,7 +160,7 @@ const n = (k: number) => k.toLocaleString("en");
   {:else if ui.section === 'backup' && backups}
     <BackupPanel {backups} {project} {saved} />
   {:else}
-    <Settings {project} reviewer={review.reviewer} {text} {write} {go} />
+    <Settings {project} {text} {write} {go} />
   {/if}
   <div class="status" data-testid="project-status">{project.status}</div>
 </section>

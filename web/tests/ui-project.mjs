@@ -696,11 +696,17 @@ m = await manifest((d) => d.sets[0].name === "heroes");
 ok("and back again", m?.sets[1].back === "heroes");
 
 // The reviewer name is the browser's, not the project's.
+await p.click("[data-testid=open-user-settings]");
 await p.fill("[data-testid=setting-reviewer]", "Rin");
 await p.press("[data-testid=setting-reviewer]", "Tab");
 ok(
 	"the reviewer name is kept in this browser",
 	(await p.evaluate(() => localStorage.getItem("yoshida.reviewer"))) === "Rin",
+);
+await p.keyboard.press("Escape");
+ok(
+	"Esc closes the settings window",
+	(await p.locator("[data-testid=settings-window]").count()) === 0,
 );
 
 // The selected section is remembered across stages.

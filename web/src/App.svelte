@@ -108,7 +108,7 @@
 		paramFromHost,
 		passArgEverywhere,
 	} from "./lib/components/host";
-	import { type LayerTag, layerTags, tagLabels } from "./lib/tags";
+	import { type LayerTag, layerTags, tagLabel } from "./lib/tags";
 	import {
 		type CheckResult,
 		type ComponentPreview,
@@ -165,7 +165,6 @@
 		projectZip,
 		slug,
 		textOf,
-		UTC_OFFSET_LIMIT,
 		groupSets,
 		newProjectFiles,
 		withSet,
@@ -204,7 +203,6 @@
 	import { THUMB_H, THUMB_W, Watch } from "./lib/state/watch.svelte";
 	import { paramsThatChangeLook, setCanvas } from "./lib/watch";
 	import WatchStrip from "./lib/ui/WatchStrip.svelte";
-	import { ProjectSettings } from "./lib/state/settings.svelte";
 	import {
 		createExporter,
 		type ServerInfo,
@@ -213,6 +211,8 @@
 	import { FolderSync } from "./lib/state/folder.svelte";
 	import { History, type Snapshot } from "./lib/state/history.svelte";
 	import { DesignPanels } from "./lib/state/layout.svelte";
+	import SettingsWindow from "./lib/settings/SettingsWindow.svelte";
+	import { closeSettings, openSettings, prefs, settingsWindow } from "./lib/settings/state.svelte";
 	import {
 		deleteProject,
 		formatAge,
@@ -1544,10 +1544,17 @@
 				action: () => runCommand("snapshots"),
 			},
 			{
+				label: "Export cards…",
+				icon: "download",
+				disabled: !!busy || !sets.length || !!editingComponent,
+				action: exporter.openExport,
+			},
+			{
 				label: "Project settings…",
-				detail: "UTC offset for render time",
+				icon: "settings",
+				detail: "name, sets, sheets, UTC offset",
 				disabled: !open,
-				action: settings.show,
+				action: () => openSettings("project"),
 			},
 			{
 				label: "Rename…",
@@ -2070,11 +2077,6 @@
 		return d ? textOf(d) : undefined;
 	}
 
-	const settings = new ProjectSettings({
-		project,
-		write: (path, text) => updateFile(path, text, true),
-	});
-
 	/**
 	 * Adds font and license files, declares font names in the design and
 	 * switches the selected text layer to `use`, all as one undo step.
@@ -2565,6 +2567,9 @@
 		);
 	}
 
+	/** The quick export buttons shown in the top bar (a user setting). */
+	const quick = $derived(prefs.get("quickExport"));
+
 	let jumpOpen = $state(false);
 	let projectBtn: HTMLButtonElement | undefined = $state();
 
@@ -2584,6 +2589,8 @@
 		{ id: "backup-all", label: "Back up all projects", keywords: "backup archive every saved projects zip" },
 		{ id: "snapshots", label: "Snapshots and restore", keywords: "backup restore history undo project" },
 		{ id: "functions", label: "Function reference", keywords: "help expressions f1" },
+		{ id: "settings-user", label: "User settings", detail: "Ctrl+,", keywords: "preferences options theme colours reset layout" },
+		{ id: "settings-project", label: "Project settings", keywords: "yoshida.json options sets sheet utc offset" },
 		{ id: "privacy", label: "Privacy and usage statistics", keywords: "telemetry" },
 	];
 
@@ -2671,6 +2678,8 @@
 		}
 		else if (id === "functions") openFunctions();
 		else if (id === "privacy") openPrivacy();
+		else if (id === "settings-user") openSettings("user");
+		else if (id === "settings-project") openSettings("project");
 		else if (id === "search") {
 			if (project.files.size) searchUi.show();
 			else project.status = "Open a project first.";
@@ -2779,7 +2788,15 @@
 		jump = { line: s.line, col: s.col, nonce: Math.random() };
 	}
 
-	/** Ctrl/Cmd+K and Ctrl/Cmd+Shift+F, before any field (CodeMirror included) sees them. */
+	/** Writes a file from a settings field, as an undo step. */
+	function writeSettings(path: string, text: string, key?: string) {
+		// A file the change makes goes again on undo.
+		const before = project.files.has(path) ? currentText(path) : null;
+		history.record(path, before, key ?? "");
+		updateFile(path, text, true);
+	}
+
+	/** Ctrl/Cmd+K, Ctrl/Cmd+, and Ctrl/Cmd+Shift+F, before any field (CodeMirror included) sees them. */
 	function onKeyCapture(e: KeyboardEvent) {
 		if (
 			(e.ctrlKey || e.metaKey) &&
@@ -2795,6 +2812,13 @@
 			e.stopPropagation();
 			jumpOpen = false;
 			searchUi.show();
+			return;
+		}
+		if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key === "," && !jumpOpen && !overlayOpen()) {
+			e.preventDefault();
+			e.stopPropagation();
+			if (settingsWindow.open) closeSettings();
+			else openSettings();
 			return;
 		}
 		if (
@@ -3705,7 +3729,7 @@
 					action: () => setTag(ids, null),
 				},
 				...layerTags.map((t) => ({
-					label: tagLabels[t],
+					label: tagLabel(t, prefs.get("palette") === "standard"),
 					color: `var(--tag-${t})`,
 					current: cur === t,
 					action: () => setTag(ids, t),
@@ -5218,17 +5242,21 @@
 			</span>
 			<StageTabs stage={project.stage} onstage={setStage} />
 			<span class="spacer"></span>
-			<span class="exports">
+			<span class="exports" class:none={!quick.length}>
+				{#if quick.length}
 				<span class="btn-group" role="group" aria-label="Export">
 					<span class="group-cap" aria-hidden="true"
 						><Icon name="download" /> <span class="lbl">Export</span></span
 					>
+					{#if quick.includes("png")}
 					<button
 						onclick={exporter.exportPng}
 						title="Export the card shown ({currentCard?.id ??
 							'none'}) as a PNG image, rendered in {hostWord()}"
 						disabled={!!busy || !currentSet?.ok || !currentCard || !!editingComponent}>PNG</button
 					>
+					{/if}
+					{#if quick.includes("zip")}
 					<button
 						onclick={exporter.exportZip}
 						disabled={!!busy || !currentSet?.ok || !!editingComponent}
@@ -5237,6 +5265,8 @@
 							? ', rendered on the server'
 							: ''}">ZIP</button
 					>
+					{/if}
+					{#if quick.includes("pdf")}
 					<button
 						onclick={exporter.exportPdf}
 						disabled={!!busy || !currentSet?.ok || !!editingComponent}
@@ -5245,6 +5275,8 @@
 							? ', rendered on the server'
 							: ''}">PDF</button
 					>
+					{/if}
+					{#if quick.includes("more")}
 					<button
 						bind:this={exporter.button}
 						onclick={exporter.openExport}
@@ -5253,8 +5285,10 @@
 						title="More formats and options: JPEG, WebP, SVG, vector PDF, 16-bit PNG, a higher resolution, crop marks, or every design at once"
 						>Export…</button
 					>
+					{/if}
 				</span>
-				{#if server?.render && !isDesktop()}
+				{/if}
+				{#if server?.render && !isDesktop() && quick.some((b) => b !== "png")}
 					<label
 						class="switch server"
 						title="ZIP and PDF exports are rendered by the yoshida server this editor comes from, instead of in {hostWord()}. The project files are uploaded, the server renders with all its CPU cores and the result is downloaded; the progress window shows each step. PNG always renders here."
@@ -5299,6 +5333,14 @@
 				><Icon name="lock" /> <span class="lbl">Privacy</span></button
 			>
 			<ThemeToggle />
+			<button
+				class="fn-btn icon-btn"
+				onclick={() => (settingsWindow.open ? closeSettings() : openSettings())}
+				aria-pressed={settingsWindow.open}
+				aria-label="Settings"
+				data-testid="settings-button"
+				title="Settings: yours and the project's (Ctrl+,)"><Icon name="settings" /></button
+			>
 		</header>
 
 		<!-- Design: today's whole editor. Kept in place (not unmounted) while
@@ -5805,12 +5847,7 @@
 				{review}
 				ui={projectUi}
 				text={currentText}
-				write={(path, text, key) => {
-					// A file the change makes goes again on undo.
-					const before = project.files.has(path) ? currentText(path) : null;
-					history.record(path, before, key ?? "");
-					updateFile(path, text, true);
-				}}
+				write={writeSettings}
 				undo={() => history.undo()}
 				redo={() => history.redo()}
 				go={projectGo}
@@ -5904,55 +5941,14 @@
 	/>
 {/if}
 
-{#if settings.open}
-	<Window
-		key="project-settings"
-		title="Project settings"
-		width={380}
-		fit
-		onclose={() => (settings.open = false)}
-	>
-		<div class="settings">
-			<label class="offset">
-				<span>UTC offset (hours)</span>
-				<input
-					type="number"
-					step="0.25"
-					min={-UTC_OFFSET_LIMIT}
-					max={UTC_OFFSET_LIMIT}
-					value={settings.offsetText}
-					onchange={(e) => {
-						// A bad entry leaves the field showing the stored offset, next to its error.
-						if (!settings.offsetEntered(e.currentTarget.value))
-							e.currentTarget.value = settings.offsetText;
-					}}
-				/>
-			</label>
-			<p class="note">
-				The core uses this offset with the UTC time of each render for
-				render.date and render.time. Empty or 0 means UTC.
-			</p>
-			<button
-				type="button"
-				onclick={() => settings.setUtcOffset(-new Date().getTimezoneOffset() / 60 || 0)}
-			>Use my browser's offset</button>
-			{#if settings.offsetError}<p class="err" role="alert">{settings.offsetError}</p>{/if}
-			<label class="offset">
-				<span>Your name for reviews</span>
-				<input
-					type="text"
-					maxlength="60"
-					placeholder="Optional, e.g. a username"
-					value={review.reviewer.name}
-					onchange={(e) => review.reviewer.set(e.currentTarget.value)}
-				/>
-			</label>
-			<p class="note">
-				Written next to the marks and comments you add in card review.
-				It is kept in this browser only, not in the project.
-			</p>
-		</div>
-	</Window>
+{#if settingsWindow.open}
+	<SettingsWindow
+		{project}
+		reviewer={review.reviewer}
+		text={currentText}
+		write={writeSettings}
+		go={projectGo}
+	/>
 {/if}
 
 {#if review.keysOpen}
@@ -6641,6 +6637,9 @@
 		padding: 0 10px;
 		gap: 6px;
 	}
+	.exports.none {
+		display: none;
+	}
 	.exports .btn-group button {
 		padding: 0 11px;
 		font-weight: 500;
@@ -6933,33 +6932,6 @@
 		color: var(--err);
 		font-size: 12px;
 		margin: 0;
-	}
-	.settings {
-		display: grid;
-		gap: 12px;
-		padding: 4px 2px;
-	}
-	.settings .offset {
-		display: grid;
-		grid-template-columns: 1fr 120px;
-		align-items: center;
-		gap: 8px;
-	}
-	.settings .offset input {
-		width: 100%;
-	}
-	.settings .note {
-		margin: 0;
-		color: var(--muted);
-		font-size: 12px;
-	}
-	.settings .err {
-		margin: 0;
-		color: var(--err);
-		font-size: 12px;
-	}
-	.settings button {
-		justify-self: start;
 	}
 	.qa-keys {
 		padding: 14px 18px 16px;

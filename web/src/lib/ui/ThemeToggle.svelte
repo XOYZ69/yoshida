@@ -1,7 +1,8 @@
 <script lang="ts">
-// Cycles the colour scheme: follow the system, light, dark.
-import { onMount } from "svelte";
-import { applyTheme, loadTheme, nextTheme, setTheme, THEME_KEY, type ThemePref } from "../theme";
+// Cycles the colour scheme: follow the system, light, dark. The settings
+// window has the same choice.
+import { prefs } from "../settings/state.svelte";
+import { nextTheme, type ThemePref } from "../theme";
 
 const labels: Record<ThemePref, string> = {
 	system: "Theme: follows your system",
@@ -9,23 +10,11 @@ const labels: Record<ThemePref, string> = {
 	dark: "Theme: dark",
 };
 
-let pref: ThemePref = $state(loadTheme());
+const pref = $derived(prefs.theme);
 
 function toggle() {
-	pref = nextTheme(pref);
-	setTheme(pref);
+	prefs.theme = nextTheme(pref);
 }
-
-onMount(() => {
-	// Keep open tabs (editor and site) in step when the choice changes in another one.
-	const onStorage = (e: StorageEvent) => {
-		if (e.key !== THEME_KEY && e.key !== null) return;
-		pref = loadTheme();
-		applyTheme(pref);
-	};
-	window.addEventListener("storage", onStorage);
-	return () => window.removeEventListener("storage", onStorage);
-});
 </script>
 
 <button class="theme" onclick={toggle} title="{labels[pref]} (click to change)" aria-label={labels[pref]}>

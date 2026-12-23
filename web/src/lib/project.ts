@@ -644,33 +644,6 @@ export const MANIFEST = "yoshida.json";
 /** Range of the manifest's utc_offset, in hours. */
 export const UTC_OFFSET_LIMIT = 14;
 
-/** The manifest's utc_offset in hours; 0 when absent or not a valid number. */
-export function utcOffsetOf(text: string | undefined): number {
-	if (!text) return 0;
-	try {
-		const v = JSON.parse(text)?.utc_offset;
-		return typeof v === "number" && Math.abs(v) <= UTC_OFFSET_LIMIT ? v : 0;
-	} catch {
-		return 0;
-	}
-}
-
-/**
- * The manifest text with utc_offset set to `hours` (the key is left out when
- * 0). A missing manifest starts as `{ "format": 1 }`. Other keys keep their
- * order. Throws when the existing text is not JSON.
- */
-export function withUtcOffset(text: string | undefined, hours: number): string {
-	const doc: Record<string, unknown> = text?.trim()
-		? JSON.parse(text)
-		: { format: 1 };
-	if (!doc || typeof doc !== "object" || Array.isArray(doc))
-		throw new Error("yoshida.json is not an object");
-	if (hours === 0) delete doc.utc_offset;
-	else doc.utc_offset = hours;
-	return formatJson(doc);
-}
-
 /** A set entry of the manifest. */
 export type ManifestSet = {
 	name: string;
@@ -709,7 +682,9 @@ export function newProjectFiles(name: string, stem: string): Files {
 	return new Map([
 		[
 			MANIFEST,
-			enc.encode(withSet(formatJson({ format: 1, name }), { name: stem, design, cards })),
+			enc.encode(
+				withSet(formatJson({ format: 1, name }), { name: stem, design, cards }),
+			),
 		],
 		[design, enc.encode(blankDesign(name))],
 		[cards, enc.encode(blankCards(design, name))],
@@ -720,5 +695,7 @@ export function newProjectFiles(name: string, stem: string): Files {
 export function groupSets<T extends { group: string }>(list: T[]): T[] {
 	const order: string[] = [];
 	for (const s of list) if (!order.includes(s.group)) order.push(s.group);
-	return [...list].sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
+	return [...list].sort(
+		(a, b) => order.indexOf(a.group) - order.indexOf(b.group),
+	);
 }

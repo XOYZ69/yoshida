@@ -1,0 +1,221 @@
+<script lang="ts">
+// The "User" tab: settings of the person, kept in this browser.
+import { resetLayout } from "../state/layout.svelte";
+import type { Reviewer } from "../state/reviewer.svelte";
+import { layerTags } from "../tags";
+import { openSettings as openPrivacy } from "../telemetry/state.svelte";
+import type { ThemePref } from "../theme";
+import Category from "./Category.svelte";
+import {
+	PALETTES,
+	QUICK_EXPORTS,
+	type QuickExport,
+	SATURATIONS,
+} from "./prefs";
+import { prefs } from "./state.svelte";
+
+let { reviewer }: { reviewer: Reviewer } = $props();
+
+const THEMES: { id: ThemePref; label: string }[] = [
+	{ id: "system", label: "System" },
+	{ id: "light", label: "Light" },
+	{ id: "dark", label: "Dark" },
+];
+const EXPORT_LABEL: Record<QuickExport, string> = {
+	png: "PNG",
+	zip: "ZIP",
+	pdf: "PDF",
+	more: "Export…",
+};
+
+const shown = $derived(prefs.get("quickExport"));
+const showExport = (b: QuickExport, on: boolean) =>
+	prefs.set(
+		"quickExport",
+		QUICK_EXPORTS.filter((x) => (x === b ? on : shown.includes(x))),
+	);
+let done = $state("");
+</script>
+
+{#snippet choice(label: string, name: string, options: readonly { id: string; label: string }[], value: string, set: (v: string) => void)}
+  <div class="f">
+    <span class="l">{label}</span>
+    <span class="seg" role="radiogroup" aria-label={label}>
+      {#each options as o (o.id)}
+        <label class:on={o.id === value}><input type="radio" name="setting-{name}" value={o.id} checked={o.id === value} onchange={() => set(o.id)} data-testid="setting-{name}-{o.id}" />{o.label}</label>
+      {/each}
+    </span>
+  </div>
+{/snippet}
+
+<Category id="appearance" title="Appearance">
+  {@render choice('Theme', 'theme', THEMES, prefs.theme, (v) => (prefs.theme = v as ThemePref))}
+  {@render choice('Saturation', 'saturation', SATURATIONS, prefs.get('saturation'), (v) => prefs.set('saturation', v as (typeof SATURATIONS)[number]['id']))}
+  <p class="help">Of the accent, layer, file and code colours. Error, warning and review colours stay as they are.</p>
+  <div class="f top">
+    <span class="l" id="palette-label">Layer colours</span>
+    <div class="pals" role="radiogroup" aria-labelledby="palette-label">
+      {#each PALETTES as p (p.id)}
+        <label class="pal" title={p.note}>
+          <input type="radio" name="setting-palette" value={p.id} checked={prefs.get('palette') === p.id} onchange={() => prefs.set('palette', p.id)} data-testid="setting-palette-{p.id}" />
+          <span class="pn">{p.label}</span>
+          <span class="sws" data-palette={p.id} aria-hidden="true">{#each layerTags as t}<i style:background="var(--tag-{t})"></i>{/each}<i class="cmp"></i></span>
+        </label>
+      {/each}
+    </div>
+  </div>
+  <p class="help">The colour tags of layers and groups, and components (the last one). Only how they look here: the design keeps the tag.</p>
+</Category>
+
+<Category id="topbar" title="Top bar">
+  <div class="f">
+    <span class="l">Quick export</span>
+    {#each QUICK_EXPORTS as b (b)}
+      <label class="chk"><input type="checkbox" checked={shown.includes(b)} onchange={(e) => showExport(b, e.currentTarget.checked)} data-testid="setting-export-{b}" /> {EXPORT_LABEL[b]}</label>
+    {/each}
+  </div>
+  <p class="help">The buttons shown. Export is always in the project menu, in Review and under Ctrl+K.</p>
+</Category>
+
+<Category id="review" title="Review">
+  <label class="f">
+    <span class="l">Your name</span>
+    <input class="name" value={reviewer.name} placeholder="Optional, e.g. a username" maxlength="60" onchange={(e) => reviewer.set(e.currentTarget.value)} data-testid="setting-reviewer" />
+  </label>
+  <p class="help">Written next to your review marks and comments.</p>
+</Category>
+
+<Category id="windows" title="Panels and windows">
+  <div class="f">
+    <span class="l">Sizes</span>
+    <button type="button" onclick={() => { resetLayout(); done = 'Back to the defaults.'; }} data-testid="setting-reset-layout">Reset layout</button>
+    <span class="ok" role="status">{done}</span>
+  </div>
+  <p class="help">Every panel and window back to its first size and place. One alone: double-click its edge or corner.</p>
+</Category>
+
+<Category id="privacy" title="Privacy">
+  <div class="f">
+    <span class="l">Statistics</span>
+    <button type="button" onclick={() => openPrivacy()}>Privacy and usage statistics…</button>
+  </div>
+</Category>
+
+<style>
+  .f {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    min-height: 30px;
+    padding: 0 12px;
+  }
+  .f.top {
+    align-items: flex-start;
+    margin-top: 4px;
+  }
+  .l {
+    flex: none;
+    width: 90px;
+    color: var(--muted);
+  }
+  .top > .l {
+    line-height: 22px;
+  }
+  .help {
+    margin: 0 12px 6px 112px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .help:last-child {
+    margin-bottom: 0;
+  }
+  .f button {
+    font-size: 12px;
+    height: 24px;
+    padding: 2px 10px;
+  }
+  .f .name {
+    flex: 0 1 260px;
+    height: 24px;
+    font-size: 12px;
+  }
+  .ok {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .chk {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .seg {
+    display: inline-flex;
+  }
+  .seg label {
+    display: inline-flex;
+    align-items: center;
+    height: 24px;
+    box-sizing: border-box;
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .seg label + label {
+    margin-left: -1px;
+  }
+  .seg label:first-child {
+    border-radius: 6px 0 0 6px;
+  }
+  .seg label:last-child {
+    border-radius: 0 6px 6px 0;
+  }
+  .seg label.on {
+    position: relative;
+    z-index: 1;
+    background: var(--sel);
+    border-color: var(--accent);
+  }
+  .seg label:focus-within:has(:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .seg input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .pals {
+    display: flex;
+    flex-direction: column;
+  }
+  .pal {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .pal input {
+    margin: 0;
+  }
+  .pn {
+    width: 158px;
+  }
+  .sws {
+    display: inline-flex;
+    gap: 2px;
+  }
+  .sws i {
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+  }
+  .sws .cmp {
+    margin-left: 4px;
+    background: var(--component);
+  }
+</style>

@@ -1,0 +1,104 @@
+// The user settings in use, shared by the whole editor, and the settings
+// window's state. Another tab's change applies here too.
+import {
+	applyTheme,
+	loadTheme,
+	setTheme,
+	THEME_KEY,
+	type ThemePref,
+} from "../theme";
+import { savePref } from "../ui/drag";
+import { Folds } from "../ui/folds.svelte";
+import {
+	ACCENT_TOKENS,
+	readPrefs,
+	SATURATIONS,
+	type UserPrefs,
+	withChroma,
+} from "./prefs";
+
+const KEY = "yoshida.settings";
+
+function stored(): string | null {
+	try {
+		return localStorage.getItem(KEY);
+	} catch {
+		return null;
+	}
+}
+
+class Prefs {
+	#values = $state.raw<UserPrefs>(readPrefs(stored()));
+	#theme = $state<ThemePref>(loadTheme());
+
+	constructor() {
+		window.addEventListener("storage", (e) => {
+			if (e.key === null || e.key === THEME_KEY) {
+				this.#theme = loadTheme();
+				applyTheme(this.#theme);
+			}
+			if (e.key === null || e.key === KEY) {
+				this.#values = readPrefs(stored());
+				this.apply();
+			}
+		});
+	}
+
+	/** One setting, e.g. `prefs.get("palette")`. */
+	get<K extends keyof UserPrefs>(key: K): UserPrefs[K] {
+		return this.#values[key];
+	}
+
+	set<K extends keyof UserPrefs>(key: K, value: UserPrefs[K]) {
+		this.#values = { ...this.#values, [key]: value };
+		savePref(KEY, this.#values);
+		this.apply();
+	}
+
+	/** The colour scheme has its own storage key, shared with the website. */
+	get theme() {
+		return this.#theme;
+	}
+	set theme(v: ThemePref) {
+		this.#theme = v;
+		setTheme(v);
+	}
+
+	/** Puts the colours on the page. */
+	apply() {
+		const root = document.documentElement;
+		root.dataset.palette = this.#values.palette;
+		for (const t of ACCENT_TOKENS) root.style.removeProperty(`--${t}`);
+		const factor =
+			SATURATIONS.find((s) => s.id === this.#values.saturation)?.factor ?? 1;
+		if (factor === 1) return;
+		// All are read before the first is written: some name another.
+		const css = getComputedStyle(root);
+		const own = ACCENT_TOKENS.map((t) => css.getPropertyValue(`--${t}`).trim());
+		ACCENT_TOKENS.forEach((t, i) => {
+			if (own[i]) root.style.setProperty(`--${t}`, withChroma(own[i], factor));
+		});
+	}
+}
+
+export const prefs = new Prefs();
+
+export type SettingsTab = "user" | "project";
+
+export const settingsWindow = $state<{ open: boolean; tab: SettingsTab }>({
+	open: false,
+	tab: "user",
+});
+
+/** Opens the settings window, on a tab or on the last one shown. */
+export function openSettings(tab?: SettingsTab) {
+	if (tab) settingsWindow.tab = tab;
+	settingsWindow.open = true;
+}
+
+export function closeSettings() {
+	settingsWindow.open = false;
+}
+
+/** The folded categories of the settings window. */
+export const settingsFolds = new Folds("settings");

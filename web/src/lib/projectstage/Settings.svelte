@@ -1,16 +1,20 @@
 <script lang="ts">
 // The Project stage's settings: every field of yoshida.json (name, note,
 // UTC offset, set discovery, and each set with its design, cards, group,
-// canvas, param defaults, deck sheet and back), plus the reviewer name of
-// this browser. Each change is one undo step through the editor's write
-// path; keys the editor does not know stay as written, and a file that is
-// not a JSON object is shown, not rewritten.
+// canvas, param defaults, deck sheet and back). Each change is one undo step
+// through the editor's write path; keys the editor does not know stay as written, and a file that is
+// not a JSON object is shown, not rewritten. The settings window shows them
+// `stacked`, in foldable categories.
 import type { Diagnostic, Param, SetInfo } from "../engine";
 import { fileType } from "../filetypes";
 import { MANIFEST, textOf, UTC_OFFSET_LIMIT } from "../project";
+import Category from "../settings/Category.svelte";
+import { openSettings } from "../settings/state.svelte";
+import { Panel, winW } from "../state/layout.svelte";
 import type { Project } from "../state/project.svelte";
-import type { Reviewer } from "../state/reviewer.svelte";
+import FoldAll from "../ui/FoldAll.svelte";
 import Icon from "../ui/Icon.svelte";
+import PanelSplit from "../ui/PanelSplit.svelte";
 import Select from "../ui/Select.svelte";
 import type { Go } from "./go";
 import {
@@ -40,16 +44,17 @@ import {
 
 let {
 	project,
-	reviewer,
 	text,
 	write,
 	go,
+	stacked = false,
 }: {
 	project: Project;
-	reviewer: Reviewer;
 	text: (path: string) => string;
 	write: (path: string, text: string, key?: string) => void;
 	go: (to: Go) => void;
+	/** One column of categories (the settings window) instead of two columns. */
+	stacked?: boolean;
 } = $props();
 
 const exists = $derived(project.files.has(MANIFEST));
@@ -324,6 +329,20 @@ const otherParams = (entry: Json | undefined, params: Param[]) => {
 };
 
 const topUnknown = $derived(unknownKeys(doc, TOP_KEYS));
+/** The sets with more fields to show, for collapse all. */
+const foldable = $derived(
+	rawSets.map((_, i) => i).filter((i) => isObj(rawSets[i])),
+);
+
+const general = new Panel("project.settings", {
+	size: 340,
+	min: 240,
+	room: () => winW() - 420,
+});
+
+/** This browser's own UTC offset now, in hours. */
+const hereOffset = () => -new Date().getTimezoneOffset() / 60 || 0;
+
 const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
 </script>
 
@@ -343,7 +362,185 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
   </label>
 {/snippet}
 
-<div class="settings" data-testid="project-settings">
+{#snippet fileNote()}{MANIFEST}{exists ? '' : ' (not there yet; a change makes it)'}{/snippet}
+
+{#snippet generalFields()}
+  <label class="f">
+    <span class="l">Name</span>
+    <input value={str(doc.name)} disabled={locked} placeholder={project.name} onchange={(e) => setText(['name'], e.currentTarget.value)} data-testid="setting-name" />
+  </label>
+  <label class="f top">
+    <span class="l">Note</span>
+    <textarea rows="3" value={str(doc.note)} disabled={locked} onchange={(e) => setText(['note'], e.currentTarget.value)} data-testid="setting-note"></textarea>
+  </label>
+  {@render num(['utc_offset'], 'UTC offset', offsetRule, 'hours', false, '0')}
+  <p class="help">For render.date and render.time; -14 to 14, empty for UTC. <button class="link" disabled={locked} onclick={() => setValue(['utc_offset'], hereOffset() || undefined)} data-testid="setting-offset-here">Use this browser's</button></p>
+  <label class="f">
+    <span class="l">Find sets</span>
+    <span class="chk"><input type="checkbox" checked={doc.discover !== false} disabled={locked} onchange={(e) => setValue(['discover'], e.currentTarget.checked ? undefined : false)} data-testid="setting-discover" /> by file ending</span>
+  </label>
+  <p class="help">Card files (*.cards.json) and designs without cards become sets on their own. Off: only the sets listed here.</p>
+  {#if topUnknown.length}
+    <p class="help">Kept as written: {#each topUnknown as k, i}<code>{k}</code>{i < topUnknown.length - 1 ? ', ' : ''}{/each} (not a field yoshida knows).</p>
+  {/if}
+{/snippet}
+
+{#snippet problemList()}
+  <ul class="probs">
+    {#each problems as d}
+      <li><button class="pl" onclick={() => go({ stage: 'design', diagnostic: d })}><span class="sev {d.severity}">{d.severity === 'error' ? '●' : d.severity === 'warning' ? '▲' : '○'}</span><span class="msg">{d.message}</span><span class="where mono">{d.path}</span></button></li>
+    {/each}
+  </ul>
+{/snippet}
+
+{#snippet setActions()}
+  <FoldAll what="sets" total={foldable.length} shut={foldable.filter((i) => !open.has(i)).length} oncollapse={() => (open = new Set())} onexpand={() => (open = new Set(foldable))} />
+  <button class="add" disabled={locked || !designFiles.length} onclick={addSet} title={designFiles.length ? 'Add a set that uses a design' : 'The project has no design file'} data-testid="settings-add-set"><Icon name="plus" /> Set</button>
+{/snippet}
+
+{#snippet setList()}
+  <div class="sets" data-testid="settings-sets">
+    <div class="sr sh">
+      <span></span><span>Name</span><span>Design</span><span>Cards</span><span>Group</span><span></span>
+    </div>
+    {#each rawSets as entry, i (rowKeys[i])}
+      {#if !isObj(entry)}
+        <div class="sr">
+          <span class="ix">{i + 1}</span>
+          <span class="bad span3">Not a set: <code>{JSON.stringify(entry)}</code></span>
+          <span></span>
+          <span class="tools"><button class="ic" title="Remove" disabled={locked} onclick={() => removeSet(i)}><Icon name="trash" /></button></span>
+        </div>
+      {:else}
+        {@const info = infoOf(i)}
+        {@const isOpen = open.has(i)}
+        <div class="sr" class:open={isOpen} data-testid="settings-set" data-index={i}>
+          <button class="ix fold" aria-expanded={isOpen} aria-label="More fields of set {i + 1}" onclick={() => toggle(i)} data-testid="settings-set-more"><Icon name={isOpen ? 'chevron-down' : 'chevron-right'} /></button>
+          <span class="cell">
+            <input class="mono" class:bad={dupNames.has(setNames[i])} value={str(entry.name)} placeholder={`set${i + 1}`} disabled={locked} title={dupNames.has(setNames[i]) ? 'Another set has this name' : ''} onchange={(e) => renameSet(i, e.currentTarget.value.trim())} data-testid="settings-set-name" />
+          </span>
+          <span class="cell"><Select compact mono label="Design of set {i + 1}" value={str(entry.design)} disabled={locked} options={fileOptions(designFiles, str(entry.design))} onchange={(v) => setValue(['sets', i, 'design'], v)} /></span>
+          <span class="cell"><Select compact mono label="Cards of set {i + 1}" value={str(entry.cards)} disabled={locked} options={fileOptions(cardFiles, str(entry.cards), '(none: one card with the defaults)')} onchange={(v) => setValue(['sets', i, 'cards'], v || undefined)} /></span>
+          <span class="cell"><input value={str(entry.group)} placeholder={info?.design_name ?? ''} disabled={locked} onchange={(e) => setText(['sets', i, 'group'], e.currentTarget.value)} data-testid="settings-set-group" /></span>
+          <span class="tools">
+            <button class="ic" title="Move up" disabled={locked || i === 0} onclick={() => moveSet(i, i - 1)}><Icon name="up" /></button>
+            <button class="ic" title="Move down" disabled={locked || i === rawSets.length - 1} onclick={() => moveSet(i, i + 1)}><Icon name="down" /></button>
+            <button class="ic" title="Remove from {MANIFEST} (the files stay)" disabled={locked} onclick={() => removeSet(i)} data-testid="settings-set-remove"><Icon name="trash" /></button>
+          </span>
+        </div>
+        {#if isOpen}
+          {@const sheet = entry.sheet}
+          {@const back = backParts(entry.back)}
+          <div class="more" data-testid="settings-set-detail">
+            <div class="grp">
+              <h4>Canvas <span class="hint">replaces the design's, for this set</span></h4>
+              <div class="row">
+                {@render num(['sets', i, 'canvas', 'width'], 'Width', { above: 0 }, 'px')}
+                {@render num(['sets', i, 'canvas', 'height'], 'Height', { above: 0 }, 'px')}
+                {@render num(['sets', i, 'canvas', 'dpi'], 'DPI', { min: 0 })}
+                {@render num(['sets', i, 'canvas', 'bleed'], 'Bleed', { min: 0 }, 'px')}
+                <label class="f">
+                  <span class="l">Background</span>
+                  <input class="mono" value={str(valueAt(doc, ['sets', i, 'canvas', 'background']))} placeholder="#rrggbb" disabled={locked} onchange={(e) => setText(['sets', i, 'canvas', 'background'], e.currentTarget.value.trim())} />
+                </label>
+              </div>
+              {#if unknownKeys(entry.canvas, CANVAS_KEYS).length}<p class="help">Kept as written: {unknownKeys(entry.canvas, CANVAS_KEYS).join(', ')}</p>{/if}
+            </div>
+            <div class="grp">
+              <h4>Deck sheet
+                <label class="chk"><input type="checkbox" checked={isObj(sheet)} disabled={locked} onchange={(e) => setValue(['sets', i, 'sheet'], e.currentTarget.checked ? { cols: 3, rows: 3 } : undefined)} data-testid="settings-sheet" /> cards tiled on sheets</label>
+              </h4>
+              {#if isObj(sheet)}
+                <div class="row">
+                  {@render num(['sets', i, 'sheet', 'cols'], 'Columns', { integer: true, min: 1, max: 100 }, '', true)}
+                  {@render num(['sets', i, 'sheet', 'rows'], 'Rows', { integer: true, min: 1, max: 100 }, '', true)}
+                  <label class="f">
+                    <span class="l">Last slot</span>
+                    <Select compact label="Last slot of each sheet" value={lastKind(sheet.last)} disabled={locked}
+                      options={[{ value: 'none', label: 'a card' }, { value: 'blank', label: 'blank' }, { value: 'back', label: 'the back' }, { value: 'card', label: 'one card…' }]}
+                      onchange={(v) => setLast(i, v, v === 'card' ? (info?.cards[0]?.id ?? '') : '')} />
+                    {#if lastKind(sheet.last) !== 'card'}{@render err(['sets', i, 'sheet', 'last'])}{/if}
+                  </label>
+                  {#if lastKind(sheet.last) === 'card'}
+                    <label class="f">
+                      <span class="l">Card id</span>
+                      <input class="mono" value={str(sheet.last).slice(5)} disabled={locked} onchange={(e) => setLast(i, 'card', e.currentTarget.value)} />
+                      {@render err(['sets', i, 'sheet', 'last'])}
+                    </label>
+                  {/if}
+                  <label class="f grow">
+                    <span class="l">Note</span>
+                    <input value={str(sheet.note)} disabled={locked} onchange={(e) => setText(['sets', i, 'sheet', 'note'], e.currentTarget.value)} />
+                  </label>
+                </div>
+                {#if unknownKeys(sheet, SHEET_KEYS).length}<p class="help">Kept as written: {unknownKeys(sheet, SHEET_KEYS).join(', ')}</p>{/if}
+              {/if}
+            </div>
+            <div class="grp">
+              <h4>Back <span class="hint">for sheets with a back slot and print layouts with backs</span></h4>
+              <div class="row">
+                <label class="f">
+                  <span class="l">Set</span>
+                  <Select compact mono label="Back set" value={back.set} disabled={locked} options={[{ value: '', label: '(none)', muted: true }, ...allSetNames.map((n) => ({ value: n }))]} onchange={(v) => setBack(i, v, back.card)} />
+                </label>
+                <label class="f">
+                  <span class="l">Card id</span>
+                  <input class="mono" value={back.card} placeholder="its first card" disabled={locked || !back.set} onchange={(e) => setBack(i, back.set, e.currentTarget.value)} />
+                </label>
+              </div>
+            </div>
+            <div class="grp">
+              <h4>Param defaults <span class="hint">replace the design's default for the cards of this set; empty keeps it</span></h4>
+              {#if info?.params.length}
+                {@const own = designDefaults(info.design)}
+                <div class="params">
+                  {#each info.params as p (p.name)}
+                    {@const path = ['sets', i, 'params', p.name]}
+                    {@const v = valueAt(doc, path)}
+                    <label class="pf" class:set={v !== undefined}>
+                      <span class="pl2 mono" title={p.label ?? p.name}>{p.name}</span>
+                      {#if p.type === 'bool'}
+                        <Select compact label="{p.name} for this set" value={v === undefined ? '' : String(v)} disabled={locked} options={[{ value: '', label: `default (${defaultText(p, own, v !== undefined) || 'false'})`, muted: true }, { value: 'true' }, { value: 'false' }]} onchange={(x) => setParam(i, p, x)} />
+                      {:else if p.type === 'enum' && p.options?.length}
+                        <Select compact label="{p.name} for this set" value={v === undefined ? '' : String(v)} disabled={locked} options={[{ value: '', label: `default (${defaultText(p, own, v !== undefined)})`, muted: true }, ...p.options.map((o) => ({ value: o }))]} onchange={(x) => setParam(i, p, x)} />
+                      {:else}
+                        <input class:mono={p.type !== 'text'} class:bad={!!errors[keyOf(path)]} value={paramValueText(v)} placeholder={defaultText(p, own, v !== undefined)} disabled={locked} onchange={(e) => setParam(i, p, e.currentTarget.value)} data-testid="settings-param-{p.name}" />
+                      {/if}
+                      {@render err(path)}
+                    </label>
+                  {/each}
+                </div>
+              {:else}
+                <p class="help">{info ? 'The design has no params.' : 'The design could not be read, so its params are not known.'}</p>
+              {/if}
+              {#if otherParams(entry, info?.params ?? []).length}
+                <p class="help">Not params of the design (the check reports them): {#each otherParams(entry, info?.params ?? []) as k}<code>{k}</code> <button class="link" disabled={locked} onclick={() => setValue(['sets', i, 'params', k], undefined)}>remove</button> {/each}</p>
+              {/if}
+            </div>
+            {#if unknownKeys(entry, SET_KEYS).length}<p class="help">Kept as written: {unknownKeys(entry, SET_KEYS).join(', ')}</p>{/if}
+          </div>
+        {/if}
+      {/if}
+    {:else}
+      <p class="help pad">No sets listed. {doc.discover === false ? 'With "Find sets" off the project has no sets.' : 'The sets below are found by their file names.'}</p>
+    {/each}
+    {#if found.length}
+      <h4 class="foundh">Found by file ending <span class="cnt">{found.length}</span></h4>
+      {#each found as s (s.name)}
+        <div class="sr found" data-testid="settings-found">
+          <span></span>
+          <span class="mono cellt">{s.name}</span>
+          <span class="mono cellt muted">{s.design}</span>
+          <span class="mono cellt muted">{s.cards_file ?? '–'}</span>
+          <span></span>
+          <span class="tools"><button class="mini" disabled={locked} onclick={() => addFound(s)} title="List it in {MANIFEST}, to give it a group, sheet, back or overrides">Add</button></span>
+        </div>
+      {/each}
+    {/if}
+  </div>
+{/snippet}
+
+<div class="settings" class:stacked data-testid="project-settings">
   {#if m.error}
     <div class="callout bad" role="alert" data-testid="settings-locked">
       <Icon name="alert" />
@@ -354,192 +551,42 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
   {#if failure}
     <div class="callout bad" role="alert">{failure}</div>
   {/if}
-  <div class="cols">
-    <div class="general">
-      <h3>Project <span class="file mono">{MANIFEST}{exists ? '' : ' (not there yet; a change makes it)'}</span></h3>
-      <label class="f">
-        <span class="l">Name</span>
-        <input value={str(doc.name)} disabled={locked} placeholder={project.name} onchange={(e) => setText(['name'], e.currentTarget.value)} data-testid="setting-name" />
-      </label>
-      <label class="f top">
-        <span class="l">Note</span>
-        <textarea rows="3" value={str(doc.note)} disabled={locked} onchange={(e) => setText(['note'], e.currentTarget.value)} data-testid="setting-note"></textarea>
-      </label>
-      {@render num(['utc_offset'], 'UTC offset', offsetRule, 'hours', false, '0')}
-      <p class="help">For render.date and render.time; -14 to 14, empty for UTC.</p>
-      <label class="f">
-        <span class="l">Find sets</span>
-        <span class="chk"><input type="checkbox" checked={doc.discover !== false} disabled={locked} onchange={(e) => setValue(['discover'], e.currentTarget.checked ? undefined : false)} data-testid="setting-discover" /> by file ending</span>
-      </label>
-      <p class="help">Card files (*.cards.json) and designs without cards become sets on their own. Off: only the sets listed here.</p>
-      {#if topUnknown.length}
-        <p class="help">Kept as written: {#each topUnknown as k, i}<code>{k}</code>{i < topUnknown.length - 1 ? ', ' : ''}{/each} (not a field yoshida knows).</p>
-      {/if}
-
-      <h3>This browser</h3>
-      <label class="f">
-        <span class="l">Reviewer</span>
-        <input value={reviewer.name} placeholder="Your name" maxlength="60" onchange={(e) => reviewer.set(e.currentTarget.value)} data-testid="setting-reviewer" />
-      </label>
-      <p class="help">Written next to review marks and comments; not part of the project.</p>
-
+  {#if stacked}
+    <div class="stack">
+      <Category id="general" title="Project">
+        <p class="help at">{@render fileNote()}</p>
+        <div class="general">{@render generalFields()}</div>
+      </Category>
       {#if problems.length}
-        <h3>Problems in {MANIFEST} <span class="cnt">{problems.length}</span></h3>
-        <ul class="probs">
-          {#each problems as d}
-            <li><button class="pl" onclick={() => go({ stage: 'design', diagnostic: d })}><span class="sev {d.severity}">{d.severity === 'error' ? '●' : d.severity === 'warning' ? '▲' : '○'}</span><span class="msg">{d.message}</span><span class="where mono">{d.path}</span></button></li>
-          {/each}
-        </ul>
+        <Category id="problems" title="Problems in {MANIFEST}" count={problems.length}>{@render problemList()}</Category>
       {/if}
+      <Category id="sets" title="Sets in {MANIFEST}" count={rawSets.length}>
+        {#snippet actions()}{@render setActions()}{/snippet}
+        {@render setList()}
+      </Category>
     </div>
-
-    <div class="setsbox">
-      <div class="head">
-        <h3>Sets in {MANIFEST} <span class="cnt">{rawSets.length}</span></h3>
-        <span class="spacer"></span>
-        <button disabled={locked || !designFiles.length} onclick={addSet} title={designFiles.length ? 'Add a set that uses a design' : 'The project has no design file'} data-testid="settings-add-set"><Icon name="plus" /> Set</button>
-      </div>
-      <div class="sets" data-testid="settings-sets">
-        <div class="sr sh">
-          <span></span><span>Name</span><span>Design</span><span>Cards</span><span>Group</span><span></span>
-        </div>
-        {#each rawSets as entry, i (rowKeys[i])}
-          {#if !isObj(entry)}
-            <div class="sr">
-              <span class="ix">{i + 1}</span>
-              <span class="bad span3">Not a set: <code>{JSON.stringify(entry)}</code></span>
-              <span></span>
-              <span class="tools"><button class="ic" title="Remove" disabled={locked} onclick={() => removeSet(i)}><Icon name="trash" /></button></span>
-            </div>
-          {:else}
-            {@const info = infoOf(i)}
-            {@const isOpen = open.has(i)}
-            <div class="sr" class:open={isOpen} data-testid="settings-set" data-index={i}>
-              <button class="ix fold" aria-expanded={isOpen} aria-label="More fields of set {i + 1}" onclick={() => toggle(i)} data-testid="settings-set-more"><Icon name={isOpen ? 'chevron-down' : 'chevron-right'} /></button>
-              <span class="cell">
-                <input class="mono" class:bad={dupNames.has(setNames[i])} value={str(entry.name)} placeholder={`set${i + 1}`} disabled={locked} title={dupNames.has(setNames[i]) ? 'Another set has this name' : ''} onchange={(e) => renameSet(i, e.currentTarget.value.trim())} data-testid="settings-set-name" />
-              </span>
-              <span class="cell"><Select compact mono label="Design of set {i + 1}" value={str(entry.design)} disabled={locked} options={fileOptions(designFiles, str(entry.design))} onchange={(v) => setValue(['sets', i, 'design'], v)} /></span>
-              <span class="cell"><Select compact mono label="Cards of set {i + 1}" value={str(entry.cards)} disabled={locked} options={fileOptions(cardFiles, str(entry.cards), '(none: one card with the defaults)')} onchange={(v) => setValue(['sets', i, 'cards'], v || undefined)} /></span>
-              <span class="cell"><input value={str(entry.group)} placeholder={info?.design_name ?? ''} disabled={locked} onchange={(e) => setText(['sets', i, 'group'], e.currentTarget.value)} data-testid="settings-set-group" /></span>
-              <span class="tools">
-                <button class="ic" title="Move up" disabled={locked || i === 0} onclick={() => moveSet(i, i - 1)}><Icon name="up" /></button>
-                <button class="ic" title="Move down" disabled={locked || i === rawSets.length - 1} onclick={() => moveSet(i, i + 1)}><Icon name="down" /></button>
-                <button class="ic" title="Remove from {MANIFEST} (the files stay)" disabled={locked} onclick={() => removeSet(i)} data-testid="settings-set-remove"><Icon name="trash" /></button>
-              </span>
-            </div>
-            {#if isOpen}
-              {@const sheet = entry.sheet}
-              {@const back = backParts(entry.back)}
-              <div class="more" data-testid="settings-set-detail">
-                <div class="grp">
-                  <h4>Canvas <span class="hint">replaces the design's, for this set</span></h4>
-                  <div class="row">
-                    {@render num(['sets', i, 'canvas', 'width'], 'Width', { above: 0 }, 'px')}
-                    {@render num(['sets', i, 'canvas', 'height'], 'Height', { above: 0 }, 'px')}
-                    {@render num(['sets', i, 'canvas', 'dpi'], 'DPI', { min: 0 })}
-                    {@render num(['sets', i, 'canvas', 'bleed'], 'Bleed', { min: 0 }, 'px')}
-                    <label class="f">
-                      <span class="l">Background</span>
-                      <input class="mono" value={str(valueAt(doc, ['sets', i, 'canvas', 'background']))} placeholder="#rrggbb" disabled={locked} onchange={(e) => setText(['sets', i, 'canvas', 'background'], e.currentTarget.value.trim())} />
-                    </label>
-                  </div>
-                  {#if unknownKeys(entry.canvas, CANVAS_KEYS).length}<p class="help">Kept as written: {unknownKeys(entry.canvas, CANVAS_KEYS).join(', ')}</p>{/if}
-                </div>
-                <div class="grp">
-                  <h4>Deck sheet
-                    <label class="chk"><input type="checkbox" checked={isObj(sheet)} disabled={locked} onchange={(e) => setValue(['sets', i, 'sheet'], e.currentTarget.checked ? { cols: 3, rows: 3 } : undefined)} data-testid="settings-sheet" /> cards tiled on sheets</label>
-                  </h4>
-                  {#if isObj(sheet)}
-                    <div class="row">
-                      {@render num(['sets', i, 'sheet', 'cols'], 'Columns', { integer: true, min: 1, max: 100 }, '', true)}
-                      {@render num(['sets', i, 'sheet', 'rows'], 'Rows', { integer: true, min: 1, max: 100 }, '', true)}
-                      <label class="f">
-                        <span class="l">Last slot</span>
-                        <Select compact label="Last slot of each sheet" value={lastKind(sheet.last)} disabled={locked}
-                          options={[{ value: 'none', label: 'a card' }, { value: 'blank', label: 'blank' }, { value: 'back', label: 'the back' }, { value: 'card', label: 'one card…' }]}
-                          onchange={(v) => setLast(i, v, v === 'card' ? (info?.cards[0]?.id ?? '') : '')} />
-                        {#if lastKind(sheet.last) !== 'card'}{@render err(['sets', i, 'sheet', 'last'])}{/if}
-                      </label>
-                      {#if lastKind(sheet.last) === 'card'}
-                        <label class="f">
-                          <span class="l">Card id</span>
-                          <input class="mono" value={str(sheet.last).slice(5)} disabled={locked} onchange={(e) => setLast(i, 'card', e.currentTarget.value)} />
-                          {@render err(['sets', i, 'sheet', 'last'])}
-                        </label>
-                      {/if}
-                      <label class="f grow">
-                        <span class="l">Note</span>
-                        <input value={str(sheet.note)} disabled={locked} onchange={(e) => setText(['sets', i, 'sheet', 'note'], e.currentTarget.value)} />
-                      </label>
-                    </div>
-                    {#if unknownKeys(sheet, SHEET_KEYS).length}<p class="help">Kept as written: {unknownKeys(sheet, SHEET_KEYS).join(', ')}</p>{/if}
-                  {/if}
-                </div>
-                <div class="grp">
-                  <h4>Back <span class="hint">for sheets with a back slot and print layouts with backs</span></h4>
-                  <div class="row">
-                    <label class="f">
-                      <span class="l">Set</span>
-                      <Select compact mono label="Back set" value={back.set} disabled={locked} options={[{ value: '', label: '(none)', muted: true }, ...allSetNames.map((n) => ({ value: n }))]} onchange={(v) => setBack(i, v, back.card)} />
-                    </label>
-                    <label class="f">
-                      <span class="l">Card id</span>
-                      <input class="mono" value={back.card} placeholder="its first card" disabled={locked || !back.set} onchange={(e) => setBack(i, back.set, e.currentTarget.value)} />
-                    </label>
-                  </div>
-                </div>
-                <div class="grp">
-                  <h4>Param defaults <span class="hint">replace the design's default for the cards of this set; empty keeps it</span></h4>
-                  {#if info?.params.length}
-                    {@const own = designDefaults(info.design)}
-                    <div class="params">
-                      {#each info.params as p (p.name)}
-                        {@const path = ['sets', i, 'params', p.name]}
-                        {@const v = valueAt(doc, path)}
-                        <label class="pf" class:set={v !== undefined}>
-                          <span class="pl2 mono" title={p.label ?? p.name}>{p.name}</span>
-                          {#if p.type === 'bool'}
-                            <Select compact label="{p.name} for this set" value={v === undefined ? '' : String(v)} disabled={locked} options={[{ value: '', label: `default (${defaultText(p, own, v !== undefined) || 'false'})`, muted: true }, { value: 'true' }, { value: 'false' }]} onchange={(x) => setParam(i, p, x)} />
-                          {:else if p.type === 'enum' && p.options?.length}
-                            <Select compact label="{p.name} for this set" value={v === undefined ? '' : String(v)} disabled={locked} options={[{ value: '', label: `default (${defaultText(p, own, v !== undefined)})`, muted: true }, ...p.options.map((o) => ({ value: o }))]} onchange={(x) => setParam(i, p, x)} />
-                          {:else}
-                            <input class:mono={p.type !== 'text'} class:bad={!!errors[keyOf(path)]} value={paramValueText(v)} placeholder={defaultText(p, own, v !== undefined)} disabled={locked} onchange={(e) => setParam(i, p, e.currentTarget.value)} data-testid="settings-param-{p.name}" />
-                          {/if}
-                          {@render err(path)}
-                        </label>
-                      {/each}
-                    </div>
-                  {:else}
-                    <p class="help">{info ? 'The design has no params.' : 'The design could not be read, so its params are not known.'}</p>
-                  {/if}
-                  {#if otherParams(entry, info?.params ?? []).length}
-                    <p class="help">Not params of the design (the check reports them): {#each otherParams(entry, info?.params ?? []) as k}<code>{k}</code> <button class="link" disabled={locked} onclick={() => setValue(['sets', i, 'params', k], undefined)}>remove</button> {/each}</p>
-                  {/if}
-                </div>
-                {#if unknownKeys(entry, SET_KEYS).length}<p class="help">Kept as written: {unknownKeys(entry, SET_KEYS).join(', ')}</p>{/if}
-              </div>
-            {/if}
-          {/if}
-        {:else}
-          <p class="help pad">No sets listed. {doc.discover === false ? 'With "Find sets" off the project has no sets.' : 'The sets below are found by their file names.'}</p>
-        {/each}
-        {#if found.length}
-          <h4 class="foundh">Found by file ending <span class="cnt">{found.length}</span></h4>
-          {#each found as s (s.name)}
-            <div class="sr found" data-testid="settings-found">
-              <span></span>
-              <span class="mono cellt">{s.name}</span>
-              <span class="mono cellt muted">{s.design}</span>
-              <span class="mono cellt muted">{s.cards_file ?? '–'}</span>
-              <span></span>
-              <span class="tools"><button class="mini" disabled={locked} onclick={() => addFound(s)} title="List it in {MANIFEST}, to give it a group, sheet, back or overrides">Add</button></span>
-            </div>
-          {/each}
+  {:else}
+    <div class="cols" style:grid-template-columns="{general.css()} 1px minmax(0, 1fr)">
+      <div class="general">
+        <h3>Project <span class="file mono">{@render fileNote()}</span></h3>
+        {@render generalFields()}
+        <p class="help own"><button class="link" onclick={() => openSettings('user')} data-testid="open-user-settings">User settings…</button> (your name for reviews, theme, colours)</p>
+        {#if problems.length}
+          <h3>Problems in {MANIFEST} <span class="cnt">{problems.length}</span></h3>
+          {@render problemList()}
         {/if}
       </div>
+      <PanelSplit panel={general} label="Project settings width" />
+      <div class="setsbox">
+        <div class="head">
+          <h3>Sets in {MANIFEST} <span class="cnt">{rawSets.length}</span></h3>
+          <span class="spacer"></span>
+          {@render setActions()}
+        </div>
+        {@render setList()}
+      </div>
     </div>
-  </div>
+  {/if}
 </div>
 
 <style>
@@ -568,13 +615,26 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: 340px minmax(0, 1fr);
   }
   .general {
     min-height: 0;
     overflow: auto;
-    border-right: 1px solid var(--line);
     padding-bottom: 12px;
+  }
+  .stacked .general {
+    overflow: visible;
+    padding-bottom: 0;
+  }
+  .stacked .general .f > input:not([type='checkbox']):not(.numin),
+  .stacked .general textarea {
+    max-width: 420px;
+  }
+  .stacked .sets {
+    overflow-x: auto;
+    margin: -8px 0 -10px;
+  }
+  .stacked .sr {
+    min-width: 560px;
   }
   h3 {
     margin: 0;
@@ -656,6 +716,13 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
     font-size: 11px;
     color: var(--muted);
   }
+  .help.at {
+    margin-left: 10px;
+    font-family: var(--mono);
+  }
+  .help.own {
+    margin: 10px 10px 4px;
+  }
   .more .help,
   .help.pad {
     margin-left: 10px;
@@ -733,7 +800,7 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
     border-bottom: 1px solid var(--line);
     flex: none;
   }
-  .head button {
+  .add {
     font-size: 12px;
     padding: 1px 8px;
     height: 22px;
