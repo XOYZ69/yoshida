@@ -38,12 +38,21 @@ let scrollTop = $state(0);
 let viewH = $state(400);
 let editing = $state<string | null>(null);
 let draft = $state("");
+/** The row being edited and the language, as they were when the editing began. */
+let editRow: Row | null = null;
+let editLang = "";
 let input: HTMLTextAreaElement | undefined = $state();
 
 const cur = $derived(selected ? rows.findIndex((r) => r.key === selected) : -1);
 const first = $derived(Math.max(0, Math.floor(scrollTop / ROW) - 8));
 const last = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewH) / ROW) + 8));
-const shown = $derived(rows.slice(first, last));
+const editAt = $derived(editing ? rows.findIndex((r) => r.key === editing) : -1);
+/** The rows drawn: those in view, and the one being edited wherever it is, so its editor (and draft) stays. */
+const shown = $derived.by(() => {
+	const list = rows.slice(first, last).map((r, k) => ({ r, i: first + k }));
+	if (editAt >= 0 && (editAt < first || editAt >= last)) list.push({ r: rows[editAt], i: editAt });
+	return list;
+});
 
 function show(i: number) {
 	if (!box || i < 0) return;
@@ -65,6 +74,8 @@ async function edit(r: Row, start?: string) {
 	if (locked) return;
 	onselect(r.key);
 	editing = r.key;
+	editRow = r;
+	editLang = lang;
 	draft = start ?? r.entry.text ?? "";
 	await tick();
 	input?.focus();
@@ -74,12 +85,15 @@ async function edit(r: Row, start?: string) {
 async function commit(move: number) {
 	const key = editing;
 	const at = rows.findIndex((x) => x.key === key);
-	const r = rows[at];
+	// A row that left the rows (its editor lost the focus as it went) is
+	// still written, in the language it was typed for.
+	const r = at >= 0 ? rows[at] : editLang === lang ? (editRow ?? undefined) : undefined;
 	// The row to go to, by key and before the write: the write can take the
 	// written row out of the rows (a Missing or Problems filter), and then a
 	// position would skip one.
 	const goal = move && r ? rows[Math.max(0, Math.min(rows.length - 1, at + move))] : undefined;
 	editing = null;
+	editRow = null;
 	if (r) {
 		// An empty editor removes the string: the source text is drawn again.
 		const next = draft === "" ? null : draft;
@@ -95,6 +109,7 @@ async function commit(move: number) {
 
 function cancel() {
 	editing = null;
+	editRow = null;
 	box?.focus();
 }
 
@@ -151,6 +166,18 @@ function bar(r: Row) {
 const whereOf = (r: Row) => (r.entry.kind === "card" ? (r.entry.card ?? "") : r.entry.key.replace(/\.text$/, ""));
 const fieldOf = (r: Row) => (r.entry.kind === "card" ? r.entry.key : "text");
 
+// The edited row left the rows (a filter, new texts from the core) while
+// its editor kept the focus: its draft is written, not dropped; not in
+// another language than it was typed for.
+$effect(() => {
+	if (!editing || editAt >= 0) return;
+	const r = editRow;
+	const next = draft === "" ? null : draft;
+	editing = null;
+	editRow = null;
+	if (r && editLang === lang && next !== r.entry.text) onwrite(r, next);
+});
+
 // Kept in view when the picked row changes from outside (a click in the preview, a filter).
 $effect(() => {
 	void selected;
@@ -179,8 +206,7 @@ $effect(() => {
       <span role="columnheader">length</span>
       <span role="columnheader">status</span>
     </div>
-    {#each shown as r, k (r.key)}
-      {@const i = first + k}
+    {#each shown as { r, i } (r.key)}
       {@const b = bar(r)}
       <!-- svelte-ignore a11y_click_events_have_key_events (the grid takes the keys) -->
       <div

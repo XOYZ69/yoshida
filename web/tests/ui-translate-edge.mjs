@@ -499,6 +499,79 @@ ok(
 	JSON.stringify(seenFits.slice(0, 3)),
 );
 
+// ------------------------------------------------------------ a draft kept while its row leaves the view
+
+await openZip(
+	"edge-draft",
+	make(
+		Array.from({ length: 300 }, (_, i) => ({ id: `k${i}`, title: `Karte ${i}` })),
+		enStrings({ k0: { title: "Card 0" } }),
+	),
+);
+await p.keyboard.press("4");
+await eventually(async () => (await rows().count()) > 0);
+await row("k0", "title").click();
+await p.keyboard.press("Enter");
+await p.keyboard.press("Control+a");
+await p.keyboard.type("Draft zero");
+await p.evaluate(() => {
+	const t = document.querySelector("[data-testid=strings-table]");
+	t.scrollTop = t.scrollHeight;
+	t.dispatchEvent(new Event("scroll"));
+});
+await p.waitForTimeout(300);
+await p.evaluate(() => {
+	const t = document.querySelector("[data-testid=strings-table]");
+	t.scrollTop = 0;
+	t.dispatchEvent(new Event("scroll"));
+});
+await p.waitForTimeout(300);
+ok(
+	"scrolled away and back: the draft is still in the editor",
+	(await p
+		.locator("[data-testid=strings-editor]")
+		.inputValue()
+		.catch(() => "no editor")) === "Draft zero",
+	await p
+		.locator("[data-testid=strings-editor]")
+		.inputValue()
+		.catch(() => "no editor"),
+);
+await p.keyboard.type(" more");
+await p.keyboard.press("Enter");
+strings = await storedJson(
+	"lang/en.strings.json",
+	(v) => v?.cards?.["cards/drinks.cards.json"]?.k0?.title !== "Card 0",
+);
+ok(
+	"and typing goes on in it",
+	strings?.cards?.["cards/drinks.cards.json"]?.k0?.title === "Draft zero more",
+	JSON.stringify(strings?.cards?.["cards/drinks.cards.json"]?.k0),
+);
+// The row leaves the rows while it is edited (a filter set without the
+// editor losing focus): the draft is written, not dropped.
+await row("k0", "title").click();
+await p.keyboard.press("Enter");
+await p.keyboard.press("Control+a");
+await p.keyboard.type("Draft again");
+await p.evaluate(() =>
+	document.querySelector("[data-testid=translate-show-missing]").click(),
+);
+strings = await storedJson(
+	"lang/en.strings.json",
+	(v) => v?.cards?.["cards/drinks.cards.json"]?.k0?.title === "Draft again",
+);
+ok(
+	"a row that leaves the rows while edited: its draft is written",
+	strings?.cards?.["cards/drinks.cards.json"]?.k0?.title === "Draft again",
+	JSON.stringify(strings?.cards?.["cards/drinks.cards.json"]?.k0),
+);
+ok(
+	"and the editor is closed",
+	(await p.locator("[data-testid=strings-editor]").count()) === 0,
+);
+await show("all");
+
 // ------------------------------------------------------------ list items written by their key
 
 await openZip(
