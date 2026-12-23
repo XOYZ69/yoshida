@@ -219,6 +219,7 @@
 		formatAge,
 		formatSize,
 		lastProject,
+		listProjects,
 		loadFolder,
 		loadProject,
 		newProjectId,
@@ -1167,6 +1168,9 @@
 		await autosave.list();
 		const last = lastProject();
 		if (last && (await openSaved(last))) return;
+		// Closed before the project just opened was saved: the one changed last.
+		const newest = last ? (await listProjects())[0]?.id : null;
+		if (newest && newest !== last && (await openSaved(newest))) return;
 		const first = examples.find((e) => e.name === "poker") ?? examples[0];
 		if (first) await openExample(first.name);
 		else project.status = "Open a project folder to start.";
