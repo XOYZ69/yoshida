@@ -21,7 +21,7 @@
           "$ref": "#/$defs/lang_code"
         },
         "targets": {
-          "description": "The languages the project is translated into",
+          "description": "The languages the project is translated into, each once and not the source",
           "type": "array",
           "uniqueItems": true,
           "items": { "$ref": "#/$defs/lang_code" }

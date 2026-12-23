@@ -176,6 +176,8 @@
       "type": "object",
       "required": ["type"],
       "additionalProperties": false,
+      "if": { "required": ["translate"] },
+      "then": { "properties": { "type": { "const": "text" } } },
       "properties": {
         "type": {
           "enum": ["number", "integer", "text", "bool", "color", "enum", "image", "list"]
@@ -190,7 +192,7 @@
         "max_length": { "type": "integer", "minimum": 0 },
         "translate": {
           "type": "boolean",
-          "description": "Text params: false keeps the text the same in every language (ids, URLs, codes); default true. See https://yoshida.xoyz.dev/docs/translation/"
+          "description": "Text params only: false keeps the text the same in every language (ids, URLs, codes); default true. See https://yoshida.xoyz.dev/docs/translation/"
         },
         "options": {
           "type": "array",
@@ -208,6 +210,8 @@
                 "type": "object",
                 "required": ["type"],
                 "additionalProperties": false,
+                "if": { "required": ["translate"] },
+                "then": { "properties": { "type": { "const": "text" } } },
                 "properties": {
                   "type": {
                     "enum": ["number", "integer", "text", "bool", "color", "enum"]
@@ -220,7 +224,7 @@
                   "default": { "description": "Value an item gets when it leaves the field out" },
                   "translate": {
                     "type": "boolean",
-                    "description": "Text fields: false keeps the field the same in every language; default true"
+                    "description": "Text fields only: false keeps the field the same in every language; default true"
                   }
                 }
               }
@@ -825,7 +829,7 @@
           "description": "Image: colour that replaces the picture's colours, keeping its alpha (an SVG with currentColor: only currentColor). Color literal or expression",
           "type": "string"
         },
-"source": {
+        "source": {
           "description": "Image: the part of the picture drawn, in the picture's own pixels (an SVG's width and height units); a sprite sheet cell. Cut to the picture",
           "type": "object",
           "required": ["x", "y", "w", "h"],
@@ -1651,8 +1655,8 @@
                 "description": "Colour that replaces the picture's colours, keeping its alpha (an SVG with currentColor: only currentColor). Color literal or expression",
                 "type": "string"
               },
-"source": {
-                "description": "the part of the picture drawn, in the picture's own pixels (an SVG's width and height units); a sprite sheet cell. Cut to the picture",
+              "source": {
+                "description": "The part of the picture drawn, in the picture's own pixels (an SVG's width and height units); a sprite sheet cell. Cut to the picture",
                 "type": "object",
                 "required": ["x", "y", "w", "h"],
                 "additionalProperties": false,
