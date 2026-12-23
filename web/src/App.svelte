@@ -5595,7 +5595,9 @@
 				ui={dataUi}
 				text={currentText}
 				write={(path, text, key) => {
-					history.record(path, currentText(path), key ?? "");
+					// A file the change makes goes again on undo.
+					const before = project.files.has(path) ? currentText(path) : null;
+					history.record(path, before, key ?? "");
 					updateFile(path, text, true);
 				}}
 				undo={() => history.undo()}
@@ -5616,7 +5618,9 @@
 				ui={projectUi}
 				text={currentText}
 				write={(path, text, key) => {
-					history.record(path, currentText(path), key ?? "");
+					// A file the change makes goes again on undo.
+					const before = project.files.has(path) ? currentText(path) : null;
+					history.record(path, before, key ?? "");
 					updateFile(path, text, true);
 				}}
 				undo={() => history.undo()}
