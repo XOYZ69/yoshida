@@ -103,7 +103,7 @@ The C code (`stb_image`, `stb_truetype`, `simplewebp`) is compiled freestanding 
 - `lib/components/host.ts`, `lib/components/ComponentHost.svelte`: a component edited inside a design that includes it.
 - `lib/qa.ts`: the card review helpers (`qa.json`).
 - `lib/engine.ts`, `lib/worker.ts`: talk to the WASM module in a Web Worker; the worker fetches `https://` images the core reports as missing.
-- `lib/pool.ts`, `lib/budget.ts`: render workers beside the preview's, each with its own WASM instance, for what can wait (Review proxies, the watch strip, Translate pictures, the card browser, exports), and how many cores and how much memory they may use. See [Several instances](@/docs/wasm-interface.md#several-instances).
+- `lib/pool.ts`, `lib/budget.ts`: render workers beside the preview's, each with its own WASM instance, for what can wait (Review proxies, the watch strip, Translate pictures, the card browser, exports, card checks), and how many cores and how much memory they may use. See [Several instances](@/docs/wasm-interface.md#several-instances).
 - `lib/saveto/`: where exported files go (the desktop app's commands, the browser's file dialogs, or a download) and what is remembered of it.
 - `lib/design.ts`, `lib/cards.ts`, `lib/project.ts`, `lib/paths.ts`: reading and editing designs, card files and project files (renames rewrite references).
 - `lib/store.ts`: IndexedDB autosave.

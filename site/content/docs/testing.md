@@ -60,9 +60,9 @@ Run in `web/`. These need no browser, only the built WASM modules (`npm run wasm
 | `tests/watch.mjs` | which cards the watch strip picks |
 | `tests/settings.mjs` | the stored user settings, and the colour themes under simulated colour blindness |
 | `tests/pool.mjs` | the render workers with made-up workers, and what the Performance settings come to |
-| `tests/prepared.mjs` | a PDF or sheet put together from cards drawn by another instance is byte for byte the same; pictures known by name are asked for |
+| `tests/prepared.mjs` | a PDF or sheet put together from cards drawn by another instance is byte for byte the same; pictures known by name are asked for; a card check in parts finds the same as one of the whole set |
 
-Run one with the command at the top of the file, for example `node tests/expr-core.mjs`. `tests/perf-workers.mjs` and `tests/perf-watch.mjs` are benchmarks, not part of the suite.
+Run one with the command at the top of the file, for example `node tests/expr-core.mjs`. `tests/perf-workers.mjs`, `tests/perf-watch.mjs` and `tests/perf-big.mjs` (the whole editor with a big project of your own) are benchmarks, not part of the suite.
 
 ## Editor end-to-end tests: `npm run test:ui`
 

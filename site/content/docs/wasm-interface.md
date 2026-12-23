@@ -117,7 +117,7 @@ The card as an [SVG file](@/docs/command-line.md#svg) (the binary result). `set`
 
 ### `check_cards`
 
-Evaluates every card of the set without drawing (like `yoshida check`) and returns `{ "pages": 0, "diagnostics": [...] }`. URL images that are not in the file system are skipped. `"from"` and `"to"` (not included, counted from 0) check only those cards, so a page can split a large set over several workers.
+Evaluates every card of the set without drawing (like `yoshida check`) and returns `{ "pages": 0, "diagnostics": [...] }`. URL images that are not in the file system are skipped. `"from"` and `"to"` (not included, counted from 0) check only those cards, so a page can split a large set over [several instances](#several-instances): the diagnostics of the parts one after another, without repeats, are those of the whole set.
 
 ### `pdf`
 
@@ -142,7 +142,7 @@ An instance runs on one thread. To draw an export on several, as the editor's re
 
 The diagnostics of the card are in the answer of its `render`.
 
-`vfs_stub` keeps large images out of instances that do not draw them: a `render` or `svg` that reads such a file lists it in `"missing_files"` (left out when there are none). Add the content with `vfs_fill`, which keeps the loaded project, and send the request again.
+`vfs_stub` keeps large images out of instances that do not draw them: a `render`, `svg` or `check_cards` that reads such a file lists it in `"missing_files"` (left out when there are none). Add the content with `vfs_fill`, which keeps the loaded project, and send the request again.
 
 ### `scope`
 

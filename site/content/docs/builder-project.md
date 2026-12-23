@@ -23,7 +23,7 @@ Every design with its sets, grouped and foldable (all at once with the buttons i
 
 A design row adds the problems and missing files of the design itself (fonts, icons, imports, literal image paths, components), and a **Project files** row holds the rest. Click a count, or a line in the detail pane on the right, to go to the place that fixes it: the cards in **Data** with the grid filtered, the card and layer or problem in **Design**, or the cards in **Review**. <kbd>Enter</kbd> or a double-click on a set opens it in Design. **Filter** narrows the list, and **To do only** leaves the sets that have something left to do.
 
-Some problems only show when a card is evaluated, such as text that does not fit. **Check all cards**, or **Check** on one set, does that in the background, one set at a time, and can be stopped. A check made before an edit is marked **out of date**.
+Some problems only show when a card is evaluated, such as text that does not fit. **Check all cards**, or **Check** on one set, does that in the background, on as many cores as **Performance** in the settings allows, and can be stopped. A check made before an edit is marked **out of date**.
 
 ## Stats
 
@@ -51,7 +51,7 @@ The **Project** tab has the same fields as this section. The **User** tab is you
 | **Top bar** | Which quick export buttons show: **PNG**, **ZIP**, **PDF**, **Export…**, or none |
 | **Review** | [Your name](@/docs/qa-review.md#your-name) |
 | **Panels and windows** | **Reset layout** |
-| **Performance** | **Cores**: how many cards are drawn at a time (Review, Translate, the card browser and exports). **Auto** is one fewer than the computer reports, at most 8; with 1 they take turns with the preview. **Memory**: **Auto** (1 to 2 GB), 512 MB, 1, 2, 4 or 8 GB, a target and not a hard limit for the cards drawn at a time and the pictures kept; large cards then draw fewer at a time. In the [desktop app](@/docs/desktop-app.md) both also limit the threads of exports |
+| **Performance** | **Cores**: how many cards are drawn at a time (Review, Translate, the card browser, card checks and exports). **Auto** is one fewer than the computer reports, at most 8; with 1 they take turns with the preview. **Memory**: **Auto** (1 to 2 GB), 512 MB, 1, 2, 4 or 8 GB, a target and not a hard limit for the cards drawn at a time and the pictures kept; large cards then draw fewer at a time. In the [desktop app](@/docs/desktop-app.md) both also limit the threads of exports |
 | **Privacy** | **Privacy and usage statistics…** |
 
 Each change is one undo step and keys the editor does not know stay as written. A `yoshida.json` that cannot be read as a JSON object, or that a rewrite would change, is shown read-only with **Open in JSON**.
