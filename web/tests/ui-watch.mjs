@@ -718,7 +718,7 @@ await cell(fpin).locator("[data-testid=watch-pin]").click();
 await p.keyboard.press("Control+z");
 await rendered();
 
-await p.locator('.pick button[aria-label="Design file"]').click();
+await p.getByTestId("set-picker").click();
 await p.locator('[role=option]:has-text("Effect row")').first().click();
 await rendered();
 await strip.waitFor();

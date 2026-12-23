@@ -244,7 +244,11 @@ ok(
 );
 ok(
 	"with the card and the layer",
-	/KS/.test(await p.locator(".picker .current").innerText()) &&
+	/KS/.test(
+		await p
+			.locator('[aria-label="Card shown in the preview"] .current')
+			.innerText(),
+	) &&
 		(await p
 			.locator('[data-testid=nav-panel] li[data-id="frame"]')
 			.getAttribute("aria-selected")) === "true",
@@ -263,8 +267,14 @@ ok("a pasted address opens its stage", (await stage()) === "review");
 await p.keyboard.press("2");
 ok(
 	"and its set and card",
-	/joker-black/.test(await p.locator(".picker .current").innerText()),
-	await p.locator(".picker .current").innerText(),
+	/joker-black/.test(
+		await p
+			.locator('[aria-label="Card shown in the preview"] .current')
+			.innerText(),
+	),
+	await p
+		.locator('[aria-label="Card shown in the preview"] .current')
+		.innerText(),
 );
 await open("#/design/no-such-set/nope?layer=ghost");
 ok(
@@ -285,7 +295,14 @@ ok(
 	await waitHash(/^#\/design\/courts\/QH$/),
 );
 await rendered();
-ok("to its card", /QH/.test(await p.locator(".picker .current").innerText()));
+ok(
+	"to its card",
+	/QH/.test(
+		await p
+			.locator('[aria-label="Card shown in the preview"] .current')
+			.innerText(),
+	),
+);
 
 // ------------------------------------------------------------ jump palette
 

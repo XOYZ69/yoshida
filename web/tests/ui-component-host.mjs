@@ -81,8 +81,13 @@ async function fileText(path) {
 	return t;
 }
 async function pickDesign(label) {
-	await p.locator('.pick button[aria-label="Design file"]').click();
-	await p.locator(`[role=option]:has-text("${label}")`).first().click();
+	await p.getByTestId("set-picker").click();
+	await p
+		.locator(
+			`.pop [role=option]:has-text("${label}"), .pop .foot button:has-text("${label}")`,
+		)
+		.first()
+		.click();
 	await settle();
 }
 const component = "components/effect-row.component.json";
@@ -96,7 +101,7 @@ await rendered();
 await settle();
 const designBefore = await fileText(projectDesign);
 
-// --- Opened from the design picker: in its first host.
+// --- Opened from the set picker: in its first host.
 await pickDesign("Effect row");
 await rendered();
 ok("the host panel shows", await host.isVisible());

@@ -2,7 +2,7 @@
 // whose params are the design params its layers use (the group passes them
 // on with args, so the card stays the same), the args are edited in the
 // inspector, a component already in the design is included again with an
-// id_prefix, a component is edited on its own from the design picker (its
+// id_prefix, a component is edited on its own from the set picker (its
 // params in the Params tab, preview values in the Card data tab), and a
 // missing required arg shows error 1118 on its row.
 //
@@ -112,8 +112,13 @@ const menuItem = (label) =>
 const design = "designs/project.design.json";
 const made = "components/req-row.component.json";
 async function pickDesign(label) {
-	await p.locator('.pick button[aria-label="Design file"]').click();
-	await p.locator(`[role=option]:has-text("${label}")`).first().click();
+	await p.getByTestId("set-picker").click();
+	await p
+		.locator(
+			`.pop [role=option]:has-text("${label}"), .pop .foot button:has-text("${label}")`,
+		)
+		.first()
+		.click();
 	await settle();
 }
 /** Types into the expression field labelled `label` in the inspector and commits it. */

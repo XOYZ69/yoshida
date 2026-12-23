@@ -125,10 +125,8 @@ ok(
 await p.keyboard.press("Escape");
 await stage("Design");
 ok(
-	"the Design picker uses the choice",
-	/\bnumber\b/.test(
-		await p.locator('button[aria-label="Design file"]').innerText(),
-	),
+	"the set picker uses the choice",
+	/\bnumber\b/.test(await p.getByTestId("set-picker").innerText()),
 );
 
 ok("no page errors", !errors.length, errors.join("\n"));

@@ -163,7 +163,7 @@ export const shots = [
 		project: "forge",
 		async run(h) {
 			const p = h.p;
-			await p.click('button[aria-label="Design file"]');
+			await p.click('[data-testid=set-picker]');
 			await p.locator('[role=option]:has-text("Effect row")').click();
 			await p.locator("[data-testid=component-host]").waitFor();
 			await p.locator(".tree .row").first().click();

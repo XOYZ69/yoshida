@@ -258,7 +258,11 @@ after = JSON.parse(await fileText(design));
 ok("undo back to no group", !newGroups(after).length);
 
 // Themed selects
-await p.locator("[data-testid=design-toolbar] .picker .current").click();
+await p
+	.locator(
+		'[data-testid=design-toolbar] [aria-label="Card shown in the preview"] .current',
+	)
+	.click();
 const pickerSearch = p.locator('.pop input[aria-label="Search cards"]');
 await pickerSearch.waitFor();
 await pickerSearch.fill("7D");
@@ -266,8 +270,10 @@ await pickerSearch.press("Enter");
 await settle();
 ok(
 	"card picker search",
-	(await p.textContent(".picker .current")).includes("7D"),
-	await p.textContent(".picker .current"),
+	(
+		await p.textContent('[aria-label="Card shown in the preview"] .current')
+	).includes("7D"),
+	await p.textContent('[aria-label="Card shown in the preview"] .current'),
 );
 ok(
 	"no native selects left",
@@ -431,9 +437,9 @@ ok(
 		.count()) === 1,
 );
 await toBuilder();
-await p.click('[data-testid=design-toolbar] button[aria-label="Design file"]');
-// "New design…" is a command row in the same list, not a design.
-const designsAfter = await p.locator("[role=option]:not(.action)").count();
+await p.click("[data-testid=design-toolbar] [data-testid=set-picker]");
+// "New design…" is a link under the list, not a row of it.
+const designsAfter = await p.locator(".pop [role=option]").count();
 await p.keyboard.press("Escape");
 ok("new design survives reload", designsAfter === 5, String(designsAfter));
 

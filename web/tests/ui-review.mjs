@@ -195,7 +195,7 @@ ok(
 			.innerText()) === "Export…",
 );
 const pickH = await p.evaluate(() =>
-	[".pick .select", ".picker", '[data-testid=design-toolbar] [aria-label="Add layer"]'].map(
+	['.pick [aria-label="Set being edited"]', '.pick [aria-label="Card shown in the preview"]', '[data-testid=design-toolbar] [aria-label="Add layer"]'].map(
 		(s) => document.querySelector(s)?.getBoundingClientRect().height,
 	),
 );
@@ -205,9 +205,9 @@ ok(
 	JSON.stringify(pickH),
 );
 ok(
-	"design picker has a caption inside",
-	(await p.locator(".pick .select .cap").innerText()).toLowerCase() ===
-		"design",
+	"both pickers have their caption inside",
+	(await p.locator(".pick .picker .cap").allInnerTexts()).join().toLowerCase() ===
+		"set,card",
 );
 ok(
 	"Check all cards sits with the problems",

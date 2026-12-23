@@ -66,8 +66,11 @@ async function listFiles() {
 	return out;
 }
 async function pickDesign(label) {
-	await p.locator('.pick button[aria-label="Design file"]').click();
-	await p.locator(`[role=option]:has-text("${label}")`).first().click();
+	await p.getByTestId("set-picker").click();
+	await p
+		.locator(`.pop [role=option]:has-text("${label}"), .pop .foot button:has-text("${label}")`)
+		.first()
+		.click();
 	await settle();
 }
 const win = p.locator('.window:has(h2:has-text("Components")), [role=dialog]:has-text("Components")').first();
@@ -81,7 +84,7 @@ await p.locator('.menu [role=menuitem]:has-text("forge")').click();
 await rendered();
 await settle();
 
-// --- A new component from scratch, from the design picker.
+// --- A new component from scratch, from the set picker.
 await pickDesign("New component");
 await p.locator(".dialog input").first().fill("Alpha badge");
 await p.keyboard.press("Enter");

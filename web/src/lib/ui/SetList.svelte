@@ -7,8 +7,8 @@ import type { SetInfo } from "../engine";
 import { byGroup, setTooltip } from "../sets";
 import { setLabel } from "../settings/state.svelte";
 import FoldAll from "./FoldAll.svelte";
-import { Folds } from "./folds.svelte";
 import Icon from "./Icon.svelte";
+import { setFolds } from "./setFolds";
 
 let {
 	sets,
@@ -53,10 +53,6 @@ const key = (group: string) => `${project}|${group}`;
 const ids = $derived(groups.map((g) => key(g.group)));
 const shut = (group: string) =>
 	headed && !filtering && setFolds.shut(key(group));
-</script>
-
-<script module lang="ts">
-const setFolds = new Folds("sets");
 </script>
 
 <div class="top">

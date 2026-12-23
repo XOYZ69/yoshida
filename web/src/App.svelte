@@ -164,7 +164,6 @@
 		projectZip,
 		slug,
 		textOf,
-		groupSets,
 		newProjectFiles,
 		withSet,
 		cardsCsv,
@@ -231,6 +230,7 @@
 	import QaControl from "./lib/ui/QaControl.svelte";
 	import QaBadge from "./lib/ui/QaBadge.svelte";
 	import CardPicker from "./lib/ui/CardPicker.svelte";
+	import SetPicker from "./lib/ui/SetPicker.svelte";
 	import DialogHost from "./lib/ui/DialogHost.svelte";
 	import ExportDialog from "./lib/ui/ExportDialog.svelte";
 	import {
@@ -1645,9 +1645,6 @@
 			mode = "build";
 		});
 	}
-
-	/** Value of the "New design…" command row in the DESIGN picker. */
-	const newDesignOption = "\u0000new-design";
 
 	/** Adds a blank design with its own card file to the open project. */
 	async function newDesign() {
@@ -3307,9 +3304,6 @@
 
 	// ---------------------------------------------------------------- components
 
-	/** Value of the "New component…" and "Manage components…" rows in the DESIGN picker. */
-	const newComponentOption = "\u0000new-component";
-	const manageComponentsOption = "\u0000manage-components";
 	/** The Components window is open. */
 	let componentsOpen = $state(false);
 
@@ -4703,63 +4697,18 @@
 
 {#snippet previewBar()}
 	<span class="pick">
-		<Select
+		<SetPicker
+			{sets}
+			components={componentRows}
 			value={pickedName ?? project.setName}
+			project={project.id ?? project.name}
 			busy={!!switching}
-			caption="Design"
-			label="Design file"
-			title="The design (card layout) being edited, with its card set"
-			searchable={sets.length + componentRows.length > 4}
-			options={[
-				...groupSets(sets).map((s) => ({
-					value: s.name,
-					label: setLabel(s, sets),
-					group: sets.some((o) => o.group !== sets[0].group)
-						? s.group
-						: componentRows.length
-							? "Designs"
-							: undefined,
-					detail: `${s.cards.length} card${s.cards.length === 1 ? "" : "s"} · ${s.cards_file ?? s.name}`,
-				})),
-				...componentRows.map((c) => ({
-					value: componentSetName(c.path),
-					label: c.name,
-					group: "Components",
-					detail: componentDetail(c),
-				})),
-				{
-					value: newDesignOption,
-					label: "New design…",
-					detail: "with its own card file",
-					action: true,
-					divider: true,
-				},
-				{
-					value: newComponentOption,
-					label: "New component…",
-					detail: "layers to share between designs",
-					action: true,
-				},
-				{
-					value: manageComponentsOption,
-					label: "Manage components…",
-					detail: "rename, duplicate, delete",
-					action: true,
-				},
+			links={[
+				{ label: "New design…", action: newDesign },
+				{ label: "New component…", action: newComponentFile },
+				{ label: "Manage components…", action: () => (componentsOpen = true) },
 			]}
-			onchange={(v) => {
-				if (v === newDesignOption) {
-					newDesign();
-					return;
-				}
-				if (v === newComponentOption) {
-					newComponentFile();
-					return;
-				}
-				if (v === manageComponentsOption) {
-					componentsOpen = true;
-					return;
-				}
+			onpick={(v) => {
 				if (v.startsWith("component:")) {
 					openComponent(v.slice("component:".length));
 					return;

@@ -92,7 +92,11 @@ const waitHash = (re) =>
 			() => false,
 		);
 const writes = () => p.evaluate(() => window.__writes);
-const position = () => p.locator("span.of").first().textContent();
+const position = () =>
+	p
+		.locator('[aria-label="Card shown in the preview"] span.of')
+		.first()
+		.textContent();
 const blur = () => p.evaluate(() => document.activeElement?.blur());
 const stage = () =>
 	p
