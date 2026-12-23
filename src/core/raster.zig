@@ -1407,17 +1407,33 @@ fn paethRow(out: []u8, cur: []const u8, prev: []const u8, bpp: usize) void {
     const o = out[1..][0..n];
     // Without a pixel to the left the predictor is the one above.
     for (o[0..bpp], cur[0..bpp], prev[0..bpp]) |*d, c, up| d.* = c -% up;
-    // Slices of one length: no bounds checks, so this becomes SIMD code.
-    const m = n - bpp;
-    for (o[bpp..][0..m], cur[bpp..][0..m], cur[0..m], prev[bpp..][0..m], prev[0..m]) |*d, c, l, u, q| {
-        const left: i16 = l;
-        const up: i16 = u;
-        const ul: i16 = q;
+    // The predictor of a byte needs no output, so whole vectors go at once.
+    const lanes = 16;
+    const V8 = @Vector(lanes, u8);
+    const V16 = @Vector(lanes, i16);
+    var i = bpp;
+    while (i + lanes <= n) : (i += lanes) {
+        const c: V8 = cur[i..][0..lanes].*;
+        const l: V8 = cur[i - bpp ..][0..lanes].*;
+        const u: V8 = prev[i..][0..lanes].*;
+        const q: V8 = prev[i - bpp ..][0..lanes].*;
+        const left: V16 = l;
+        const up: V16 = u;
+        const ul: V16 = q;
+        const pa = @abs(up - ul);
+        const pb = @abs(left - ul);
+        const pc = @abs(left + up - ul - ul);
+        const pick: V8 = @select(u8, pa <= @min(pb, pc), l, @select(u8, pb <= pc, u, q));
+        o[i..][0..lanes].* = c -% pick;
+    }
+    while (i < n) : (i += 1) {
+        const left: i16 = cur[i - bpp];
+        const up: i16 = prev[i];
+        const ul: i16 = prev[i - bpp];
         const pa = @abs(up - ul);
         const pb = @abs(left - ul);
         const pc = @abs(left + up - 2 * ul);
-        const other = if (pb <= pc) u else q;
-        d.* = c -% (if ((pa <= pb) and (pa <= pc)) l else other);
+        o[i] = cur[i] -% (if (pa <= pb and pa <= pc) cur[i - bpp] else if (pb <= pc) prev[i] else prev[i - bpp]);
     }
 }
 
