@@ -1074,6 +1074,9 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
             return 1;
         };
         const a = getAssets();
+        // Nothing is drawn: like check_cards, no pixels are kept.
+        a.sizes_only = true;
+        defer a.sizes_only = false;
         // The card in the source language: its problems and text sizes.
         var in_source = y.diag.List.init(arena);
         const source_sizes = try evaluate(arena, a, source_set, card_index, date, clock, &in_source);
