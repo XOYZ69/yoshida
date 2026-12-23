@@ -4617,6 +4617,48 @@ test "layer filter" {
     try std.testing.expect(pixel(&except, 150, 30)[0] < 65535);
 }
 
+test "look hash: a refactor that draws the same pixels keeps it, a changed image does not" {
+    const gpa = std.testing.allocator;
+    var plain = try testRender(gpa, .{});
+    defer plain.deinit(gpa);
+    // The same picture through a constant, a function and a param.
+    const refactored =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 200, "height": 100, "background": "#FFFFFF" },
+        \\  "params": { "red": { "type": "color", "default": "#FF0000" } },
+        \\  "consts": { "left": 10 },
+        \\  "functions": { "twice": { "args": ["v"], "expr": "v * 2" } },
+        \\  "layers": [
+        \\    { "id": "g", "type": "group", "layers": [
+        \\      { "id": "a", "type": "rect", "box": { "x": "left", "y": 10, "w": "twice(30)", "h": 40 }, "fill": "red", "radius": 6 },
+        \\      { "id": "zig", "type": "polygon", "closed": false, "points": [[10, 90], [60, 60], [110, 90], [160, 60]], "stroke": { "color": "#0000FF", "width": 5 } }
+        \\    ] },
+        \\    { "id": "h", "type": "group", "opacity": 0.5, "layers": [
+        \\      { "id": "b", "type": "ellipse", "box": { "x": 120, "y": 10, "w": 60, "h": 40 }, "fill": "#00FF00" }
+        \\    ] }
+        \\  ]
+        \\}
+    ;
+    var same = (try testRenderDesign(gpa, refactored, .{}, null)).?;
+    defer same.deinit(gpa);
+    try std.testing.expectEqual(plain.lookHash(), same.lookHash());
+
+    const with_image =
+        \\{ "format": 1, "name": "t", "canvas": { "width": 4, "height": 4 },
+        \\  "layers": [{ "id": "i", "type": "image", "src": "a.svg", "box": { "x": 0, "y": 0, "w": 4, "h": 4 } }] }
+    ;
+    const red_svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"><rect width=\"4\" height=\"4\" fill=\"#f00\"/></svg>";
+    const blue_svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"><rect width=\"4\" height=\"4\" fill=\"#00f\"/></svg>";
+    var red = (try testRenderFiles(gpa, with_image, &.{.{ "a.svg", red_svg }}, .{}, null)).?;
+    defer red.deinit(gpa);
+    var blue = (try testRenderFiles(gpa, with_image, &.{.{ "a.svg", blue_svg }}, .{}, null)).?;
+    defer blue.deinit(gpa);
+    try std.testing.expect(red.lookHash() != blue.lookHash());
+    try std.testing.expect(red.lookHash() != plain.lookHash());
+}
+
 test "plain and translucent groups" {
     const gpa = std.testing.allocator;
     var b = try testRender(gpa, .{});

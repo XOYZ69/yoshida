@@ -125,6 +125,16 @@ ok("a renamed card is found by its content hash", renamed.cards.k["2"]?.status =
 ok("its approval is stale, as the id is drawn on the card", statusOf(renamed.cards.k["2"], cardHash({ ...idCard, id: "2" }, idInputs)) === "stale");
 ok("the content hash survives a round trip", parseQa(writeQa(idDoc)).cards.k["1"].content === ic);
 
+// The look (pixels) decides where the editor has it.
+const looked = withMark(parseQa(undefined), "k", "1", "approved", "h1", {}, undefined, "look1");
+const le = looked.cards.k["1"];
+ok("a mark keeps the look", le.look === "look1" && parseQa(writeQa(looked)).cards.k["1"].look === "look1");
+ok("same look, other text hash: still approved (a refactor)", statusOf(le, "h2", "look1") === "approved");
+ok("other look, same text hash: stale (an image changed)", statusOf(le, "h1", "look2") === "stale");
+ok("without a current look the text hash decides", statusOf(le, "h2") === "stale" && statusOf(le, "h1") === "approved");
+ok("an approval without a look ignores the current one", statusOf(withMark(parseQa(undefined), "k", "1", "approved", "h1").cards.k["1"], "h2", "look1") === "stale");
+ok("removing the mark drops the look", !parseQa(writeQa(withMark(looked, "k", "1", null, "h1"))).cards.k?.["1"]);
+
 const t = tally(["approved", "stale", "stale", "unreviewed"]);
 ok("tally counts", t.approved === 1 && t.stale === 2 && t.unreviewed === 1 && t["needs-changes"] === 0);
 

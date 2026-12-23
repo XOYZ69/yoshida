@@ -56,6 +56,19 @@ pub const Bitmap = struct {
         b.* = undefined;
     }
 
+    /// A hash of what the bitmap looks like: its size and its pixels, so two
+    /// renders that differ in any pixel (almost surely) differ here, and
+    /// equal pixels always give the same hash. The review (`qa.json`) keeps
+    /// it so a change of a design that draws the same card does not count as
+    /// an edit. Not cryptographic.
+    pub fn lookHash(b: *const Bitmap) u64 {
+        var h = std.hash.Wyhash.init(0x796f736869646131);
+        h.update(std.mem.asBytes(&b.w));
+        h.update(std.mem.asBytes(&b.h));
+        h.update(std.mem.sliceAsBytes(b.px));
+        return h.final();
+    }
+
     pub fn fill(b: *Bitmap, p: Paint) void {
         const v = [4]u16{ q16(p[0]), q16(p[1]), q16(p[2]), q16(p[3]) };
         var i: usize = 0;

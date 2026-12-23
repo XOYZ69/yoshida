@@ -16,6 +16,9 @@
 //!   result has the bitmap's "dpi" (canvas.dpi times scale, 0 when the
 //!   design has none) and "bleed" (canvas.bleed times scale, in bitmap
 //!   pixels).
+//!   {"op":"look","set":"name","card":0,"date":"..."}: {"look":"<16 hex>",
+//!   "diagnostics"}, a hash of the card's pixels at scale 1 (equal pixels,
+//!   equal hash), for the review to tell a real change from a refactor.
 //!   {"op":"svg","set":"name","card":0,"date":"...","scale":2}: the card as a
 //!   vector SVG (result_bin), with {"width","height","diagnostics","missing_urls"}.
 //!   "scale" (1 to 4, default 2) sets the resolution of the few parts that
@@ -515,6 +518,30 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
             try w.writeAll(",\"layout\":");
             try y.api.writeOutline(w, outline.items.items);
         }
+        try w.writeAll("}");
+        return 0;
+    }
+
+    if (std.mem.eql(u8, op, "look")) {
+        // {"op":"look","set":"name","card":0,"date":"..."}: the look hash of
+        // the card (`raster.Bitmap.lookHash`) as 16 hex digits, from a full
+        // render at scale 1 without the preview placeholders; "" when the
+        // card is not drawn. No binary result.
+        const set_name = if (req.get("set")) |s| (if (s.data == .string) s.data.string else "") else "";
+        const card_index: usize = if (req.get("card")) |c| (if (c.data == .number and c.data.number >= 0) @intFromFloat(c.data.number) else 0) else 0;
+        const date = if (req.get("date")) |d| (if (d.data == .string) d.data.string else "1970-01-01") else "1970-01-01";
+        const set = try resolveSet(arena, &req, &proj, set_name, &diags) orelse {
+            try w.writeAll("{\"error\":\"unknown set\"}");
+            return 1;
+        };
+        var hash: ?u64 = null;
+        if (set.ok) if (try y.render.renderCard(gpa, getAssets(), set, card_index, .{ .date = date, .now = clock.now, .utc_offset = clock.utc_offset }, &diags)) |bmp_const| {
+            var bmp = bmp_const;
+            defer bmp.deinit(gpa);
+            hash = bmp.lookHash();
+        };
+        if (hash) |h| try w.print("{{\"look\":\"{x:0>16}\",\"diagnostics\":", .{h}) else try w.writeAll("{\"look\":\"\",\"diagnostics\":");
+        try diags.writeJson(w);
         try w.writeAll("}");
         return 0;
     }
