@@ -75,6 +75,7 @@ export const shots = [
 			await dpi.press("Tab");
 			await h.p.waitForFunction(() => /1500 × 2100/.test(document.querySelector(".dialog .size")?.textContent ?? ""));
 			await h.p.evaluate(() => document.activeElement?.blur());
+			await h.p.waitForFunction(() => !/Estimating/.test(document.querySelector(".dialog")?.textContent ?? ""));
 			return h.clipOf(dialog, 16);
 		},
 	},

@@ -138,5 +138,65 @@
 			"editor-export-light.png",
 			"editor-export-dark.png"
 		]
+	},
+	{
+		"name": "editor-project",
+		"section": "stages",
+		"page": "builder-project.md",
+		"alt": "The Project stage: every design and set with card counts, review progress and checks",
+		"images": [
+			"editor-project-light.png",
+			"editor-project-dark.png"
+		]
+	},
+	{
+		"name": "editor-data",
+		"section": "stages",
+		"page": "builder-data.md",
+		"alt": "The Data stage: the cards of a set in a grid, with the current card and its review beside it",
+		"images": [
+			"editor-data-light.png",
+			"editor-data-dark.png"
+		]
+	},
+	{
+		"name": "editor-import",
+		"section": "stages",
+		"page": "builder-data.md",
+		"alt": "The import preview: columns mapped to params, new and changed cards and a cell with a problem",
+		"images": [
+			"editor-import-light.png",
+			"editor-import-dark.png"
+		]
+	},
+	{
+		"name": "editor-translate",
+		"section": "stages",
+		"page": "translation.md",
+		"alt": "The Translate stage: each text beside its German string, and the card in both languages",
+		"images": [
+			"editor-translate-light.png",
+			"editor-translate-dark.png"
+		]
+	},
+	{
+		"name": "editor-review",
+		"section": "stages",
+		"page": "qa-review.md",
+		"alt": "The Review stage: every card as a thumbnail with its status, and the current card large",
+		"images": [
+			"editor-review-light.png",
+			"editor-review-dark.png"
+		]
+	},
+	{
+		"name": "editor-component-host",
+		"section": "stages",
+		"page": "builder-components.md",
+		"alt": "A component edited inside a design that includes it, with the names it takes from that design",
+		"images": [
+			"editor-component-host-light.png",
+			"editor-component-host-dark.png"
+		]
 	}
 ]
