@@ -1105,21 +1105,34 @@ fn checkNames(arena: Allocator, names: y.outname.Names, sets: []const *const y.p
     for (sets) |set| {
         const loose = names.template(set) != null;
         const spec = sheet_opts.of(set);
+        const whole = args.pdf or spec != null;
+        const reserved = reservedCard(set, spec);
+        var fronts: usize = 0;
         for (set.cards, 0..) |card, i| {
-            const one = args.pdf or spec != null;
-            if (args.card) |id| if (!std.mem.eql(u8, id, card.id)) continue;
-            const file = if (one) try names.whole(arena, set) else try names.card(arena, set, i, card_ext);
-            const owner: y.outname.Taken.Owner = .{ .set = set.name, .card = if (one) null else card.id };
-            if (try taken.claim(file, owner, loose)) |other| {
-                const p = try y.outname.clash(arena, file, other, owner);
-                try err.print("error: {s}; nothing was written\n", .{p.message});
-                if (p.hint) |h| try err.print("  hint: {s}\n", .{h});
-                return false;
-            }
-            if (one) break;
+            if (!wanted(args, reserved, card, i)) continue;
+            fronts += 1;
+            if (whole) continue;
+            const file = try names.card(arena, set, i, card_ext);
+            if (!try claimName(arena, &taken, file, .{ .set = set.name, .card = card.id }, loose, err)) return false;
+        }
+        if (!whole or fronts == 0) continue;
+        const base = try names.whole(arena, set);
+        // Several sheets are numbered: "a-2.png" may be the name of a set, too.
+        const files = if (args.pdf) 1 else y.sheetplan.sheetCount(spec.?, fronts);
+        for (0..files) |k| {
+            const file = if (files > 1) try std.fmt.allocPrint(arena, "{s}-{d}", .{ base, k + 1 }) else base;
+            if (!try claimName(arena, &taken, file, .{ .set = set.name }, loose, err)) return false;
         }
     }
     return true;
+}
+
+fn claimName(arena: Allocator, taken: *y.outname.Taken, file: []const u8, owner: y.outname.Taken.Owner, loose: bool, err: *Io.Writer) !bool {
+    const other = (try taken.claim(file, owner, loose)) orelse return true;
+    const p = try y.outname.clash(arena, file, other, owner);
+    try err.print("error: {s}; nothing was written\n", .{p.message});
+    if (p.hint) |h| try err.print("  hint: {s}\n", .{h});
+    return false;
 }
 
 fn backFor(proj: *const y.project.Project, cli: ?y.project.BackCard, set: *const y.project.Set) ?y.project.BackCard {

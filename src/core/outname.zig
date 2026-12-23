@@ -282,17 +282,22 @@ fn plainSet(arena: Allocator, name: []const u8) Allocator.Error![]const u8 {
 pub const Taken = struct {
     arena: Allocator,
     map: std.StringHashMapUnmanaged(Owner) = .empty,
+    /// By name in lower case: the first file, and whether its name is loose.
+    folded: std.StringHashMapUnmanaged(struct { owner: Owner, loose: bool }) = .empty,
 
     pub const Owner = struct { set: []const u8, card: ?[]const u8 = null };
 
     /// Gives `path` to `owner`; the owner it already has when it is taken.
     /// Names from a template (`loose`) that differ only in upper and lower
-    /// case are the same: Windows and macOS keep one file of them.
+    /// case, from each other or from a default name, are the same: Windows and
+    /// macOS keep one file of them.
     pub fn claim(t: *Taken, path: []const u8, owner: Owner, loose: bool) Allocator.Error!?Owner {
-        const key = if (loose) try std.ascii.allocLowerString(t.arena, path) else path;
-        const e = try t.map.getOrPut(t.arena, key);
+        const e = try t.map.getOrPut(t.arena, path);
         if (e.found_existing) return e.value_ptr.*;
         e.value_ptr.* = owner;
+        const f = try t.folded.getOrPut(t.arena, try std.ascii.allocLowerString(t.arena, path));
+        if (f.found_existing) return if (loose or f.value_ptr.loose) f.value_ptr.owner else null;
+        f.value_ptr.* = .{ .owner = owner, .loose = loose };
         return null;
     }
 };
@@ -309,7 +314,7 @@ pub fn clash(arena: Allocator, path: []const u8, a: Taken.Owner, b: Taken.Owner)
             try std.fmt.allocPrint(arena, "card '{s}' of set '{s}' and card '{s}' of set '{s}' {s} '{s}'", .{ a.card.?, a.set, b.card.?, b.set, both, path })
         else
             try std.fmt.allocPrint(arena, "files of the sets '{s}' and '{s}' {s} '{s}'", .{ a.set, b.set, both, path }),
-        .hint = if (same_set and ids) "add {id} or {n} to the file name" else if (same_set) "give one of the sets another name in yoshida.json" else "add {set} to the file name",
+        .hint = if (same_set and ids) "add {id} or {n} to the file name" else if (ids) "add {set} to the file name" else "give one of the sets another name in yoshida.json, or add {set} to the file name",
     };
 }
 
@@ -320,12 +325,16 @@ pub fn check(arena: Allocator, diags: *diag.List, proj: *const project.Project) 
     var taken: Taken = .{ .arena = arena };
     var first: ?Problem = null;
     var more: usize = 0;
+    // The default names never meet each other, only a template's.
     for (proj.sets) |*set| {
-        if (names.template(set) == null) continue;
+        if (names.template(set) != null) break;
+    } else return;
+    for (proj.sets) |*set| {
+        const loose = names.template(set) != null;
         for (set.cards, 0..) |c, i| {
             const path = try names.card(arena, set, i, "png");
             const owner: Taken.Owner = .{ .set = set.name, .card = c.id };
-            const other = (try taken.claim(path, owner, true)) orelse continue;
+            const other = (try taken.claim(path, owner, loose)) orelse continue;
             if (first == null) first = try clash(arena, path, other, owner) else more += 1;
         }
     }
@@ -463,6 +472,11 @@ test "two files of one name are found" {
     // Default names are compared as written.
     try testing.expect((try t.claim("s/F.png", .{ .set = "s", .card = "F" }, false)) == null);
     try testing.expect((try t.claim("s/f.png", .{ .set = "s", .card = "f" }, false)) == null);
+    // A template can meet a default name too.
+    try testing.expect((try t.claim("Mix/x.png", .{ .set = "s", .card = "3" }, false)) == null);
+    try testing.expectEqualStrings("3", (try t.claim("Mix/x.png", .{ .set = "s", .card = "4" }, true)).?.card.?);
+    try testing.expectEqualStrings("3", (try t.claim("mix/x.png", .{ .set = "s", .card = "5" }, true)).?.card.?);
+    try testing.expectEqualStrings("1", (try t.claim("a/x.PNG", .{ .set = "s", .card = "6" }, false)).?.card.?);
     var mem = project.MemFs.init(testing.allocator);
     defer mem.deinit();
     var diags = diag.List.init(a);
