@@ -58,11 +58,16 @@ export class ProjectStageUi {
 	#stop = false;
 	#gen = 0;
 	#host: Host;
-	#key = "";
+	#started = false;
+	#id: string | null = null;
+	#name = "";
 
 	constructor(host: Host) {
 		this.#host = host;
 		const saved = loadPref(KEY, { section: "overview" });
+		// Follows the open project even while another stage is shown, so a
+		// check that runs on stops when the project changes.
+		$effect.pre(() => this.follow(host.project.id, host.project.name));
 		if (saved.section === "stats" || saved.section === "settings")
 			this.section = saved.section;
 	}
@@ -72,10 +77,21 @@ export class ProjectStageUi {
 		savePref(KEY, { section: s });
 	}
 
-	/** Another project is shown: forget what ran on the last one. */
-	follow(key: string) {
-		if (key === this.#key) return;
-		this.#key = key;
+	/**
+	 * Another project is shown: forget what ran on the last one. An example
+	 * that gets saved (an id for the first time) or a project renamed is
+	 * the same project.
+	 */
+	follow(id: string | null, name: string) {
+		const same =
+			this.#started &&
+			(id !== null
+				? id === this.#id || (this.#id === null && name === this.#name)
+				: this.#id === null && name === this.#name);
+		this.#started = true;
+		this.#id = id;
+		this.#name = name;
+		if (same) return;
 		this.#gen++;
 		this.#stop = true;
 		this.running = null;

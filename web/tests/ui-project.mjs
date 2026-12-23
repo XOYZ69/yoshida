@@ -287,11 +287,7 @@ ok(
 	hc[1] === "4" && /0\/4/.test(hc[2]),
 	JSON.stringify(hc),
 );
-ok(
-	"missing files count the cards that name them",
-	hc[5] === "2",
-	JSON.stringify(hc),
-);
+ok("a missing file is counted once", hc[5] === "1", JSON.stringify(hc));
 ok("empty values that matter are counted", hc[6] === "1", JSON.stringify(hc));
 const vc = await cells("villains");
 ok(

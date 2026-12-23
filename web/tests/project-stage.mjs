@@ -459,7 +459,7 @@ eq(
 		todo.designs[0].cards,
 		todo.designs[0].missingCount,
 	],
-	[1, 2, 5, 7],
+	[1, 2, 5, 6],
 );
 eq(
 	"project problems and totals",

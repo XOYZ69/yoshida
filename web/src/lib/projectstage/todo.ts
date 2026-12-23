@@ -402,7 +402,7 @@ export function projectTodo(input: TodoInput): ProjectTodo {
 		addCounts(dt.counts, st.counts);
 		addQa(dt.qa, st.qa);
 		dt.cards += st.cards;
-		dt.missingCount += st.missing.reduce((a, m) => a + m.cards, 0);
+		dt.missingCount += st.missing.length;
 		dt.emptyCount += st.empty.reduce((a, e) => a + e.cards, 0);
 	}
 

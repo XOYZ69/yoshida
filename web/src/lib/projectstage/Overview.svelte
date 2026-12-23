@@ -34,7 +34,7 @@ let {
 	go: (to: Go) => void;
 } = $props();
 
-const missingOf = (s: SetTodo) => s.missing.reduce((a, m) => a + m.cards, 0);
+const missingOf = (s: SetTodo) => s.missing.length;
 const emptyOf = (s: SetTodo) => s.empty.reduce((a, e) => a + e.cards, 0);
 const leftIn = (s: SetTodo) => !setDone(s) || s.counts.warnings > 0;
 const designLeft = (d: DesignTodo) =>
@@ -225,7 +225,7 @@ $effect(() => {
       <span role="columnheader" class="c-qa">Review</span>
       <span role="columnheader" class="c-n" title="Errors">Errors</span>
       <span role="columnheader" class="c-n" title="Warnings">Warns</span>
-      <span role="columnheader" class="c-n" title="Card values naming a file that is not in the project">Missing</span>
+      <span role="columnheader" class="c-n" title="Files that cards or the design name but the project does not have">Missing</span>
       <span role="columnheader" class="c-n" title="Card values left empty where most cards have one, or required">Empty</span>
       <span role="columnheader" class="c-chk" title="Every card evaluated (render-time problems such as text that does not fit)">Card check</span>
     </div>

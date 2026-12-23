@@ -60,10 +60,6 @@ function onkey(e: KeyboardEvent) {
 	);
 }
 
-$effect.pre(() => {
-	ui.follow(project.id ?? `example:${project.name}`);
-});
-
 const manifestNames = $derived.by(() => {
 	const d = project.files.get(MANIFEST);
 	const r = readManifest(d ? textOf(d) : undefined);
