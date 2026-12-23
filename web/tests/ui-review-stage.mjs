@@ -29,6 +29,14 @@ await ctx.addInitScript(() => {
 			JSON.stringify({ level: "off", notice: 1 }),
 		);
 	localStorage.removeItem("yoshida.review-stage");
+	// The scale of every picture asked from the render worker.
+	window.__renders = [];
+	const post = Worker.prototype.postMessage;
+	Worker.prototype.postMessage = function (m, ...rest) {
+		if (m?.op === "render" && m.args?.format === "rgba")
+			window.__renders.push(m.args.scale);
+		return post.call(this, m, ...rest);
+	};
 });
 await ctx.route("**/api/capabilities", (r) =>
 	r.fulfill({ status: 404, body: "" }),
@@ -263,6 +271,52 @@ ok(
 	(await statusOf("villains", "v1")) === "stale",
 );
 await shot("review");
+
+// Sizes: every card is rendered once, and the size only scales it.
+const renders = () => p.evaluate(() => window.__renders.length);
+const size = async (s) => {
+	await p.click(`[data-testid=review-size-${s}]`);
+	await p.waitForTimeout(900);
+};
+const width = async () =>
+	(await thumb("heroes", "h1").locator("img").boundingBox()).width;
+const progress = p.locator("[data-testid=review-progress]");
+ok(
+	"the progress goes once every proxy is there",
+	await progress.waitFor({ state: "hidden", timeout: 3000 }).then(
+		() => true,
+		() => false,
+	),
+);
+const m = await width();
+let before = await renders();
+for (const s of ["s", "l", "m", "s", "m"]) await size(s);
+ok(
+	"changing the size renders nothing again",
+	(await renders()) === before,
+	`${(await renders()) - before}`,
+);
+await size("l");
+ok("the proxy is scaled to the size", (await width()) > m * 1.2);
+await size("xl");
+const sharp = p.locator("[data-testid=review-thumb][data-sharp=true]");
+const larger = (await renders()) - before;
+ok("XL is about two and a half times as large", (await width()) > m * 2.5);
+ok(
+	"XL sharpens the cards on screen, and only those",
+	larger > 0 && larger < 5 && (await sharp.count()) === larger,
+	`${larger} renders, ${await sharp.count()} sharp`,
+);
+await shot("review-xl");
+before = await renders();
+await size("m");
+await size("xl");
+ok(
+	"the larger renders are kept too",
+	(await renders()) === before && (await sharp.count()) === larger,
+	`${(await renders()) - before}`,
+);
+await size("m");
 
 // Picking a card makes it the place.
 await thumb("heroes", "h2").click();
@@ -1082,6 +1136,48 @@ ok(
 	),
 );
 await shot("review-big");
+// A steady count while proxies render: it stays, in the same place.
+const bar = p.locator("[data-testid=review-progress]");
+const spot = () =>
+	p.locator("[data-testid=review-size-s]").evaluate((e) => e.offsetLeft);
+const left = await spot();
+await p.evaluate(() => {
+	window.__seen = [];
+	const el = document.querySelector("[data-testid=review-progress]");
+	new MutationObserver(() => {
+		const v = getComputedStyle(el).visibility;
+		if (window.__seen.at(-1)?.[0] !== v)
+			window.__seen.push([v, el.textContent.trim()]);
+	}).observe(el, {
+		subtree: true,
+		attributes: true,
+		childList: true,
+		characterData: true,
+	});
+});
+await p.locator("[data-testid=review-grid]").evaluate((el) => {
+	el.scrollTop = el.scrollHeight / 2;
+});
+ok(
+	"it says how many proxies are rendered",
+	await until(() =>
+		/rendered \d+ of \d+ proxies/.test(
+			document.querySelector("[data-testid=review-progress]")?.textContent ??
+				"",
+		),
+	),
+);
+await bar.waitFor({ state: "hidden", timeout: 30000 });
+const seen = await p.evaluate(() => window.__seen);
+ok(
+	"the progress comes once and goes once",
+	seen.map((s) => s[0]).join(",") === "visible,hidden",
+	JSON.stringify(seen),
+);
+ok("nothing moves with it", (await spot()) === left);
+await p.locator("[data-testid=review-grid]").evaluate((el) => {
+	el.scrollTop = 0;
+});
 // Scroll through everything fast: only what stays in view is drawn, and
 // the kept thumbnails stay bounded.
 const grid = p.locator("[data-testid=review-grid]");
