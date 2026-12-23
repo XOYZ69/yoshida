@@ -32,6 +32,10 @@ pub const Task = struct {
         svg,
         /// A page (or a card of a print layout) in `Card.page`.
         page,
+        /// A vector page, or a card of a print layout as vectors (`form`),
+        /// in `Card.vector`.
+        vector_page,
+        vector_form,
     },
 };
 
@@ -55,6 +59,7 @@ pub const Card = struct {
     dpi: f64 = 0,
     bytes: []const u8 = "",
     page: ?y.pdf.Page = null,
+    vector: ?y.pdf_vector.Prepared = null,
     /// Too large for WebP: not encoded.
     too_large: bool = false,
     /// The sizes of its texts (`Options.sizes`), in `arena`.
@@ -67,6 +72,7 @@ pub const Card = struct {
 
     pub fn deinit(c: *Card, gpa: Allocator) void {
         if (c.page) |*p| p.deinit(gpa);
+        if (c.vector) |*p| p.deinit(gpa);
         gpa.free(c.bytes);
         c.arena.promote(gpa).deinit();
     }
@@ -99,22 +105,29 @@ pub const Source = struct {
     pub const Worker = struct {
         view: ?*DiskFs.View,
         assets: y.render.Assets,
+        /// Compressed glyphs and images for its next vector pages.
+        cache: y.pdf_vector.Cache,
+
+        fn init(s: *Source, view: ?*DiskFs.View, vfs: y.project.Vfs) Worker {
+            return .{ .view = view, .assets = .init(s.gpa, vfs), .cache = .{ .max_bytes = std.math.lossyCast(usize, s.image_bytes / 4) } };
+        }
     };
 
     pub fn startWorker(s: *Source) Worker {
         switch (s.files) {
-            .vfs => |v| return .{ .view = null, .assets = .init(s.gpa, v) },
+            .vfs => |v| return .init(s, null, v),
             .disk => |d| {
                 // The assets point at it.
                 const view = d.arena.create(DiskFs.View) catch @panic("out of memory");
                 view.* = .{ .disk = d };
-                return .{ .view = view, .assets = .init(s.gpa, view.vfs()) };
+                return .init(s, view, view.vfs());
             },
         }
     }
 
-    pub fn stopWorker(_: *Source, w: *Worker) void {
+    pub fn stopWorker(s: *Source, w: *Worker) void {
         w.assets.deinit();
+        w.cache.deinit(s.gpa);
     }
 
     pub fn make(s: *Source, w: *Worker, i: usize) Card {
@@ -125,7 +138,7 @@ pub const Source = struct {
         };
         card.arena = arena.state;
         if (w.view) |v| card.downloads = v.takeFailed();
-        w.assets.trim(std.math.lossyCast(usize, s.image_bytes));
+        w.assets.trim(std.math.lossyCast(usize, s.image_bytes -| w.cache.bytes));
         return card;
     }
 
@@ -133,14 +146,17 @@ pub const Source = struct {
         const gpa = s.gpa;
         const o = s.options;
         var ro = o.render;
-        if (t.make == .svg) {
+        const vector_page = t.make == .vector_page or t.make == .vector_form;
+        if (t.make == .svg or vector_page) {
             var scene = y.vector.Scene.init(gpa);
             defer scene.deinit();
             scene.raster_scale = @floatCast(o.scale orelse 2);
             if (!try y.render.renderVector(gpa, &w.assets, t.set, t.index, ro, &scene, &card.diags)) return;
             card.w = scene.width;
             card.h = scene.height;
-            card.bytes = try y.svg.write(gpa, &scene);
+            if (t.make == .svg) {
+                card.bytes = try y.svg.write(gpa, &scene);
+            } else card.vector = if (t.make == .vector_page) try y.pdf_vector.preparePage(gpa, &w.cache, &scene, o.crop_marks) else try y.pdf_vector.prepareCard(gpa, &w.cache, &scene);
             card.drawn = true;
             return;
         }
@@ -163,7 +179,7 @@ pub const Source = struct {
         card.h = bmp.h;
         card.dpi = bmp.dpi;
         switch (t.make) {
-            .dry, .svg => unreachable,
+            .dry, .svg, .vector_page, .vector_form => unreachable,
             .cell => card.bytes = try y.raster.toRgba8(gpa, &bmp),
             .page => card.page = try y.pdf.Page.init(gpa, &bmp),
             .file => switch (o.image.format) {
@@ -186,7 +202,7 @@ pub const Source = struct {
         const scale = switch (t.make) {
             // Next to nothing: no pixels are drawn.
             .dry => return 0,
-            .svg => s.options.scale orelse 2,
+            .svg, .vector_page, .vector_form => s.options.scale orelse 2,
             else => s.options.scale orelse 1,
         };
         return (y.render.cardPixels(t.set, t.index, scale) orelse return null) *| work_bytes;
@@ -198,7 +214,7 @@ pub const Source = struct {
 
     pub fn held(_: *Source, c: *const Card) u64 {
         const page = if (c.page) |p| p.rgb.len + if (p.alpha) |a| a.len else 0 else 0;
-        return c.bytes.len + page;
+        return c.bytes.len + page + if (c.vector) |p| p.size() else 0;
     }
 
     pub fn drop(s: *Source, c: *Card) void {
@@ -249,7 +265,7 @@ test "cards made on several threads are those made on one" {
     try std.testing.expectEqual(@as(usize, 0), load.errorCount());
     const set = &proj.sets[0];
     var tasks: std.ArrayList(Task) = .empty;
-    for ([_]@FieldType(Task, "make"){ .dry, .file, .cell, .svg, .page }) |make| for (0..set.cards.len) |i|
+    for ([_]@FieldType(Task, "make"){ .dry, .file, .cell, .svg, .page, .vector_page, .vector_form }) |make| for (0..set.cards.len) |i|
         try tasks.append(a, .{ .set = set, .index = i, .make = make });
 
     var first: []const u8 = "";
@@ -267,6 +283,7 @@ test "cards made on several threads are those made on one" {
             try out.writer.print("{} {d}x{d} {d} ", .{ c.drawn, c.w, c.h, diags.items.items.len });
             try out.writer.writeAll(c.bytes);
             if (c.page) |p| try out.writer.writeAll(p.rgb);
+            if (c.vector) |p| try out.writer.writeAll(try p.pack(a));
         }
         try diags.writeText(&out.writer);
         if (jobs == 1) first = out.written() else try std.testing.expectEqualSlices(u8, first, out.written());

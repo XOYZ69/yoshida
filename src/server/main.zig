@@ -462,6 +462,11 @@ const Job = struct {
     /// Width and height of each card in `pngs`, for the manifest.
     sizes: [][2]u32,
     pages: []?y.pdf.Page = &.{},
+    /// Vector pages, instead of `pages`.
+    vector: bool = false,
+    vectors: []?y.pdf_vector.Prepared = &.{},
+    /// Compressed glyphs and images for the next vector pages.
+    cache: y.pdf_vector.Cache = .{ .max_bytes = 32 << 20 },
     diags: y.diag.List,
     /// Per card of the set: where its problems end in the `diags` of its job.
     ends: []usize,
@@ -478,12 +483,13 @@ const Job = struct {
     fn run(job: *Job) void {
         var assets = y.render.Assets.init(job.gpa, job.fs.vfs());
         defer assets.deinit();
+        defer job.cache.deinit(job.gpa);
         var i = job.offset;
         while (i < job.set.cards.len) : (i += job.stride) {
             defer job.cardDone();
             defer job.ends[i] = job.diags.items.items.len;
-            if (job.svg) {
-                job.runSvg(&assets, i) catch {
+            if (job.svg or job.vector) {
+                job.runVector(&assets, i) catch {
                     job.failed = true;
                     return;
                 };
@@ -525,11 +531,16 @@ const Job = struct {
         }
     }
 
-    fn runSvg(job: *Job, assets: *y.render.Assets, i: usize) !void {
+    /// An SVG file, or a page of a vector PDF.
+    fn runVector(job: *Job, assets: *y.render.Assets, i: usize) !void {
         var scene = y.vector.Scene.init(job.gpa);
         defer scene.deinit();
         scene.raster_scale = job.raster_scale;
         if (!try y.render.renderVector(job.gpa, assets, job.set, i, .{ .date = job.date, .now = job.now, .utc_offset = job.utc_offset }, &scene, &job.diags)) return;
+        if (job.vector) {
+            job.vectors[i] = try y.pdf_vector.preparePage(job.gpa, &job.cache, &scene, job.crop_marks);
+            return;
+        }
         job.pngs[i] = try y.svg.write(job.gpa, &scene);
         job.sizes[i] = .{ scene.width, scene.height };
     }
@@ -745,8 +756,6 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
         p.set(.rendering);
     }
 
-    if (want_vector) return vectorPdf(io, gpa, arena, req, &fs, set, .{ .date = date, .now = now, .utc_offset = utc_offset, .raster_scale = raster_scale, .marks = crop_marks, .n = req_n, .progress = progress, .started = started, .ok = &ok });
-
     const pngs = try gpa.alloc([]u8, set.cards.len);
     defer {
         for (pngs) |p| if (p.len > 0) gpa.free(p);
@@ -761,10 +770,16 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
         gpa.free(pages);
     }
     @memset(pages, null);
+    const vectors = try gpa.alloc(?y.pdf_vector.Prepared, set.cards.len);
+    defer {
+        for (vectors) |*p| if (p.*) |*pg| pg.deinit(gpa);
+        gpa.free(vectors);
+    }
+    @memset(vectors, null);
     const n_jobs = @min(max_threads, @max(1, set.cards.len));
-    const shown_scale: f64 = if (want_svg) raster_scale else scale orelse 1;
-    std.debug.print("render #{d}: {d} files, set '{s}', {d} cards as {s} at {d}x on {d} thread(s)\n", .{
-        req_n, files.data.object.len, set.name, set.cards.len, @tagName(format), shown_scale, n_jobs,
+    const shown_scale: f64 = if (want_svg or want_vector) raster_scale else scale orelse 1;
+    std.debug.print("render #{d}: {d} files, set '{s}', {d} cards as {s}{s} at {d}x on {d} thread(s)\n", .{
+        req_n, files.data.object.len, set.name, set.cards.len, if (want_vector) "vector " else "", @tagName(format), shown_scale, n_jobs,
     });
     // Sheets are put together from lossless PNGs of the cards, which only
     // wait in memory for that, and encoded in the requested format once.
@@ -777,7 +792,7 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
     const job_arenas = try arena.alloc(std.heap.ArenaAllocator, n_jobs);
     for (jobs, 0..) |*job, j| {
         job_arenas[j] = std.heap.ArenaAllocator.init(gpa);
-        job.* = .{ .gpa = gpa, .fs = &fs, .set = set, .date = date, .now = now, .utc_offset = utc_offset, .sixteen = sixteen, .format = card_format, .lossy = lossy, .pdf = want_pdf, .scale = scale orelse 1, .crop_marks = crop_marks, .compression = if (spec != null) .fast else compression, .svg = want_svg, .raster_scale = raster_scale, .pages = pages, .offset = j, .stride = n_jobs, .pngs = pngs, .sizes = sizes, .diags = y.diag.List.init(job_arenas[j].allocator()), .ends = ends, .progress = progress, .n = req_n };
+        job.* = .{ .gpa = gpa, .fs = &fs, .set = set, .date = date, .now = now, .utc_offset = utc_offset, .sixteen = sixteen, .format = card_format, .lossy = lossy, .pdf = want_pdf, .scale = scale orelse 1, .crop_marks = crop_marks, .compression = if (spec != null) .fast else compression, .svg = want_svg, .raster_scale = raster_scale, .pages = pages, .vector = want_vector, .vectors = vectors, .offset = j, .stride = n_jobs, .pngs = pngs, .sizes = sizes, .diags = y.diag.List.init(job_arenas[j].allocator()), .ends = ends, .progress = progress, .n = req_n };
     }
     defer for (job_arenas) |*a| a.deinit();
     for (jobs, 0..) |*job, j| {
@@ -829,6 +844,7 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
         var w = try y.pdf.Writer.init(gpa);
         defer w.deinit();
         for (pages) |*p| if (p.*) |*pg| try w.addPrepared(pg);
+        for (vectors) |*p| if (p.*) |*pg| try w.addPreparedVector(pg);
         const bytes = try w.finish();
         defer gpa.free(bytes);
         const pdf_disposition = try std.fmt.allocPrint(arena, "attachment; filename=\"{s}.pdf\"", .{set.name});
@@ -1035,52 +1051,6 @@ fn sheetFile(runner: y.raster.Runner, gpa: Allocator, arena: Allocator, sheet: *
     };
     defer gpa.free(bytes);
     return arena.dupe(u8, bytes);
-}
-
-const VectorPdf = struct {
-    date: []const u8,
-    now: ?[]const u8,
-    utc_offset: ?f64,
-    raster_scale: f32,
-    /// Crop marks in a margin around the page (like the image PDF's).
-    marks: bool = false,
-    n: u32,
-    progress: ?*Progress,
-    started: Io.Timestamp,
-    ok: *bool,
-};
-
-/// A vector PDF of the set. The scenes point into the fonts and images of
-/// one set of assets, so the pages are drawn one after the other here
-/// instead of on the render threads; vector pages are quick to make.
-fn vectorPdf(io: Io, gpa: Allocator, arena: Allocator, req: *std.http.Server.Request, fs: *y.project.MemFs, set: *const y.project.Set, o: VectorPdf) !void {
-    var diags = y.diag.List.init(arena);
-    var assets = y.render.Assets.init(gpa, fs.vfs());
-    defer assets.deinit();
-    var w = try y.pdf.Writer.init(gpa);
-    defer w.deinit();
-    std.debug.print("render #{d}: {d} cards of set '{s}' as vector pdf at {d}x\n", .{ o.n, set.cards.len, set.name, o.raster_scale });
-    for (0..set.cards.len) |i| {
-        var scene = y.vector.Scene.init(gpa);
-        defer scene.deinit();
-        scene.raster_scale = o.raster_scale;
-        if (try y.render.renderVector(gpa, &assets, set, i, .{ .date = o.date, .now = o.now, .utc_offset = o.utc_offset }, &scene, &diags)) try w.addVector(&scene, o.marks);
-        if (o.progress) |p| _ = p.done.fetchAdd(1, .acq_rel);
-    }
-    if (diags.errorCount() > 0) {
-        std.debug.print("render #{d}: {d} error(s) while rendering, sent the problems back\n", .{ o.n, diags.errorCount() });
-        return diagnosticsResponse(arena, req, &diags);
-    }
-    if (o.progress) |p| p.set(.packing);
-    const bytes = try w.finish();
-    defer gpa.free(bytes);
-    const disposition = try std.fmt.allocPrint(arena, "attachment; filename=\"{s}.pdf\"", .{set.name});
-    std.debug.print("render #{d}: done, {d} pages in {d} ms, sending {d:.1} MB of PDF\n", .{ o.n, set.cards.len, o.started.untilNow(io, .awake).toMilliseconds(), mb(bytes.len) });
-    o.ok.* = true;
-    return req.respond(bytes, .{ .extra_headers = &.{
-        .{ .name = "content-type", .value = "application/pdf" },
-        .{ .name = "content-disposition", .value = disposition },
-    } });
 }
 
 /// The current UTC instant as `YYYY-MM-DDTHH:MM:SSZ` (seconds precision).

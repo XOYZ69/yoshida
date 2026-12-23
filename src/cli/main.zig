@@ -379,17 +379,16 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
         const card_ext = if (args.svg) "svg" else image.format.extension();
         if (!try checkNames(arena, names, to_render.items, sheet_opts, args, card_ext, err)) break :render 1;
         // The cards that go on threads, in the order the loop below asks
-        // for them. The pages of a vector PDF share glyphs and images, so
-        // they are drawn here, one after another.
+        // for them.
         const ropts: y.render.Options = .{ .date = date, .now = now, .utc_offset = utc_offset, .preview = args.preview };
         var tasks: std.ArrayList(cards.Task) = .empty;
-        if (!(args.pdf and args.vector)) for (to_render.items) |set| {
+        for (to_render.items) |set| {
             const spec = sheet_opts.of(set);
             const reserved = reservedCard(set, spec);
             for (set.cards, 0..) |card, i| if (wanted(args, reserved, card, i)) {
-                try tasks.append(arena, .{ .set = set, .index = i, .make = if (args.pdf) .page else if (args.svg) .svg else if (spec != null) .cell else .file });
+                try tasks.append(arena, .{ .set = set, .index = i, .make = if (args.pdf and args.vector) (if (print == null) .vector_page else .vector_form) else if (args.pdf) .page else if (args.svg) .svg else if (spec != null) .cell else .file });
             };
-        };
+        }
         if (image.format == .webp) y.raster.initEncoders(gpa);
         var source: cards.Source = .{
             .gpa = gpa,
@@ -458,29 +457,16 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
             for (set.cards, 0..) |card, i| {
                 if (!wanted(args, reserved, card, i)) continue;
                 const errors_before = diags.errorCount();
-                if (args.pdf and args.vector) {
-                    var scene = y.vector.Scene.init(gpa);
-                    defer scene.deinit();
-                    scene.raster_scale = @floatCast(scale orelse 2);
-                    const drawn = try y.render.renderVector(gpa, &assets, set, i, ropts, &scene, &diags);
-                    try DiskFs.tell(view.takeFailed(), err);
-                    if (!drawn) continue;
-                    if (sheets) |*sh| {
-                        if (!try placeCard(sh, try pdf.?.vectorCard(&scene), card.id, err)) break :render 1;
-                    } else try pdf.?.addVector(&scene, args.crop_marks);
-                    pdf_pages += 1;
-                    if (diags.errorCount() > errors_before) pdf_errors = true;
-                    continue;
-                }
                 var c = made.next();
                 defer c.deinit(gpa);
                 try c.report(&diags, sheets_out.err());
                 if (!c.drawn) continue;
                 const card_errors = diags.errorCount() - errors_before;
-                if (c.page) |*page| {
+                if (args.pdf) {
                     if (sheets) |*sh| {
-                        if (!try placeCard(sh, try pdf.?.preparedCard(page), card.id, err)) break :render 1;
-                    } else try pdf.?.addPrepared(page);
+                        const placed = if (c.vector) |*v| try pdf.?.preparedVectorCard(v) else try pdf.?.preparedCard(&c.page.?);
+                        if (!try placeCard(sh, placed, card.id, err)) break :render 1;
+                    } else if (c.vector) |*v| try pdf.?.addPreparedVector(v) else try pdf.?.addPrepared(&c.page.?);
                     pdf_pages += 1;
                     if (card_errors > 0) pdf_errors = true;
                     continue;
