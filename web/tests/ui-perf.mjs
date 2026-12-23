@@ -35,10 +35,12 @@ await ctx.route("**/api/capabilities", (r) =>
 const p = await ctx.newPage();
 // The Fast drag preview: the moved layer alone, the card kept still. The
 // watch strip stays closed, so only the preview's renders are counted
-// (ui-watch.mjs checks the strip's).
+// (ui-watch.mjs checks the strip's). One core, so the pages of the PDF come
+// one after another instead of nearly all at once.
 await p.addInitScript(() => {
 	localStorage.setItem("yoshida.dragPreview", JSON.stringify({ mode: "fast" }));
 	localStorage.setItem("yoshida.watch", JSON.stringify({ open: false }));
+	localStorage.setItem("yoshida.settings", JSON.stringify({ cores: 1 }));
 });
 // A checksum of the picture on the stage, computed in the page.
 await p.addInitScript(() => {
