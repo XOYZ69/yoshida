@@ -6038,7 +6038,7 @@
 			<table>
 				<tbody>
 					<tr><td><kbd>J</kbd> / <kbd>K</kbd></td><td>Next / previous card</td></tr>
-					<tr><td><kbd>]</kbd> / <kbd>[</kbd></td><td>Next / previous design</td></tr>
+					<tr><td><kbd>]</kbd> / <kbd>[</kbd></td><td>Next / previous set</td></tr>
 					<tr><td><kbd>U</kbd></td><td>Next card that needs review</td></tr>
 					<tr><td><kbd>A</kbd></td><td>Approve (needs no open comments)</td></tr>
 					<tr><td><kbd>N</kbd></td><td>Needs changes</td></tr>
