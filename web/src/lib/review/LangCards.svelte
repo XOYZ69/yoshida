@@ -29,6 +29,7 @@ let {
 	onpick = undefined,
 	review = undefined,
 	reviewHeight = 170,
+	over = undefined,
 }: {
 	renders: LangRenders;
 	/** The project's files: a new map means a change. */
@@ -46,6 +47,8 @@ let {
 	review?: Snippet<[string]>;
 	/** Height kept for the review under each card. */
 	reviewHeight?: number;
+	/** Drawn over a language's picture, in a box of its size, with the card's canvas size (the pins). */
+	over?: Snippet<[string, { w: number; h: number }]>;
 } = $props();
 
 /** The narrowest column the review fits. */
@@ -140,7 +143,10 @@ $effect(() => {
         {/if}
         <span class="pic" style:height="{Math.max(0, tiles.h)}px">
           {#if s?.pic?.img && z}
-            <canvas use:paint={{ img: s.pic.img, w: z.w, h: z.h }} class:old={!s.fresh} style:width="{z.w}px" style:height="{z.h}px" aria-label="The card in {code}"></canvas>
+            <span class="card">
+              <canvas use:paint={{ img: s.pic.img, w: z.w, h: z.h }} class:old={!s.fresh} style:width="{z.w}px" style:height="{z.h}px" aria-label="The card in {code}"></canvas>
+              {#if over && s.fresh}{@render over(code, canvas)}{/if}
+            </span>
           {:else}
             <span class="none">{set && !set.ok ? 'The design has errors' : s?.pic?.failed || '…'}</span>
           {/if}
@@ -204,8 +210,12 @@ $effect(() => {
     background: repeating-conic-gradient(var(--check-a) 0 25%, var(--check-b) 0 50%) 0 0 / 16px 16px;
     margin-top: 2px;
   }
-  canvas {
+  .card {
+    position: relative;
     margin: auto;
+  }
+  canvas {
+    display: block;
     box-shadow: 0 1px 6px rgb(0 0 0 / 0.25);
     transition: opacity 0.12s;
   }

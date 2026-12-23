@@ -16,11 +16,11 @@ import { textOf } from "../project";
 import type { Go } from "../projectstage/go";
 import type { ProjectStageUi } from "../projectstage/state.svelte";
 import type { QaMark } from "../qa";
-import { needsReview, QA_FILE } from "../qa";
+import { needsReview, openComments, QA_FILE } from "../qa";
 import { setLabelByName } from "../settings/state.svelte";
 import { Panel, sidePanels, winH } from "../state/layout.svelte";
 import type { Project } from "../state/project.svelte";
-import type { Review } from "../state/review.svelte";
+import { pinsOf, type Review } from "../state/review.svelte";
 import type { TranslateUi } from "../translate/state.svelte";
 import { overlay } from "../ui/overlay.svelte";
 import PanelSplit from "../ui/PanelSplit.svelte";
@@ -42,6 +42,7 @@ import {
 	stepItem,
 } from "./items";
 import LangCards from "./LangCards.svelte";
+import PinLayer from "./PinLayer.svelte";
 import type { ReviewStageUi, Size, View } from "./state.svelte";
 import ThumbGrid from "./ThumbGrid.svelte";
 
@@ -61,6 +62,7 @@ let {
 	langs,
 	checks,
 	image,
+	canvas,
 	stale,
 	exporter,
 	exportBusy,
@@ -78,6 +80,8 @@ let {
 	checks: ProjectStageUi;
 	/** The main preview's picture of the current card. */
 	image: ImageData | null;
+	/** The size of its card, which pins are placed on. */
+	canvas: { w: number; h: number } | null;
 	stale: boolean;
 	exporter: Exports;
 	/** Something else runs (an export, a check): export buttons wait. */
@@ -93,8 +97,6 @@ const languages = $derived(review.languages);
 const lang = $derived(languages?.targets.includes(ui.lang) ? ui.lang : "");
 $effect.pre(() => {
 	ui.thumbs.lang = lang;
-	// Before and after is of the source's approval pictures.
-	if (lang && ui.view === "diff") ui.view = "grid";
 });
 /** A target language's reviews by set, as `review.sets` has the source's. */
 const qaSets = $derived.by(() => {
@@ -187,18 +189,17 @@ const currentSet = $derived(setsByName.get(project.setName));
 const at = $derived(findItem(items, project.setName, project.cardIndex));
 const current = $derived(at < 0 ? undefined : items[at]);
 const shownAt = $derived(findItem(shown, project.setName, project.cardIndex));
-/** The review of the current card in the language picked. */
-const entry = $derived(
-	lang
-		? review.langReview(project.setName, project.cardIndex, lang)?.entry
-		: review.entry,
-);
+/** The review of the current card in a target language, or ("") in the source. */
+const entryIn = (of: string) =>
+	of
+		? review.langReview(project.setName, project.cardIndex, of)?.entry
+		: review.entry;
+const entry = $derived(entryIn(lang));
 
 let grid: ReturnType<typeof ThumbGrid> | undefined = $state();
 let composer: HTMLInputElement | undefined = $state();
-/** The comment field and the highlighted comment of each language compared. */
+/** The comment field of each language compared. */
 let composers = $state<Record<string, HTMLInputElement | undefined>>({});
-let activeIn = $state("");
 let setFilter = $state("");
 let keysOpen = $state(false);
 
@@ -264,23 +265,88 @@ function setSet(name: string) {
 		goToCard(name, i < 0 ? null : items[i].index);
 	}
 }
-function setLang(code: string) {
-	ui.lang = code === languages?.source ? "" : code;
-	review.pinTarget = null;
+function setLang(to: string) {
+	if (to === code) return;
+	ui.lang = to === languages?.source ? "" : to;
+	dropPin();
 }
 function setView(v: View) {
-	if (v === "diff" && lang) {
-		project.say(
-			`Before and after is kept for ${languages?.source} only: choose it as the language.`,
-		);
-		return;
-	}
 	ui.view = v;
 	ui.save();
 }
 
 function pick(it: ReviewItem) {
 	goToCard(it.set, it.index);
+}
+
+// ---------------------------------------------------------------- comments and pins
+
+/**
+ * The comment highlighted and the one waiting for its pin, of the card in a
+ * target language. The source's are the review's own, which Design shares;
+ * these are of one card in one language (`of`) and nothing to any other.
+ */
+let picked = $state<{ of: string; active: string | null; pin: string | null }>({
+	of: "",
+	active: null,
+	pin: null,
+});
+const cardIn = (of: string) => `${current ? slotKey(current) : ""}\u0000${of}`;
+const activeIn = (of: string) =>
+	!of ? review.active : picked.of === cardIn(of) ? picked.active : null;
+const pinIn = (of: string) =>
+	!of ? review.pinTarget : picked.of === cardIn(of) ? picked.pin : null;
+function setActive(of: string, id: string | null) {
+	if (!of) review.active = id;
+	else picked = { of: cardIn(of), active: id, pin: pinIn(of) };
+}
+function dropPin() {
+	review.pinTarget = null;
+	picked.pin = null;
+}
+/** Waits for a click on the card for the pin of comment `id`; null stops waiting. */
+function startPin(of: string, id: string | null) {
+	if (!id) return dropPin();
+	setLang(of || (languages?.source ?? ""));
+	// The before and after has no picture to pin to.
+	if (ui.view === "diff") setView("large");
+	if (of) picked = { of: cardIn(of), active: id, pin: id };
+	else {
+		review.active = id;
+		review.pinTarget = id;
+	}
+	project.say("Click the card to place the pin (Esc cancels).");
+}
+function placePin(of: string, x: number, y: number) {
+	const id = pinIn(of);
+	if (!of) review.placePin(x, y);
+	else if (id && current) {
+		review.editLang(current.set, current.index, of, id, {
+			x: Math.round(x),
+			y: Math.round(y),
+		});
+		dropPin();
+	}
+}
+function addComment(of: string, text: string) {
+	if (!of) review.add(text);
+	else if (current)
+		setActive(of, review.addLang(current.set, current.index, of, text));
+}
+function editComment(
+	of: string,
+	id: string,
+	patch: Parameters<Review["edit"]>[1],
+) {
+	if (!of) review.edit(id, patch);
+	else if (current) review.editLang(current.set, current.index, of, id, patch);
+}
+function removeComment(of: string, id: string) {
+	if (!of) return review.remove(id);
+	if (!current) return;
+	review.removeLang(current.set, current.index, of, id);
+	if (pinIn(of) === id) dropPin();
+	if (activeIn(of) === id) setActive(of, null);
 }
 
 /** The next or previous card the filter keeps; with `todo`, the next that still needs review (wrapping). */
@@ -391,6 +457,10 @@ function onkey(e: KeyboardEvent) {
 	else if (k === "x") mark(null);
 	else if (k === "c")
 		queueMicrotask(() => (compare ? composers[code] : composer)?.focus());
+	else if (k === "p") {
+		const id = activeIn(lang) ?? openComments(entry).at(-1)?.id ?? null;
+		startPin(lang, pinIn(lang) ? null : id);
+	} else if (k === "escape" && pinIn(lang)) dropPin();
 	else if (k === "l" && langCodes.length)
 		setLang(
 			langCodes[
@@ -434,6 +504,7 @@ $effect(() => {
 		project.cardIndex,
 		entry,
 		filesId(project.files),
+		lang,
 	);
 });
 
@@ -463,9 +534,15 @@ $effect(() => {
 			for (const byId of Object.values(review.doc.cards))
 				for (const e of Object.values(byId)) if (e.hash) used.add(e.hash);
 			const cards = new Set<string>();
-			for (const it of items)
-				if (it.status !== "unreviewed" || it.open)
-					cards.add(cardSlot(it.set, it.id));
+			const add = (set: string, key: string, of?: string) => {
+				for (const [id, e] of Object.entries(review.doc.cards[key] ?? {}))
+					if (e.status || openComments(e).length)
+						cards.add(cardSlot(set, id, of));
+			};
+			project.sets.forEach((s, i) => {
+				add(s.name, review.sets[i]?.key ?? "");
+			});
+			for (const s of review.langSets) add(s.set, s.key, s.lang);
 			return { used, cards };
 		}),
 	);
@@ -527,6 +604,7 @@ const reviewH = new Panel("review.marks", {
     <dt>N</dt><dd>needs changes</dd>
     <dt>X</dt><dd>clear the mark</dd>
     <dt>C</dt><dd>comment</dd>
+    <dt>P</dt><dd>pin the comment</dd>
     <dt>J K ← →</dt><dd>next, previous</dd>
     <dt>↑ ↓</dt><dd>row up, down</dd>
     <dt>U</dt><dd>next still to review</dd>
@@ -544,27 +622,39 @@ const reviewH = new Panel("review.marks", {
     {@const at = current}
     {@const of = c === languages?.source ? '' : c}
     {@const r = of ? review.langReview(at.set, at.index, of) : null}
-    {@const e = of ? r?.entry : review.entry}
     <QaControl
       compact
       card={`${slotKey(at)}\u0000${of}`}
       status={of ? (r?.status ?? 'unreviewed') : (review.statuses[at.index] ?? 'unreviewed')}
-      entry={e}
+      entry={entryIn(of)}
       onmark={(m: QaMark | null) => { setLang(c); mark(m); }}
-      oncomment={(t) => (of ? review.addLang(at.set, at.index, of, t) : review.add(t))}
-      onedit={(id, patch) => (of ? review.editLang(at.set, at.index, of, id, patch) : review.edit(id, patch))}
-      onremove={(id) => (of ? review.removeLang(at.set, at.index, of, id) : review.remove(id))}
-      active={activeIn.startsWith(`${c} `) ? activeIn.slice(c.length + 1) : null}
-      onactive={(id) => (activeIn = id ? `${c} ${id}` : '')}
+      oncomment={(t) => addComment(of, t)}
+      onedit={(id, patch) => editComment(of, id, patch)}
+      onremove={(id) => removeComment(of, id)}
+      pinTarget={pinIn(of)}
+      onpin={(id) => startPin(of, id)}
+      active={activeIn(of)}
+      onactive={(id) => setActive(of, id)}
       bind:composer={composers[c]} />
   {/if}
+{/snippet}
+
+<!-- The pinned comments over the card's picture in a target language, or ("") the source. -->
+{#snippet pinsOver(of: string, size: { w: number; h: number })}
+  <PinLayer pins={pinsOf(entryIn(of), activeIn(of))} canvas={size} pinning={!!pinIn(of)} onpin={(x, y) => placePin(of, x, y)} onselect={(id) => setActive(of, id)} />
+{/snippet}
+{#snippet langPins(c: string, size: { w: number; h: number })}
+  {@render pinsOver(c === languages?.source ? '' : c, size)}
+{/snippet}
+{#snippet sourcePins()}
+  {#if canvas}{@render pinsOver('', canvas)}{/if}
 {/snippet}
 
 <section class="rstage" data-testid="stage-review" aria-label="Review">
   <div class="bar">
     <div class="seg" role="tablist" aria-label="Review view">
       {#each VIEWS as v}
-        <button role="tab" aria-selected={ui.view === v.id} class:on={ui.view === v.id} disabled={v.id === 'diff' && !!lang} onclick={() => setView(v.id)} title={v.id === 'diff' && lang ? `Before and after is kept for ${languages?.source} only` : `${v.label} (${v.key})`} data-testid="review-view-{v.id}">{v.label}</button>
+        <button role="tab" aria-selected={ui.view === v.id} class:on={ui.view === v.id} onclick={() => setView(v.id)} title="{v.label} ({v.key})" data-testid="review-view-{v.id}">{v.label}</button>
       {/each}
     </div>
     {#if langCodes.length}
@@ -661,14 +751,14 @@ const reviewH = new Panel("review.marks", {
           <span class="muted cset">{currentSet ? labelOf(currentSet.name) : ''}</span>
           {#if current && twins > 1}<span class="muted cset" data-testid="review-shared">{twins} cards with this id share one review</span>{/if}
           <span class="spacer"></span>
-          {#if !lang && current?.status === 'stale'}<button class="link" onclick={() => setView('diff')} data-testid="review-show-diff">Show what changed (D)</button>{/if}
+          {#if current?.status === 'stale'}<button class="link" onclick={() => setView('diff')} data-testid="review-show-diff">Show what changed (D)</button>{/if}
           <button class="nav" onclick={() => step(-1)} aria-label="Previous card (K)" title="Previous card the filters keep (K)">‹</button>
           <button class="nav" onclick={() => step(1)} aria-label="Next card (J)" title="Next card the filters keep (J)">›</button>
           <button class="open" onclick={() => go({ stage: 'data', set: project.setName, card: project.cardIndex })} data-testid="review-open-data">Open in Data</button>
           <button class="open" onclick={() => go({ stage: 'design', set: project.setName, card: project.cardIndex })} data-testid="review-open-design">Open in Design</button>
         </div>
         <div class="large" data-testid="review-large">
-          <LangCards renders={langs.renders} files={project.files} set={currentSet} card={project.cardIndex} codes={langCodes} source={languages?.source ?? ''} selected={code} idle={ui.idle} onpick={setLang} {reviewHeight}>
+          <LangCards renders={langs.renders} files={project.files} set={currentSet} card={project.cardIndex} codes={langCodes} source={languages?.source ?? ''} selected={code} idle={ui.idle} onpick={setLang} {reviewHeight} over={langPins}>
             {#snippet review(c)}
               {@render langQa(c)}
             {/snippet}
@@ -676,10 +766,10 @@ const reviewH = new Panel("review.marks", {
         </div>
       {:else if ui.view === 'large'}
         <div class="large" data-testid="review-large">
-          <DataPreview {image} {stale} label={project.currentCard?.id ?? 'the card'} />
+          <DataPreview {image} {stale} label={project.currentCard?.id ?? 'the card'} over={sourcePins} />
         </div>
       {:else}
-        <CardDiff diff={ui.diff} mode={ui.diffMode} bind:swipe={ui.swipe} onmode={(m) => { ui.diffMode = m; ui.save(); }} onretry={() => currentSet && void ui.loadDiff(currentSet, project.cardIndex, entry, filesId(project.files), true)} />
+        <CardDiff diff={ui.diff} mode={ui.diffMode} bind:swipe={ui.swipe} onmode={(m) => { ui.diffMode = m; ui.save(); }} onretry={() => currentSet && void ui.loadDiff(currentSet, project.cardIndex, entry, filesId(project.files), lang, true)} />
       {/if}
     </div>
 
@@ -696,9 +786,9 @@ const reviewH = new Panel("review.marks", {
       {#if ui.view === 'grid'}
         <div class="pv">
           {#if lang}
-            <LangCards renders={langs.renders} files={project.files} set={currentSet} card={project.cardIndex} codes={[lang]} source={languages?.source ?? ''} selected={lang} idle={ui.idle} />
+            <LangCards renders={langs.renders} files={project.files} set={currentSet} card={project.cardIndex} codes={[lang]} source={languages?.source ?? ''} selected={lang} idle={ui.idle} over={langPins} />
           {:else}
-            <DataPreview {image} {stale} label={project.currentCard?.id ?? 'the card'} />
+            <DataPreview {image} {stale} label={project.currentCard?.id ?? 'the card'} over={sourcePins} />
           {/if}
         </div>
         <PanelSplit panel={reviewH} axis="y" label="Review height" after />
@@ -713,7 +803,7 @@ const reviewH = new Panel("review.marks", {
           {#if twins > 1}
             <p class="why" data-testid="review-shared">{twins} cards of {labelOf(current.set)} have the id {current.id}, so they share one review. Give each its own id in Data.</p>
           {/if}
-          {#if current.status === 'approved' && ui.view !== 'diff' && !lang}
+          {#if current.status === 'approved' && ui.view !== 'diff'}
             <p class="muted small"><button class="link" onclick={() => setView('diff')}>Compare with the approved picture (D)</button></p>
           {/if}
           <QaControl
@@ -721,17 +811,13 @@ const reviewH = new Panel("review.marks", {
             status={current.status}
             {entry}
             onmark={(m) => mark(m)}
-            oncomment={(t) => (lang ? review.addLang(current.set, current.index, lang, t) : review.add(t))}
-            onedit={(id, patch) => (lang ? review.editLang(current.set, current.index, lang, id, patch) : review.edit(id, patch))}
-            onremove={(id) => (lang ? review.removeLang(current.set, current.index, lang, id) : review.remove(id))}
-            pinTarget={review.pinTarget}
-            onpin={lang ? undefined : (id) => {
-              review.pinTarget = id;
-              if (id) review.active = id;
-              if (id) project.say('Pins are placed on the card in Design.');
-            }}
-            active={review.active}
-            onactive={(id) => (review.active = id)}
+            oncomment={(t) => addComment(lang, t)}
+            onedit={(id, patch) => editComment(lang, id, patch)}
+            onremove={(id) => removeComment(lang, id)}
+            pinTarget={pinIn(lang)}
+            onpin={(id) => startPin(lang, id)}
+            active={activeIn(lang)}
+            onactive={(id) => setActive(lang, id)}
             onkeys={() => (keysOpen = !keysOpen)}
             onoverview={() => setStatus('all')}
             bind:composer />

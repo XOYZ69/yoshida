@@ -21,6 +21,9 @@ export type PictureData = {
 	id: string;
 	values: Record<string, unknown>;
 	print: string;
+	/** Approved in a target language: which, and the card's texts in it. */
+	lang?: string;
+	texts?: Record<string, unknown>;
 	width: number;
 	height: number;
 	scale: number;

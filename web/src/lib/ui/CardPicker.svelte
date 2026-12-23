@@ -14,6 +14,7 @@ let {
 	params = [],
 	onbrowse = undefined,
 	qa = undefined,
+	qaLang = "",
 }: {
 	cards: CardInfo[];
 	index: number;
@@ -22,6 +23,8 @@ let {
 	params?: Param[];
 	onbrowse?: () => void;
 	qa?: QaStatus[];
+	/** The target language `qa` is of, named beside the badge. */
+	qaLang?: string;
 } = $props();
 
 const shown = $derived(cards[index]);
@@ -41,7 +44,7 @@ const shown = $derived(cards[index]);
   {#snippet current()}
     <span class="of">{cards.length ? `${index + 1} / ${cards.length}` : 'no cards'}</span>
     <span class="id">{shown?.id ?? '—'}</span>
-    {#if qa && shown}<QaBadge status={qa[index] ?? 'unreviewed'} />{/if}
+    {#if qa && shown}<QaBadge status={qa[index] ?? 'unreviewed'} />{#if qaLang}<span class="of" title="Review status in {qaLang}, the language chosen in Review" data-testid="card-picker-lang">{qaLang}</span>{/if}{/if}
   {/snippet}
   {#snippet list(close)}
     <CardList {cards} {params} {qa} {index} height={0} autofocus onclose={close} onpick={(i) => {

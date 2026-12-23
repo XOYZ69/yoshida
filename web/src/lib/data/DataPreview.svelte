@@ -3,15 +3,20 @@
 // renders the current card after every change), fitted to the panel, so
 // the Data stage needs no render of its own.
 
+import type { Snippet } from "svelte";
+
 let {
 	image,
 	stale,
 	label,
+	over = undefined,
 }: {
 	image: ImageData | null;
 	/** The picture is older than the card (it has errors, or a render is on its way). */
 	stale: boolean;
 	label: string;
+	/** Drawn over the picture, in a box of its size (the Review stage's pins). */
+	over?: Snippet;
 } = $props();
 
 let canvas: HTMLCanvasElement | undefined = $state();
@@ -38,6 +43,7 @@ $effect(() => {
 <div class="pv" bind:clientWidth={w} bind:clientHeight={h} data-testid="data-preview">
   {#if image}
     <span class="pic" role="img" aria-label="Render of {label}"><canvas bind:this={canvas} class:stale style:width="{fit.w}px" style:height="{fit.h}px"></canvas></span>
+    {#if over}<div class="over" style:width="{fit.w}px" style:height="{fit.h}px">{@render over()}</div>{/if}
   {:else}
     <p class="none">No picture yet{stale ? ': fix the errors to see the card' : ''}.</p>
   {/if}
@@ -54,6 +60,13 @@ $effect(() => {
   }
   .pic {
     display: contents;
+  }
+  canvas,
+  .over {
+    grid-area: 1 / 1;
+  }
+  .over {
+    position: relative;
   }
   canvas {
     box-shadow: 0 1px 6px rgb(0 0 0 / 0.25);

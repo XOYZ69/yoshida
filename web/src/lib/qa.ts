@@ -203,16 +203,49 @@ export function langPrint(
 	cardsFile: string,
 	id: string,
 ): string {
-	const own = ownOf(ownOf(ownOf(strings, "cards"), cardsFile), id);
+	const { own, used } = stringsOf(inputs, strings, cardsFile, id);
+	return hashText(
+		`${inputs.print}\0strings:${stableJson(own ?? null)}\0${stableJson(used)}`,
+	);
+}
+
+/** The strings a card in a language depends on: its own, and those of the design files it uses. */
+function stringsOf(inputs: DesignInputs, strings: unknown, cardsFile: string, id: string) {
 	const designs = ownOf(strings, "designs");
 	const used: Obj = {};
 	for (const f of inputs.files) {
 		const v = ownOf(designs, f);
 		if (v !== undefined) used[f] = v;
 	}
-	return hashText(
-		`${inputs.print}\0strings:${stableJson(own ?? null)}\0${stableJson(used)}`,
-	);
+	return { own: ownOf(ownOf(ownOf(strings, "cards"), cardsFile), id), used };
+}
+
+/**
+ * The strings `langPrint` hashes as one flat list, to say which of them
+ * changed since an approval: the card's by field, a design's by file and
+ * layer ("designs/a.design.json title.text").
+ */
+export function langTexts(
+	inputs: DesignInputs,
+	strings: unknown,
+	cardsFile: string,
+	id: string,
+): Record<string, unknown> {
+	const { own, used } = stringsOf(inputs, strings, cardsFile, id);
+	const out = new Map<string, unknown>(isObj(own) ? Object.entries(own) : []);
+	for (const [file, texts] of Object.entries(used))
+		if (isObj(texts))
+			for (const [k, v] of Object.entries(texts)) out.set(`${file} ${k}`, v);
+	return Object.fromEntries(out);
+}
+
+/** A strings file parsed; null without one, or when it cannot be read (it translates nothing: the core draws the source). */
+export function parseStrings(bytes: Uint8Array | undefined): unknown {
+	try {
+		return bytes ? JSON.parse(new TextDecoder().decode(bytes)) : null;
+	} catch {
+		return null;
+	}
 }
 
 /** What the fingerprint needs from one file, worked out once per file content. */
@@ -335,13 +368,7 @@ export function qaLangSets(
 		cards: { id: string; hash: string; content: string }[];
 	}[] = [];
 	for (const code of languages?.targets ?? []) {
-		const bytes = files.get(`lang/${code}.strings.json`);
-		let strings: unknown = null;
-		try {
-			strings = bytes ? JSON.parse(new TextDecoder().decode(bytes)) : null;
-		} catch {
-			// An unreadable file translates nothing: the core draws the source.
-		}
+		const strings = parseStrings(files.get(`lang/${code}.strings.json`));
 		for (const s of sets) {
 			const inputs = designFingerprint(files, s.design);
 			const file = s.cards_file ?? s.design;

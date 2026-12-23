@@ -25,6 +25,9 @@ export type ApprovedPicture = {
 	values: Record<string, unknown>;
 	/** The design inputs' print (designFingerprint) when approved. */
 	print: string;
+	/** Approved in a target language: which, and the card's texts in it (`langTexts` of qa.ts). */
+	lang?: string;
+	texts?: Record<string, unknown>;
 	/** Bitmap size, and bitmap pixels per canvas pixel. */
 	width: number;
 	height: number;
@@ -65,12 +68,14 @@ export type PictureStub = {
 	hash: string;
 	set: string;
 	id: string;
+	lang?: string;
 	at: number;
 	used?: number;
 };
 
-/** Where a picture of a card is filed by set and id. */
-export const cardSlot = (set: string, id: string) => `${set}\u0000${id}`;
+/** Where a picture of a card is filed by set and id, and by language for a target language. */
+export const cardSlot = (set: string, id: string, lang = "") =>
+	`${set}\u0000${id}${lang ? `\u0000${lang}` : ""}`;
 
 /**
  * Which of a project's pictures to delete, and which ones a review uses now
@@ -90,7 +95,7 @@ export function prunable(
 ): { gone: string[]; touched: string[] } {
 	const latest = new Map<string, PictureStub>();
 	for (const p of list) {
-		const k = cardSlot(p.set, p.id);
+		const k = cardSlot(p.set, p.id, p.lang);
 		if (!cards.has(k)) continue;
 		const o = latest.get(k);
 		if (!o || p.at > o.at) latest.set(k, p);
@@ -184,11 +189,12 @@ export async function getPicture(
 	return null;
 }
 
-/** The latest picture of card `id` of `set`, under the first project key that has one. */
+/** The latest picture of card `id` of `set` in `lang` ("" for the source), under the first project key that has one. */
 export async function latestPicture(
 	projects: readonly string[],
 	set: string,
 	id: string,
+	lang = "",
 ): Promise<ApprovedPicture | null> {
 	try {
 		const db = await open();
@@ -201,7 +207,12 @@ export async function latestPicture(
 					const c = r.result;
 					if (!c) return resolve();
 					const v = c.value as ApprovedPicture;
-					if (v.set === set && v.id === id && (!best || v.at > best.at))
+					if (
+						v.set === set &&
+						v.id === id &&
+						(v.lang ?? "") === lang &&
+						(!best || v.at > best.at)
+					)
 						best = v;
 					c.continue();
 				};
@@ -255,6 +266,7 @@ export async function prunePictures(
 					hash: v.hash,
 					set: v.set,
 					id: v.id,
+					lang: v.lang,
 					at: v.at,
 					used: v.used,
 				});

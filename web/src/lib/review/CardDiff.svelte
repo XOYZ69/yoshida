@@ -3,7 +3,7 @@
 // as a swipe between the two, or with the changed pixels highlighted, plus
 // the card values and design changes behind it.
 import { keptWhere } from "../desktop";
-import { changedShare, shortValue } from "./diff";
+import { changedShare, shortValue, type ValueChange } from "./diff";
 import type { CardDiff, DiffMode } from "./state.svelte";
 
 let {
@@ -97,6 +97,18 @@ function drag(e: PointerEvent) {
 }
 </script>
 
+{#snippet changes(title: string, list: ValueChange[])}
+  {#if list.length}
+    <p><b>{title}</b></p>
+    <ul>
+      {#each list.slice(0, 12) as v}
+        <li><code>{v.key}</code> {shortValue(v.before)} → {shortValue(v.after)}</li>
+      {/each}
+      {#if list.length > 12}<li class="meta">and {list.length - 12} more</li>{/if}
+    </ul>
+  {/if}
+{/snippet}
+
 <div class="diff" data-testid="review-diff" data-state={diff?.state ?? 'none'}>
   <div class="bar">
     <div class="seg" role="tablist" aria-label="How to compare">
@@ -164,20 +176,13 @@ function drag(e: PointerEvent) {
   {#if ready}
     <div class="why" data-testid="review-diff-why">
       <p class="meta">Approved picture kept {keptWhere()}, from {when(ready.picture.at)} · {ready.picture.width} × {ready.picture.height} px</p>
-      {#if ready.values.length}
-        <p><b>Card values changed</b></p>
-        <ul>
-          {#each ready.values.slice(0, 12) as v}
-            <li><code>{v.key}</code> {shortValue(v.before)} → {shortValue(v.after)}</li>
-          {/each}
-          {#if ready.values.length > 12}<li class="meta">and {ready.values.length - 12} more</li>{/if}
-        </ul>
-      {/if}
+      {@render changes('Translations changed', ready.texts)}
+      {@render changes('Card values changed', ready.values)}
       {#if ready.designChanged}
         <p><b>The design changed</b> (its file, a component it includes or the functions and fonts it imports).</p>
       {/if}
-      {#if !ready.values.length && !ready.designChanged}
-        <p class="meta">Neither the card's values nor its design changed since this picture; a renamed id, an image, a font or the date can still change the card.</p>
+      {#if !ready.values.length && !ready.texts.length && !ready.designChanged}
+        <p class="meta">Neither the card's values{ready.picture.lang ? ', its translations' : ''} nor its design changed since this picture; a renamed id, an image, a font or the date can still change the card.</p>
       {/if}
     </div>
   {/if}

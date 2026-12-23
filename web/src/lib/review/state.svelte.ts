@@ -51,6 +51,8 @@ export type Approval = {
 	hash: string;
 	values: Record<string, unknown>;
 	design: string;
+	/** The target language approved, "" for the source. */
+	lang: string;
 };
 
 /** The before/after of one card. */
@@ -67,6 +69,8 @@ export type CardDiff =
 			/** Null when the sizes differ. */
 			pixels: PixelDiff | null;
 			values: ValueChange[];
+			/** In a target language: the translations that changed. */
+			texts: ValueChange[];
 			designChanged: boolean;
 	  };
 
@@ -250,9 +254,13 @@ export class ReviewStageUi {
 		void this.#drain();
 	};
 
-	/** The card's current hash, or "" when the set or card is gone. */
-	#hashNow(set: string, index: number, id: string) {
+	/** The card's current hash (in the language `lang`), or "" when the set or card is gone. */
+	#hashNow({ set, index, id, lang }: Approval) {
 		const { project, review } = this.#host;
+		if (lang) {
+			const r = review.langReview(set, index, lang);
+			return r?.id === id ? r.hash : "";
+		}
 		const si = project.sets.findIndex((s) => s.name === set);
 		const c = project.sets[si]?.cards[index];
 		if (!c || c.id !== id) return "";
@@ -268,8 +276,15 @@ export class ReviewStageUi {
 		return gen === this.#gen;
 	}
 
-	/** Renders `card` of `set` at `scale` (learning the canvas first when it is not known). */
-	async #render(set: string, index: number, card: CardInfo, scale?: number) {
+	/** Renders `card` of `set` in `lang` ("" for the source) at `scale` (learning the canvas first when it is not known). */
+	async #render(
+		set: string,
+		index: number,
+		card: CardInfo,
+		lang: string,
+		scale?: number,
+	) {
+		const inLang = lang ? { lang } : {};
 		let s = scale;
 		if (s === undefined) {
 			let c = this.thumbs.canvasOf(set, card);
@@ -278,6 +293,7 @@ export class ReviewStageUi {
 					set,
 					card: index,
 					...renderClock(),
+					...inLang,
 					preview: true,
 					format: "rgba",
 					scale: 0.1,
@@ -294,6 +310,7 @@ export class ReviewStageUi {
 			set,
 			card: index,
 			...renderClock(),
+			...inLang,
 			preview: true,
 			format: "rgba",
 			scale: s,
@@ -318,18 +335,16 @@ export class ReviewStageUi {
 				// Changed since the approval (or gone): the picture would not be of what was approved.
 				const card = this.#host.project.sets.find((s) => s.name === a.set)
 					?.cards[a.index];
-				if (!card || this.#hashNow(a.set, a.index, a.id) !== a.hash) {
+				if (!card || this.#hashNow(a) !== a.hash) {
 					this.#queue.shift();
 					this.keeping = this.#queue.length;
 					continue;
 				}
 				try {
-					const { r, scale } = await this.#render(a.set, a.index, card);
-					if (
-						gen === this.#gen &&
-						r.width &&
-						this.#hashNow(a.set, a.index, a.id) === a.hash
-					) {
+					const { r, scale } = await this.#render(a.set, a.index, card, a.lang);
+					if (gen === this.#gen && r.width && this.#hashNow(a) === a.hash) {
+						const texts =
+							a.lang && this.#host.review.textsOf(a.set, a.index, a.lang);
 						const blob = await encodeSmall(pixelsOf(r), r.width, r.height, 1);
 						if (blob)
 							await putPicture({
@@ -341,6 +356,7 @@ export class ReviewStageUi {
 								values: a.values,
 								print: designFingerprint(this.#host.project.files, a.design)
 									.print,
+								...(texts ? { lang: a.lang, texts } : {}),
 								width: r.width,
 								height: r.height,
 								scale,
@@ -388,19 +404,21 @@ export class ReviewStageUi {
 	 * picture of its hash; a card marked as needing changes (which records
 	 * the hash it was marked at) with the picture of that hash or else the
 	 * card's latest approved picture. `version` names the project's files as
-	 * they are (another number after an edit).
+	 * they are (another number after an edit), `lang` the target language
+	 * compared ("" for the source).
 	 */
 	async loadDiff(
 		set: SetInfo,
 		index: number,
 		mark: { status?: string; hash: string } | undefined,
 		version: number,
+		lang = "",
 		force = false,
 	) {
 		const card = set.cards[index];
 		if (!card) return;
 		const hash = mark?.status ? mark.hash : "";
-		const forKey = `${set.name}\u0000${index}\u0000${card.id}\u0000${JSON.stringify(card.values)}\u0000${version}\u0000${mark?.status ?? ""}\u0000${hash}`;
+		const forKey = `${set.name}\u0000${lang}\u0000${index}\u0000${card.id}\u0000${JSON.stringify(card.values)}\u0000${version}\u0000${mark?.status ?? ""}\u0000${hash}`;
 		if (!force && this.diff?.for === forKey) return;
 		const gen = this.#gen;
 		if (!hash) {
@@ -415,7 +433,7 @@ export class ReviewStageUi {
 		const keys = this.projectKeys();
 		let pic = await getPicture(keys, hash);
 		if (!pic && mark?.status === "needs-changes")
-			pic = await latestPicture(keys, set.name, card.id);
+			pic = await latestPicture(keys, set.name, card.id, lang);
 		if (gen !== this.#gen || this.diff?.for !== forKey) return;
 		if (!pic) {
 			this.diff = {
@@ -441,7 +459,7 @@ export class ReviewStageUi {
 				return;
 			}
 			if (this.diff?.for !== forKey) return;
-			const { r } = await this.#render(set.name, index, card, pic.scale);
+			const { r } = await this.#render(set.name, index, card, lang, pic.scale);
 			if (gen !== this.#gen || this.diff?.for !== forKey) return;
 			if (!r.width) {
 				this.diff = {
@@ -469,6 +487,12 @@ export class ReviewStageUi {
 					? pixelDiff(before.data, after.data, after.width, after.height)
 					: null,
 				values: valueChanges(pic.values, card.values),
+				texts: lang
+					? valueChanges(
+							pic.texts ?? {},
+							this.#host.review.textsOf(set.name, index, lang),
+						)
+					: [],
 				designChanged:
 					designFingerprint(this.#host.project.files, set.design).print !==
 					pic.print,

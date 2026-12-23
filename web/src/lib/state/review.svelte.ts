@@ -6,14 +6,19 @@ import { setLabel } from "../settings/state.svelte";
 import { MANIFEST, textOf } from "../project";
 import { readManifest } from "../projectstage/manifest";
 import {
+	designFingerprint,
+	langTexts,
 	openComments,
 	parseQa,
+	parseStrings,
 	QA_FILE,
 	qaLangSets,
 	qaSets,
 	type QaComment,
 	type QaDoc,
+	type QaEntry,
 	type QaMark,
+	type QaStatus,
 	reconcileQa,
 	statusOf,
 	withComment,
@@ -21,9 +26,28 @@ import {
 	withMark,
 	withoutComment,
 } from "../qa";
-import { languagesOf, validCode } from "../translate/strings";
+import { languagesOf, stringsPath, validCode } from "../translate/strings";
 import type { Project } from "./project.svelte";
 import { Reviewer } from "./reviewer.svelte";
+
+/** A comment pinned to the card, as drawn over it (`x`, `y` in canvas pixels). */
+export type Pin = {
+	id: string;
+	/** Its number in the list of comments. */
+	n: number;
+	x: number;
+	y: number;
+	resolved: boolean;
+	active: boolean;
+};
+
+/** The pinned comments of a review; `active` is the one highlighted. */
+export const pinsOf = (entry: QaEntry | undefined, active: string | null): Pin[] =>
+	(entry?.comments ?? []).flatMap((c, i) =>
+		c.x === undefined || c.y === undefined
+			? []
+			: [{ id: c.id, n: i + 1, x: c.x, y: c.y, resolved: !!c.resolved, active: active === c.id }],
+	);
 
 type Host = {
 	readonly project: Project;
@@ -37,6 +61,8 @@ type Host = {
 		hash: string;
 		values: Record<string, unknown>;
 		design: string;
+		/** The target language approved, "" for the source. */
+		lang: string;
 	}) => void;
 };
 
@@ -118,18 +144,44 @@ export class Review {
 			return false;
 		}
 		this.#host.write(withMark(this.doc, r.key, r.id, mark, r.hash, this.reviewer.stamp(), r.content));
+		const s = this.#p.sets.find((x) => x.name === set);
+		const c = s?.cards[index];
+		if (mark === "approved" && s && c)
+			this.#host.approved?.({ set, index, id: r.id, hash: r.hash, values: c.values, design: s.design, lang });
 		return true;
 	};
-	/** Adds a comment to a card in a target language. */
-	addLang = (set: string, index: number, lang: string, text: string) => {
+	/** Adds a comment to a card in a target language; gives its id. */
+	addLang = (set: string, index: number, lang: string, text: string): string | null => {
 		const r = this.langReview(set, index, lang);
-		if (r)
-			this.#host.write(
-				withComment(this.doc, r.key, r.id, r.hash, { text, content: r.content, ...this.reviewer.stamp() }).doc,
-			);
+		if (!r) return null;
+		const next = withComment(this.doc, r.key, r.id, r.hash, { text, content: r.content, ...this.reviewer.stamp() });
+		this.#host.write(next.doc);
+		return next.id;
 	};
 
-	editLang = (set: string, index: number, lang: string, id: string, patch: Partial<Pick<QaComment, "text" | "resolved">>) => {
+	/** The texts of a card in a target language as its strings file has them now (`langTexts`). */
+	textsOf(set: string, index: number, lang: string): Record<string, unknown> {
+		const s = this.#p.sets.find((x) => x.name === set);
+		const c = s?.cards[index];
+		if (!s || !c) return {};
+		return langTexts(
+			designFingerprint(this.#p.files, s.design),
+			parseStrings(this.#p.files.get(stringsPath(lang))),
+			s.cards_file ?? s.design,
+			c.id,
+		);
+	}
+
+	/** The statuses of the current set's cards in `lang`; the source's when it is no target language. */
+	statusesIn(lang: string): QaStatus[] {
+		const ls = lang
+			? this.langSets.find((x) => x.set === this.#p.setName && x.lang === lang)
+			: undefined;
+		if (!ls) return this.statuses;
+		return ls.cards.map((c) => statusOf(this.doc.cards[ls.key]?.[c.id], c.hash));
+	}
+
+	editLang = (set: string, index: number, lang: string, id: string, patch: Partial<Pick<QaComment, "text" | "resolved" | "x" | "y">>) => {
 		const r = this.langReview(set, index, lang);
 		if (r) this.#host.write(withCommentEdit(this.doc, r.key, r.id, id, patch));
 	};
@@ -161,22 +213,7 @@ export class Review {
 			? this.doc.cards[this.key]?.[this.#p.currentCard.id]
 			: undefined,
 	);
-	pins = $derived.by(() =>
-		(this.entry?.comments ?? []).flatMap((c, i) =>
-			c.x === undefined || c.y === undefined
-				? []
-				: [
-						{
-							id: c.id,
-							n: i + 1,
-							x: c.x,
-							y: c.y,
-							resolved: !!c.resolved,
-							active: this.active === c.id,
-						},
-					],
-		),
-	);
+	pins = $derived.by(() => pinsOf(this.entry, this.active));
 	rows = $derived.by(() =>
 		this.#p.sets.flatMap((s, si) =>
 			s.cards.flatMap((c, i) => {
@@ -231,6 +268,7 @@ export class Review {
 				hash,
 				values: c.values,
 				design: s.design,
+				lang: "",
 			});
 		return true;
 	};

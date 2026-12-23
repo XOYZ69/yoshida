@@ -4794,7 +4794,8 @@
 		<CardPicker
 			cards={currentSet?.cards ?? []}
 			params={currentSet?.params ?? []}
-			qa={review.statuses}
+			qa={review.statusesIn(reviewUi.lang)}
+			qaLang={review.languages?.targets.includes(reviewUi.lang) ? reviewUi.lang : ""}
 			onbrowse={() => (browsing = true)}
 			index={project.cardIndex}
 			disabled={!currentSet?.cards.length || !!editingComponent}
@@ -5887,6 +5888,7 @@
 				langs={translateUi}
 				checks={projectUi}
 				{image}
+				canvas={imageSize}
 				{stale}
 				{exporter}
 				exportBusy={!!busy || !!editingComponent}
