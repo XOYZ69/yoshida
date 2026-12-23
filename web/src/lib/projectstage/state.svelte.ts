@@ -33,6 +33,8 @@ export type Measure = {
 	width: number;
 	height: number;
 	errors: number;
+	/** Cards that drew no bitmap (left out of `times`). */
+	failed: number;
 	files: Files;
 	error: string;
 };
@@ -225,6 +227,7 @@ export class ProjectStageUi {
 					width: 0,
 					height: 0,
 					errors: 0,
+					failed: 0,
 					files,
 					error: (e as Error).message,
 				};

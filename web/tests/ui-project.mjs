@@ -734,6 +734,27 @@ for (let i = 0; i < 30 && !gone; i++) {
 }
 ok("undoing it removes the file, not leaves it empty", gone);
 
+// A design too large to draw shows "failed", not a time.
+await openZip("huge-test", {
+	"designs/h.design.json": {
+		...project["designs/token.design.json"],
+		name: "Huge",
+		canvas: { width: 16000, height: 16000, background: "#FF0000" },
+	},
+});
+await p.keyboard.press("1");
+await p.click("[data-testid=project-section-stats]");
+await p.click("[data-testid=project-measure-all]");
+await until(
+	() => !document.querySelector("[data-testid=project-measure-progress]"),
+	60000,
+);
+ok(
+	"a render that draws nothing is shown as failed",
+	(await p.locator("[data-testid=project-measure-failed]").count()) === 1,
+	await p.locator("[data-testid=project-stats-design]").first().innerText(),
+);
+
 // ------------------------------------------------------------ dark theme
 
 await p.emulateMedia({ colorScheme: "dark" });
