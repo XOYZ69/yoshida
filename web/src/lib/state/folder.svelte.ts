@@ -2,7 +2,7 @@
 // is written there as it happens, and changes made outside the editor (a
 // git pull, another editor) are noticed and offered for reload. The link
 // is kept in this browser, so a reload only asks for access again.
-import { hostWord } from "../desktop.ts";
+import { keptWhere } from "../desktop.ts";
 import { activeBackend, backendById, type FolderLink } from "../folder/backend";
 import {
 	diffCount,
@@ -260,7 +260,7 @@ export class FolderSync {
 		this.notice = null;
 		if (this.#p.id) await deleteFolder(this.#p.id).catch(() => {});
 		this.#p.say(
-			`Unlinked from ${link.name}. The project stays in ${hostWord()}.`,
+			`Unlinked from ${link.name}. The project stays ${keptWhere()}.`,
 		);
 	};
 

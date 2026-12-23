@@ -327,7 +327,7 @@ async function copyMissing() {
 			`Copied ${missing.length} text(s) as numbered lines: translate them, then paste the result back.`,
 		);
 	} catch {
-		project.say("The browser did not allow copying; use Export table instead.");
+		project.say("Copying was not allowed; use Export table instead.");
 	}
 }
 

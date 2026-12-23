@@ -14,7 +14,7 @@ export type FontsTarget = {
 import { Panel } from "../state/layout.svelte";
 import PanelSplit from "../ui/PanelSplit.svelte";
 import { tick } from "svelte";
-import { hostWord } from "../desktop.ts";
+import { hostWord, keptWhere } from "../desktop.ts";
 import type { Files } from "../project";
 import { bytesOf, textOf } from "../project";
 import { freePath } from "../paths";
@@ -560,7 +560,7 @@ const listW = new Panel("fonts.list", {
         <div class="consent" role="region" aria-label="Google Fonts">
           <h3>Use Google Fonts?</h3>
           <p>Previews and imports download fonts from <b>fonts.googleapis.com</b> and <b>fonts.gstatic.com</b>, and license texts from <b>raw.githubusercontent.com</b>. Google receives your IP address and the preview text. Your project files are not sent.</p>
-          <p class="muted">About 1,900 families, all under the SIL Open Font License, the Apache License or the Ubuntu Font Licence, so they may be shared inside a project. Your choice is remembered in {hostWord()}.</p>
+          <p class="muted">About 1,900 families, all under the SIL Open Font License, the Apache License or the Ubuntu Font Licence, so they may be shared inside a project. Your choice is remembered {keptWhere()}.</p>
           <div class="row end">
             <button onclick={() => allowGoogle('declined')}>Not now</button>
             <button class="primary" onclick={() => allowGoogle('allowed')}>Allow Google Fonts</button>

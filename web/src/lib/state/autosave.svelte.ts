@@ -1,6 +1,6 @@
 // Saving in this browser: every change is saved shortly after it happens. An
 // example becomes a saved project on its first change.
-import { hostWord } from "../desktop.ts";
+import { keptWhere } from "../desktop.ts";
 import type { Files } from "../project";
 import {
 	listProjects,
@@ -62,7 +62,7 @@ export class Autosave {
 		} catch (e) {
 			this.state = "error";
 			this.#p.say(
-				`Could not save in ${hostWord()}: ${(e as Error).message}. Export the project as a .yoshida file to keep it.`,
+				`Could not save ${keptWhere()}: ${(e as Error).message}. Export the project as a .yoshida file to keep it.`,
 			);
 		}
 	};

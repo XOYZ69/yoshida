@@ -3,6 +3,7 @@
 // kept at approval and the before/after of the current card.
 
 import { untrack } from "svelte";
+import { hostWord, isDesktop, keptWhere } from "../desktop.ts";
 import type { CardInfo, Diagnostic, Engine, SetInfo } from "../engine";
 import { renderClock } from "../engine";
 import { designFingerprint } from "../qa";
@@ -143,7 +144,7 @@ export class ReviewStageUi {
 			if (this.#storageTold) return;
 			this.#storageTold = true;
 			host.project.say(
-				"This browser cannot keep pictures of approved cards (its storage is full or not available), so the before and after cannot be shown.",
+				`${isDesktop() ? "This app" : "This browser"} cannot keep pictures of approved cards (its storage is full or not available), so the before and after cannot be shown.`,
 			);
 		});
 		$effect.pre(() => this.follow(host.project.id, host.project.name));
@@ -402,8 +403,8 @@ export class ReviewStageUi {
 				for: forKey,
 				why:
 					mark?.status === "approved"
-						? "No picture of the approved card in this browser. yoshida keeps one when a card is approved here; this approval was made elsewhere (another browser, a teammate, or before pictures were kept)."
-						: "This card has not been approved in this browser, so there is no approved picture to compare with.",
+						? `No picture of the approved card ${keptWhere()}. yoshida keeps one when a card is approved here; this approval was made elsewhere (another ${isDesktop() ? "computer" : "browser"}, a teammate, or before pictures were kept).`
+						: `This card has not been approved in ${hostWord()}, so there is no approved picture to compare with.`,
 			};
 			return;
 		}
@@ -464,7 +465,7 @@ async function decode(blob: Blob): Promise<ImageData> {
 	const bmp = await createImageBitmap(blob);
 	const c = new OffscreenCanvas(bmp.width, bmp.height);
 	const ctx = c.getContext("2d");
-	if (!ctx) throw new Error("This browser cannot read the kept picture.");
+	if (!ctx) throw new Error("The kept picture cannot be read.");
 	ctx.drawImage(bmp, 0, 0);
 	const out = ctx.getImageData(0, 0, bmp.width, bmp.height);
 	bmp.close();

@@ -131,7 +131,7 @@ async function encodeRgba(
 	);
 	const canvas = new OffscreenCanvas(w, h);
 	const ctx = canvas.getContext("2d");
-	if (!ctx) throw new Error("this browser cannot encode images");
+	if (!ctx) throw new Error("images cannot be encoded here");
 	// drawImage blends over the background; putImageData would replace it.
 	const bitmap = await createImageBitmap(pixels);
 	const out: Uint8Array[] = [];
@@ -148,7 +148,7 @@ async function encodeRgba(
 				quality: e.quality,
 			});
 			if (blob.type !== e.type)
-				throw new Error(`this browser cannot encode ${e.type}`);
+				throw new Error(`${e.type} cannot be encoded here`);
 			out.push(new Uint8Array(await blob.arrayBuffer()));
 		}
 	} finally {

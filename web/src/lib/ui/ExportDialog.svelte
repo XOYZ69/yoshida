@@ -229,7 +229,7 @@ const sheetFormatOptions = $derived(
 				: f === "jpeg"
 					? "small, no transparency"
 					: noWebp && webp === false
-						? "not in this browser"
+						? `not in ${hostWord()}`
 						: "small, with transparency",
 	})),
 );
@@ -510,7 +510,7 @@ const blocked = $derived.by(() => {
 			? "Choose at least one format."
 			: webp === null
 				? `Checking whether ${hostWord()} can write WebP…`
-				: "This browser cannot write WebP: choose another format.";
+				: `${isDesktop() ? "This app" : "This browser"} cannot write WebP: choose another format.`;
 	if (!plan.targets.length)
 		return plan.skipped.length
 			? `Nothing to export: ${listOf(plan.skipped)} ${plan.skipped.length > 1 ? "have" : "has"} errors.`

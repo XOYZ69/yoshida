@@ -6,6 +6,7 @@
 // not a JSON object is shown, not rewritten. The settings window shows them
 // `stacked`, in foldable categories.
 
+import { isDesktop } from "../desktop";
 import type { Diagnostic, Param, SetInfo } from "../engine";
 import { fileType } from "../filetypes";
 import { MANIFEST, textOf, UTC_OFFSET_LIMIT } from "../project";
@@ -376,7 +377,7 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
     <textarea rows="3" value={str(doc.note)} disabled={locked} onchange={(e) => setText(['note'], e.currentTarget.value)} data-testid="setting-note"></textarea>
   </label>
   {@render num(['utc_offset'], 'UTC offset', offsetRule, 'hours', false, '0')}
-  <p class="help">For render.date and render.time; -14 to 14, empty for UTC. <button class="link" disabled={locked} onclick={() => setValue(['utc_offset'], hereOffset() || undefined)} data-testid="setting-offset-here">Use this browser's</button></p>
+  <p class="help">For render.date and render.time; -14 to 14, empty for UTC. <button class="link" disabled={locked} onclick={() => setValue(['utc_offset'], hereOffset() || undefined)} data-testid="setting-offset-here">Use this {isDesktop() ? 'computer' : 'browser'}'s</button></p>
   <label class="f">
     <span class="l">Find sets</span>
     <span class="chk"><input type="checkbox" checked={doc.discover !== false} disabled={locked} onchange={(e) => setValue(['discover'], e.currentTarget.checked ? undefined : false)} data-testid="setting-discover" /> by file ending</span>
@@ -787,7 +788,7 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
     color: var(--err);
   }
   .sev.warning {
-    color: var(--warn);
+    color: var(--warn-text);
   }
   .setsbox {
     min-height: 0;

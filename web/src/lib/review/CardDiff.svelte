@@ -2,6 +2,7 @@
 // A card before (as approved) and after (as it renders now): side by side,
 // as a swipe between the two, or with the changed pixels highlighted, plus
 // the card values and design changes behind it.
+import { keptWhere } from "../desktop";
 import { changedShare, shortValue } from "./diff";
 import type { CardDiff, DiffMode } from "./state.svelte";
 
@@ -162,7 +163,7 @@ function drag(e: PointerEvent) {
   </div>
   {#if ready}
     <div class="why" data-testid="review-diff-why">
-      <p class="meta">Approved picture kept in this browser on {when(ready.picture.at)} · {ready.picture.width} × {ready.picture.height} px</p>
+      <p class="meta">Approved picture kept {keptWhere()}, from {when(ready.picture.at)} · {ready.picture.width} × {ready.picture.height} px</p>
       {#if ready.values.length}
         <p><b>Card values changed</b></p>
         <ul>

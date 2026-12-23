@@ -1,7 +1,7 @@
 <script lang="ts">
 // Privacy settings: the level, what each level collects, a live view of the
 // events this browser sent, and a download of that local log.
-import { hostWord } from "../desktop.ts";
+import { hostWord, keptWhere } from "../desktop.ts";
 import { closeOnEscape } from "../ui/escape";
 import Window from "../ui/Window.svelte";
 import { KNOWN_EVENTS, type Level, pingBody } from "./core";
@@ -51,7 +51,7 @@ function time(t: string): string {
 		{#if !available()}
 			<p class="banner">
 				This editor is not served by a yoshida server that collects usage statistics, so
-				nothing is sent, whatever the level. Projects stay in {hostWord()}.
+				nothing is sent, whatever the level. Projects stay {keptWhere()}.
 			</p>
 		{:else}
 			{#if locked}
@@ -120,7 +120,7 @@ function time(t: string): string {
 			{/if}
 		</div>
 		<p class="note">
-			The log lives in {hostWord()} only. The server stores totals per day, not individual
+			The log lives {keptWhere()} only. The server stores totals per day, not individual
 			events, so it cannot tell which of them were yours.
 		</p>
 	</div>

@@ -3,6 +3,7 @@
 // never loses the current state: it is kept as a snapshot first, and the
 // restore is one undo step.
 
+import { hostWord, keptWhere } from "../desktop.ts";
 import { download, type Files, filesFromZip, PROJECT_MIME } from "../project";
 import { listPictures, pictureKey, putPicture } from "../review/approved";
 import type { Snapshot } from "../state/history.svelte";
@@ -147,7 +148,7 @@ export function droppedLine(
 		([id, e]) =>
 			`${e.n} of ${id === current ? "this project" : `'${e.name}'`} (from ${when(e.oldest)})`,
 	);
-	return `To stay within ${Math.round(SNAPSHOT_BYTES / 1048576)} MB of snapshots in this browser, older snapshots were deleted: ${parts.join(", ")}. The newest snapshot of each project is always kept.`;
+	return `To stay within ${Math.round(SNAPSHOT_BYTES / 1048576)} MB of snapshots ${keptWhere()}, older snapshots were deleted: ${parts.join(", ")}. The newest snapshot of each project is always kept.`;
 }
 
 export class Backups {
@@ -205,7 +206,7 @@ export class Backups {
 			this.error = "";
 		} catch (e) {
 			this.list = [];
-			this.error = `Snapshots cannot be kept in this browser: ${(e as Error).message}`;
+			this.error = `Snapshots cannot be kept ${keptWhere()}: ${(e as Error).message}`;
 		}
 	}
 
@@ -246,7 +247,7 @@ export class Backups {
 			this.#p.say(
 				why
 					? `No snapshot kept: ${why}.`
-					: `Snapshot kept in this browser.${this.dropped ? ` ${this.dropped}` : ""}`,
+					: `Snapshot kept ${keptWhere()}.${this.dropped ? ` ${this.dropped}` : ""}`,
 			);
 		} finally {
 			this.busy = "";
@@ -320,7 +321,7 @@ export class Backups {
 	remove = async (meta: SnapshotMeta) => {
 		const ok = await confirmAction({
 			title: "Delete this snapshot?",
-			message: `The snapshot of ${when(meta.at)} (${meta.reason}) is deleted from this browser. It cannot be brought back.`,
+			message: `The snapshot of ${when(meta.at)} (${meta.reason}) is deleted from ${hostWord()}. It cannot be brought back.`,
 			confirm: "Delete",
 			danger: true,
 		});
@@ -371,7 +372,7 @@ export class Backups {
 		try {
 			const metas = await listProjects();
 			if (!metas.length) {
-				p.say("No project is saved in this browser yet.");
+				p.say(`No project is saved ${keptWhere()} yet.`);
 				return;
 			}
 			const list: { name: string; data: Uint8Array; updated: number }[] = [];
@@ -428,7 +429,7 @@ export class Backups {
 		await this.#host.listChanged();
 		if (ids[0]) await this.#host.openSaved(ids[0]);
 		this.#p.say(
-			`Added ${ids.length} of ${inner.length} project(s) from the backup to this browser (as new projects; nothing was replaced). They are in the project menu.`,
+			`Added ${ids.length} of ${inner.length} project(s) from the backup to ${hostWord()} (as new projects; nothing was replaced). They are in the project menu.`,
 		);
 		return true;
 	}

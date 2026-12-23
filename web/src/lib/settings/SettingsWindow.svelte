@@ -1,6 +1,7 @@
 <script lang="ts">
-// The settings window: "User" (this browser) and "Project" (yoshida.json,
+// The settings window: "User" (kept here) and "Project" (yoshida.json,
 // the same settings as the Project stage's).
+import { keptWhere } from "../desktop";
 import type { Go } from "../projectstage/go";
 import ProjectSettings from "../projectstage/Settings.svelte";
 import type { Project } from "../state/project.svelte";
@@ -31,7 +32,7 @@ let {
 } = $props();
 
 const TABS: { id: SettingsTab; label: string; title: string }[] = [
-	{ id: "user", label: "User", title: "Yours, kept in this browser" },
+	{ id: "user", label: "User", title: `Yours, kept ${keptWhere()}` },
 	{ id: "project", label: "Project", title: "In the project's yoshida.json" },
 ];
 
@@ -66,7 +67,7 @@ function ontabkey(e: KeyboardEvent) {
           <button role="tab" aria-selected={settingsWindow.tab === t.id} tabindex={settingsWindow.tab === t.id ? 0 : -1} class:on={settingsWindow.tab === t.id} title={t.title} data-tab={t.id} onclick={() => (settingsWindow.tab = t.id)} onkeydown={ontabkey} data-testid="settings-tab-{t.id}">{t.label}</button>
         {/each}
       </div>
-      <span class="where">{settingsWindow.tab === 'user' ? 'Kept in this browser, for every project' : project.name}</span>
+      <span class="where">{settingsWindow.tab === 'user' ? `Kept ${keptWhere()}, for every project` : project.name}</span>
       <FoldAll folds={settingsFolds} {ids} what="categories" />
     </div>
     <div class="scroll" role="tabpanel" aria-label={settingsWindow.tab === 'user' ? 'User' : 'Project'}>

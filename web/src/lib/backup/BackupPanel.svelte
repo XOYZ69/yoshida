@@ -3,6 +3,7 @@
 // project of this browser) as a backup file, and the snapshots this browser
 // keeps of the project, with restore.
 
+import { keptWhere } from "../desktop";
 import { listPictures } from "../review/approved";
 import type { Project } from "../state/project.svelte";
 import { formatSize, type ProjectMeta } from "../store";
@@ -50,18 +51,18 @@ const hasQa = $derived(project.files.has("qa.json"));
     <p>One <code>.yoshida</code> file with every file of the project ({project.files.size} files, {formatSize(size)}){hasQa ? ', the card reviews (qa.json) included' : ''}. <b>Open project file…</b> opens it as a new project; renamed to .zip and unpacked, it is a folder the command line reads.</p>
     <label class="check">
       <input type="checkbox" checked={backups.includeBrowser} onchange={(e) => backups.setIncludeBrowser(e.currentTarget.checked)} data-testid="backup-browser-data" />
-      <span>Include what only this browser has: {pictures ? `${pictures.n} picture${pictures.n === 1 ? '' : 's'} of approved cards (${formatSize(pictures.bytes)}) for the before/after diff` : 'pictures of approved cards'} and the watch strip's pins. Kept in <code>.yoshida/editor/</code>, which the command line ignores.</span>
+      <span>Include what is only {keptWhere()}: {pictures ? `${pictures.n} picture${pictures.n === 1 ? '' : 's'} of approved cards (${formatSize(pictures.bytes)}) for the before/after diff` : 'pictures of approved cards'} and the watch strip's pins. Kept in <code>.yoshida/editor/</code>, which the command line ignores.</span>
     </label>
     <div class="actions">
       <button class="primary" disabled={!!backups.busy || !project.files.size} onclick={backups.downloadProject} data-testid="backup-download">Download backup</button>
-      <button disabled={!!backups.busy || !saved.length} onclick={backups.downloadAll} title="Every project saved in this browser, each as a .yoshida file, in one zip. Open it with Open project file… to add them back as new projects." data-testid="backup-all">Back up all projects ({saved.length})</button>
+      <button disabled={!!backups.busy || !saved.length} onclick={backups.downloadAll} title="Every project saved {keptWhere()}, each as a .yoshida file, in one zip. Open it with Open project file… to add them back as new projects." data-testid="backup-all">Back up all projects ({saved.length})</button>
       {#if backups.busy === 'download' || backups.busy === 'all'}<span class="muted">Packing…</span>{/if}
     </div>
   </section>
 
   <section class="snaps">
     <div class="head">
-      <h3>Snapshots in this browser</h3>
+      <h3>Snapshots {keptWhere()}</h3>
       <span class="spacer"></span>
       <button disabled={!!backups.busy || !project.files.size} onclick={backups.takeNow} data-testid="snapshot-take">Take snapshot now</button>
     </div>
