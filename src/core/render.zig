@@ -3135,11 +3135,15 @@ const Ctx = struct {
 
     /// A transparent bitmap for the canvas rectangle (x0, y0)-(x1, y1), in
     /// bitmap pixels (`Options.scale`).
+    /// Corners far off any canvas (or NaN) are kept to +-2^30 pixels, so a
+    /// layer at 1e30 gets a small bitmap out of sight instead of a failed
+    /// cast; the callers keep its size within the pixel limit.
     fn scratch(ctx: *Ctx, x0: f64, y0: f64, x1: f64, y1: f64) Allocator.Error!raster.Bitmap {
-        const px0 = @floor(x0 * ctx.k);
-        const py0 = @floor(y0 * ctx.k);
-        const px1 = @max(px0 + 1, @ceil(x1 * ctx.k));
-        const py1 = @max(py0 + 1, @ceil(y1 * ctx.k));
+        const lim: f64 = 1 << 30;
+        const px0 = std.math.clamp(@floor(x0 * ctx.k), -lim, lim);
+        const py0 = std.math.clamp(@floor(y0 * ctx.k), -lim, lim);
+        const px1 = std.math.clamp(@ceil(x1 * ctx.k), px0 + 1, lim + 1);
+        const py1 = std.math.clamp(@ceil(y1 * ctx.k), py0 + 1, lim + 1);
         return raster.Bitmap.init(ctx.gpa, @intFromFloat(px0), @intFromFloat(py0), @intFromFloat(px1 - px0), @intFromFloat(py1 - py0));
     }
 
@@ -4901,6 +4905,20 @@ test "a rotated group without effects gets a scratch bitmap of its children, not
     // Not turned: never more than the canvas.
     const flat = Ctx.plainGroupBox(.{ -500, -500, 5000, 5000 }, 0, .{ 0, 0 }, 300, 200);
     try std.testing.expectEqual([4]f64{ -2, -2, 302, 202 }, flat);
+}
+
+test "layers at huge coordinates are drawn or left out, never a failed cast" {
+    const gpa = std.testing.allocator;
+    var b = (try testRenderDesign(gpa,
+        \\{ "format": 1, "name": "t", "canvas": { "width": 200, "height": 100, "background": "#FFFFFF" },
+        \\  "layers": [
+        \\    { "id": "r", "type": "rect", "radius": 5, "fill": "#FF0000", "box": { "x": -3e9, "y": 0, "w": 6e9, "h": 50 } },
+        \\    { "id": "t", "type": "rect", "rotate": 30, "opacity": 0.5, "fill": "#00FF00", "box": { "x": 1e30, "y": 0, "w": 10, "h": 10 } },
+        \\    { "id": "s", "type": "rect", "fill": "#0000FF", "box": { "x": -1e20, "y": 0, "w": 10, "h": 10 }, "effects": [{ "type": "shadow", "x": 2, "y": 2, "blur": 2 }] }
+        \\  ] }
+    , .{}, null)).?;
+    defer b.deinit(gpa);
+    try std.testing.expectEqual([4]u16{ 65535, 0, 0, 65535 }, pixel(&b, 100, 25));
 }
 
 test "a translucent or rotated group keeps what grandchildren draw past their group" {
