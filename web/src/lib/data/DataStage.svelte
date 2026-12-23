@@ -49,6 +49,8 @@ import DataGrid, {
 	type GridEdit,
 } from "./DataGrid.svelte";
 import DataPreview from "./DataPreview.svelte";
+import ImportPanel from "./ImportPanel.svelte";
+import { applyImport, planImport } from "./importer";
 import ListEditor from "./ListEditor.svelte";
 import RecordView from "./RecordView.svelte";
 import type { DataUi, QaFilter } from "./state.svelte";
@@ -511,6 +513,73 @@ function applyOrder() {
 	}
 }
 
+// ------------------------------------------------------------ import
+
+let importing = $state(false);
+let dropped = $state<File | null>(null);
+
+function openImport(f: File | null = null) {
+	dropped = f;
+	importPath = path;
+	importing = true;
+}
+
+// Another set (or project) ends the import: its mapping was for these params.
+let importPath: string | null = null;
+$effect(() => {
+	const at = path;
+	untrack(() => {
+		if (importing && at !== importPath) closeImport();
+	});
+});
+
+function closeImport() {
+	importing = false;
+	dropped = null;
+	tick().then(() => grid?.focus());
+}
+
+const importable = /\.(csv|tsv|tab|txt|json)$/i;
+
+function ondragover(e: DragEvent) {
+	if (!file || importing || !e.dataTransfer?.types.includes("Files")) return;
+	e.preventDefault();
+	e.stopPropagation();
+}
+
+function ondrop(e: DragEvent) {
+	if (!file || importing) return;
+	const list = e.dataTransfer?.files;
+	// Anything else (images, fonts) is added to the project as everywhere else.
+	if (list?.length !== 1 || !importable.test(list[0].name)) return;
+	e.preventDefault();
+	openImport(list[0]);
+}
+
+function runImport(
+	src: Parameters<typeof planImport>[0],
+	map: Parameters<typeof planImport>[1],
+	opts: Parameters<typeof planImport>[4],
+): boolean {
+	const counts = mutate((f) => {
+		// Planned again against the file as it is now, so positions are right.
+		const plan = planImport(src, map, params, f, opts);
+		if (plan.blocked) throw new Error(plan.blocked);
+		applyImport(f, plan, map);
+		return plan.counts;
+	});
+	if (!counts) return false;
+	const parts = [
+		counts.new && `${counts.new} new`,
+		counts.changed && `${counts.changed} changed`,
+		counts.removed && `${counts.removed} deleted`,
+	].filter(Boolean);
+	say(
+		`Imported: ${parts.join(", ") || "nothing changed"}. Undo (Ctrl+Z) takes it back.`,
+	);
+	return true;
+}
+
 // ------------------------------------------------------------ record view
 
 const recordCard = $derived.by(() => {
@@ -646,7 +715,7 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
 
 <svelte:window onkeydown={onkey} />
 
-<section class="data" class:nopreview={!ui.preview} data-testid="stage-data" aria-label="Data">
+<section class="data" class:nopreview={!ui.preview || importing} data-testid="stage-data" aria-label="Data">
   <nav class="rail" aria-label="Sets">
     <h3>Sets</h3>
     <ul data-testid="data-sets">
@@ -664,7 +733,7 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
     </ul>
   </nav>
 
-  <div class="main">
+  <div class="main" role="presentation" {ondragover} {ondrop}>
     {#if !set}
       <div class="empty">
         <p>{project.setName.startsWith('component:') ? 'A component has no cards of its own. Pick a set on the left to edit its cards.' : 'Pick a set on the left.'}</p>
@@ -679,6 +748,8 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
       </div>
     {:else if !file}
       <div class="empty"><p class="err">{parsed.error}</p><p class="muted">Fix the file in Design (Advanced, JSON); nothing here changes it.</p></div>
+    {:else if importing}
+      <ImportPanel {params} {file} {path} {dropped} onapply={runImport} oncancel={closeImport} />
     {:else}
       <div class="tools" role="toolbar" aria-label="Cards">
         <span class="seg" role="group" aria-label="View">
@@ -714,6 +785,7 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
           {/if}
         {/if}
         <span class="spacer"></span>
+        <button class="mini" onclick={() => openImport()} title="Add or update cards from a CSV, TSV or JSON file, or cells pasted from a spreadsheet; a file dropped on the grid opens here too" data-testid="import-cards"><Icon name="upload" /> Import…</button>
         <button class="mini" onclick={addCard} title="Add a card after the current one" data-testid="add-card"><Icon name="plus" /> Card</button>
         <button class="ic" onclick={duplicate} disabled={!rowsToChange().length} title="Duplicate the selected cards" aria-label="Duplicate the selected cards" data-testid="duplicate-cards"><Icon name="copy" /></button>
         <button class="ic" onclick={remove} disabled={cursorRow < 0} title="Delete the selected cards" aria-label="Delete the selected cards" data-testid="delete-cards"><Icon name="trash" /></button>
@@ -790,7 +862,7 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
     {/if}
   </div>
 
-  {#if ui.preview}
+  {#if ui.preview && !importing}
     <aside class="side" aria-label="Current card">
       <div class="shead">
         <span class="mono">{project.currentCard?.id ?? '–'}</span>
@@ -827,7 +899,7 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
     {/if}
     <span class="msg" role="status">{message}</span>
     <span class="keys">
-      {#if ui.view === 'grid'}Enter edit · Ctrl+Enter set on selected · Del default · Ctrl+C/V ranges · Alt+↑↓ move{:else}J/K card · A/N review{/if}
+      {#if importing}Esc cancel · Ctrl+Enter import{:else if ui.view === 'grid'}Enter edit · Ctrl+Enter set on selected · Del default · Ctrl+C/V ranges · Alt+↑↓ move{:else}J/K card · A/N review{/if}
     </span>
   </footer>
 </section>
