@@ -26,17 +26,18 @@ import {
 	valueChanges,
 } from "./diff";
 import type { Filter, ProblemFilter, StatusFilter } from "./items";
-import { encodeSmall, pixelsOf, Thumbs } from "./thumbs.svelte";
+import { encodeSmall, PROXY_BOX, pixelsOf, Thumbs } from "./thumbs.svelte";
 
 export type View = "grid" | "large" | "diff";
 export type DiffMode = "side" | "swipe" | "pixels";
-export type Size = "s" | "m" | "l";
+export type Size = "s" | "m" | "l" | "xl";
 
 /** The picture box of a thumbnail per size, in CSS pixels. */
 export const SIZES: Record<Size, { w: number; h: number }> = {
 	s: { w: 76, h: 106 },
-	m: { w: 108, h: 150 },
+	m: PROXY_BOX,
 	l: { w: 150, h: 210 },
+	xl: { w: 340, h: 476 },
 };
 
 /** An approval just recorded, for its picture. */
@@ -127,8 +128,8 @@ export class ReviewStageUi {
 		const saved = loadPref<Record<string, unknown>>(KEY, {});
 		if (STATUSES.includes(saved.status as StatusFilter))
 			this.status = saved.status as StatusFilter;
-		if (saved.size === "s" || saved.size === "m" || saved.size === "l")
-			this.size = saved.size;
+		if (Object.hasOwn(SIZES, saved.size as string))
+			this.size = saved.size as Size;
 		if (VIEWS.includes(saved.view as View) && saved.view !== "diff")
 			this.view = saved.view as View;
 		if (MODES.includes(saved.diffMode as DiffMode))
@@ -136,7 +137,7 @@ export class ReviewStageUi {
 		if (saved.problems === "errors" || saved.problems === "warnings")
 			this.problems = saved.problems;
 		this.advance = saved.advance === true;
-		this.thumbs.box = SIZES[this.size];
+		this.#fitThumbs();
 		// Said once a session: the diffs need the pictures.
 		onStorageError(() => {
 			if (this.#storageTold) return;
@@ -171,8 +172,15 @@ export class ReviewStageUi {
 
 	setSize(s: Size) {
 		this.size = s;
-		this.thumbs.box = SIZES[s];
+		this.#fitThumbs();
 		this.save();
+		this.thumbs.poke();
+	}
+
+	/** The proxies are shown at the size chosen; XL may need larger renders. */
+	#fitThumbs() {
+		this.thumbs.box = SIZES[this.size];
+		this.thumbs.sharpen = this.size === "xl";
 	}
 
 	/** Shows a set (or every set, "") with a status filter, as the Project stage asks. */

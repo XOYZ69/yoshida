@@ -161,6 +161,7 @@ const SIZES: { id: Size; label: string }[] = [
 	{ id: "s", label: "S" },
 	{ id: "m", label: "M" },
 	{ id: "l", label: "L" },
+	{ id: "xl", label: "XL" },
 ];
 
 const n = (k: number) => k.toLocaleString("en");
@@ -443,14 +444,19 @@ const reviewH = new Panel("review.marks", {
     </div>
     <span class="sum" data-testid="review-summary">
       {ui.set ? labelOf(ui.set) : 'All sets'} · {n(shown.length)} of {n(items.length)} card{items.length === 1 ? '' : 's'}
-      {#if ui.thumbs.rendering}<span class="muted"> · drawing</span>{/if}
       {#if ui.keeping}<span class="muted"> · keeping {ui.keeping} approved picture{ui.keeping === 1 ? '' : 's'}</span>{/if}
     </span>
     <span class="spacer"></span>
     {#if ui.view === 'grid'}
-      <div class="seg" role="group" aria-label="Thumbnail size">
+      {@const p = ui.thumbs.progress}
+      <!-- Always there, so nothing moves when it comes and goes. -->
+      <span class="prog" class:on={!!p} data-testid="review-progress">
+        <span class="track" role="progressbar" aria-label="Proxies rendered" aria-valuemin="0" aria-valuemax={p?.total ?? 0} aria-valuenow={p?.done ?? 0}><span style:width="{p ? (100 * p.done) / p.total : 0}%"></span></span>
+        <span>{p ? `rendered ${n(p.done)} of ${n(p.total)} proxies` : ''}</span>
+      </span>
+      <div class="seg" role="group" aria-label="Proxy size">
         {#each SIZES as s}
-          <button class:on={ui.size === s.id} aria-pressed={ui.size === s.id} onclick={() => ui.setSize(s.id)} data-testid="review-size-{s.id}" title="Thumbnail size">{s.label}</button>
+          <button class:on={ui.size === s.id} aria-pressed={ui.size === s.id} onclick={() => ui.setSize(s.id)} data-testid="review-size-{s.id}" title="Proxy size">{s.label}</button>
         {/each}
       </div>
     {/if}
@@ -484,7 +490,7 @@ const reviewH = new Panel("review.marks", {
           <span data-testid="review-check-progress">Checking {labelOf(checks.running.label)} ({checks.running.done + 1} of {checks.running.total})</span>
           <button class="link" onclick={checks.stop}>Stop</button>
         {:else}
-          {checkedNow ? `${checkedNow} of ${checkable.length} sets checked` : 'Problems from the project check and the thumbnails drawn.'}
+          {checkedNow ? `${checkedNow} of ${checkable.length} sets checked` : 'Problems from the project check and the proxies rendered.'}
           <button class="link" disabled={!!checks.running || !checkable.length} onclick={() => checks.check(checkable)} title="Evaluate every card of {ui.set ? 'this set' : 'every set'} in the background (text that does not fit, missing images)" data-testid="review-check">Check cards</button>
         {/if}
       </p>
@@ -659,6 +665,42 @@ const reviewH = new Panel("review.marks", {
   }
   .spacer {
     flex: 1;
+  }
+  .prog {
+    visibility: hidden;
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    flex: none;
+    min-width: 250px;
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .prog.on {
+    visibility: visible;
+  }
+  .track {
+    width: 80px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--line);
+    overflow: hidden;
+  }
+  .track span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+  }
+  @media (max-width: 1000px) {
+    .prog {
+      min-width: 165px;
+    }
+    .track {
+      display: none;
+    }
   }
   .tog {
     display: inline-flex;

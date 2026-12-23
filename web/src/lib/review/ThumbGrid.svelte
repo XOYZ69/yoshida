@@ -63,7 +63,23 @@ let width = $state(0);
 let height = $state(0);
 let scroll = $state(0);
 
-const box = $derived(ui.thumbs.box);
+/** The size chosen, made smaller where a card of it would not fit the grid. */
+const box = $derived.by(() => {
+	const b = ui.thumbs.box;
+	if (!width || !height) return b;
+	const fit = Math.min(
+		(width - 2 * GAP - 2 * PAD) / b.w,
+		(height - GAP - HEAD - 2 * PAD - LABEL) / b.h,
+	);
+	const k = Math.max(fit, 150 / b.w);
+	return k < 1 ? { w: Math.floor(b.w * k), h: Math.floor(b.h * k) } : b;
+});
+
+/** A picture of `w` × `h` pixels as large as the box takes it. */
+function shownAs(w: number, h: number) {
+	const k = Math.min(box.w / w, box.h / h);
+	return { w: Math.round(w * k), h: Math.round(h * k) };
+}
 const cellW = $derived(box.w + 2 * PAD);
 const rowH = $derived(box.h + 2 * PAD + LABEL + GAP);
 const nCols = $derived(columnsFor(width - 2 * GAP, cellW, GAP));
@@ -80,7 +96,7 @@ $effect(() => {
 	const mid = scroll + height / 2;
 	const list: {
 		at: number;
-		w: { set: string; index: number; card: CardInfo };
+		w: { set: string; index: number; card: CardInfo; seen: boolean };
 	}[] = [];
 	for (const r of rows) {
 		if (r.kind !== "cards") continue;
@@ -91,7 +107,7 @@ $effect(() => {
 			if (!c) continue;
 			list.push({
 				at: (inView ? 0 : 1e9) + Math.abs(r.top + r.height / 2 - mid),
-				w: { set: it.set, index: it.index, card: c },
+				w: { set: it.set, index: it.index, card: c, seen: inView },
 			});
 		}
 	}
@@ -102,12 +118,13 @@ $effect(() => {
 	});
 });
 
-// The current card stays in view as it changes.
-let lastShown = -2;
+// The current card stays in view as it (or the size of the cards) changes.
+let lastShown = "";
 $effect(() => {
 	const at = current;
-	if (!el || at < 0 || at === lastShown) return;
-	lastShown = at;
+	const shown = `${at} ${ui.size}`;
+	if (!el || at < 0 || shown === lastShown) return;
+	lastShown = shown;
 	const ri = rowOf(layout.rows, at);
 	const r = layout.rows[ri];
 	if (!r) return;
@@ -157,7 +174,7 @@ export function vertical(pos: number, by: 1 | -1): number {
 /** Scrolls to the top: another filter. */
 export function top() {
 	if (el) el.scrollTop = 0;
-	lastShown = -2;
+	lastShown = "";
 }
 
 const label = (it: ReviewItem) => {
@@ -193,7 +210,7 @@ const label = (it: ReviewItem) => {
         <div class="row" style:top="{r.top + GAP}px" style:gap="{GAP}px" style:padding-left="{GAP}px">
           {#each items.slice(r.from, r.to) as it, k (it.set + '\u0000' + it.index)}
             {@const c = card(it)}
-            {@const t = c ? ui.thumbs.get({ set: it.set, index: it.index, card: c }) : { thumb: ui.thumbs.cache.get(slotOf(it.set, it.index)), stale: true }}
+            {@const t = c ? ui.thumbs.get({ set: it.set, index: it.index, card: c }) : { thumb: ui.thumbs.cache.get(slotOf(it.set, it.index)), stale: true, sharp: false }}
             {@const p = problems.get(problemKey(it.set, it.id))}
             <button
               class="cell"
@@ -215,14 +232,16 @@ const label = (it: ReviewItem) => {
               data-id={it.id}
               data-index={it.index}
               data-status={it.status}
-              data-rendered={t.thumb?.url && !t.stale ? 'true' : 'false'}>
+              data-rendered={t.thumb?.url && !t.stale ? 'true' : 'false'}
+              data-sharp={t.sharp ? 'true' : undefined}>
               <span class="pic" style:width="{box.w}px" style:height="{box.h}px">
                 {#if t.thumb?.url}
-                  <img src={t.thumb.url} alt="" class:stale={t.stale} draggable="false" />
+                  {@const d = shownAs(t.thumb.width, t.thumb.height)}
+                  <img src={t.thumb.url} alt="" style:width="{d.w}px" style:height="{d.h}px" class:stale={t.stale} draggable="false" />
                 {:else if !c}
                   <span class="fail" data-testid="review-thumb-broken">The design has errors</span>
                 {:else if t.thumb?.failed}
-                  <span class="fail">{t.thumb.message || 'Not drawn'}</span>
+                  <span class="fail">{t.thumb.message || 'Not rendered'}</span>
                 {:else}
                   <span class="wait" aria-hidden="true"></span>
                 {/if}
