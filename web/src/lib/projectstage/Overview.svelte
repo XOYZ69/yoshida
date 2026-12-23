@@ -275,7 +275,7 @@ const detailW = new Panel("project.detail", {
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus (the grid takes the keys) -->
         <div class="tr set" class:on={isOn(r)} class:done={setDone(s)} role="row" data-row={i} data-set={s.set} data-testid="project-row-set" title={todoLine({ ...s, missingCount: miss, emptyCount: empty })} onclick={() => select(r)} ondblclick={() => go({ stage: 'design', set: s.set })}>
           <span class="c-name">
-            <span class="dot" class:ok={setDone(s)} aria-hidden="true"></span>
+            <span class="dot" class:ok={setDone(s)} role="img" aria-label={setDone(s) ? 'Done' : 'To do'}></span>
             <span class="nm" title={s.set}>{label(s.set)}</span>
             {#if !s.ok}<span class="badge err">not drawn</span>{/if}
           </span>
@@ -329,7 +329,7 @@ const detailW = new Panel("project.detail", {
         <h3>Sets <span class="n">{d.sets.length}</span></h3>
         <ul class="plist">
           {#each d.sets as s}
-            <li><button class="pl" onclick={() => (ui.selected = { kind: 'set', set: s.set })}><span class="dot" class:ok={setDone(s)}></span><span class="msg" title={s.set}>{label(s.set)}</span><span class="where">{s.cards} cards</span></button></li>
+            <li><button class="pl" onclick={() => (ui.selected = { kind: 'set', set: s.set })}><span class="dot" class:ok={setDone(s)} role="img" aria-label={setDone(s) ? 'Done' : 'To do'}></span><span class="msg" title={s.set}>{label(s.set)}</span><span class="where">{s.cards} cards</span></button></li>
           {/each}
         </ul>
       </section>
@@ -533,12 +533,14 @@ const detailW = new Panel("project.detail", {
   }
   .dot {
     flex: none;
+    box-sizing: border-box;
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: var(--line-strong);
+    border: 1.5px solid var(--line-strong);
   }
   .dot.ok {
+    border: 0;
     background: var(--ok);
   }
   .badge {
@@ -608,6 +610,10 @@ const detailW = new Panel("project.detail", {
   .bar i {
     display: block;
     height: 100%;
+  }
+  /* A gap between the parts, so they show without their colours. */
+  .bar i + i {
+    box-shadow: inset 1px 0 var(--bg);
   }
   .bar .ap,
   .sw.approved {
@@ -780,7 +786,7 @@ const detailW = new Panel("project.detail", {
     color: var(--err);
   }
   .sev.warning {
-    color: var(--warn);
+    color: var(--warn-text);
   }
   .sev.hint {
     color: var(--muted);

@@ -905,6 +905,11 @@ const colClass = $derived(
     background: color-mix(in srgb, var(--err) 14%, var(--bg)) !important;
     color: var(--err);
   }
+  .bad::before {
+    content: '●';
+    margin-right: 4px;
+    font-size: 8px;
+  }
   .row.broken .c:not(.k-row) {
     color: var(--muted);
     background: repeating-linear-gradient(135deg, var(--bg), var(--bg) 6px, var(--hover) 6px, var(--hover) 12px);

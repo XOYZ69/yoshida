@@ -966,8 +966,8 @@ function cursorFor(h: string, rot: number) {
           style:left="{p.x * scale}px"
           style:top="{p.y * scale}px"
           onclick={() => onpinselect?.(p.id)}
-          title="Comment {p.n}"
-          aria-label="Comment {p.n}">{p.n}</button>
+          title="Comment {p.n}{p.resolved ? ' (resolved)' : ''}"
+          aria-label="Comment {p.n}{p.resolved ? ' (resolved)' : ''}">{p.n}</button>
       {/each}
       {#if stale && staleNote}<div class="stale-note" role="status">{staleNote}</div>{/if}
     </div>
@@ -1143,7 +1143,7 @@ function cursorFor(h: string, rot: number) {
     border-radius: 50%;
     border: 2px solid #fff;
     background: var(--err);
-    color: #fff;
+    color: var(--on-status);
     font-size: 11px;
     font-weight: 600;
     line-height: 1;
@@ -1152,7 +1152,9 @@ function cursorFor(h: string, rot: number) {
   }
   .pin.resolved {
     background: #6b7280;
+    color: #fff;
     opacity: 0.7;
+    text-decoration: line-through;
   }
   .pin.active {
     outline: 2px solid var(--err);

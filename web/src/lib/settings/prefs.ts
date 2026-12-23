@@ -1,29 +1,32 @@
 // The user settings: what they are, their defaults and how a stored value
 // is read. They belong to the person, not the project: kept in this
-// browser, for every project. To add one, give it a type and a default
+// browser (or the app), for every project. To add one, give it a type and a default
 // here, a check in `readPrefs`, and a row in UserSettings.svelte.
 
 /** The buttons of the top bar's quick export, in their order. */
 export const QUICK_EXPORTS = ["png", "zip", "pdf", "more"] as const;
 export type QuickExport = (typeof QUICK_EXPORTS)[number];
 
-/** Colours of the layer tags and components; the values are in app.css. */
+/**
+ * The colour themes: status, layer tag, file and code colours of the whole
+ * editor. The values are in app.css, under `[data-palette]`.
+ */
 export const PALETTES = [
 	{ id: "standard", label: "Standard", note: "" },
 	{
-		id: "okabe-ito",
-		label: "Colour-blind safe",
-		note: "Okabe-Ito: clear hues, for red-green and blue-yellow colour blindness",
+		id: "red-green",
+		label: "Red-green safe",
+		note: "For protanopia and deuteranopia: approved is blue, not green",
 	},
 	{
-		id: "muted",
-		label: "Colour-blind safe, muted",
-		note: "Paul Tol's muted scheme: calmer, for red-green colour blindness",
+		id: "blue-yellow",
+		label: "Blue-yellow safe",
+		note: "For tritanopia: red, teal and brown or yellow",
 	},
 	{
 		id: "lightness",
-		label: "Dark to light",
-		note: "Told apart by lightness as well, for any kind of colour blindness",
+		label: "By lightness",
+		note: "Told apart by light and dark alone: for full colour blindness and grey screens",
 	},
 ] as const;
 export type Palette = (typeof PALETTES)[number]["id"];
@@ -47,6 +50,7 @@ export type UserPrefs = {
 	setLabel: SetLabel;
 	/** The quick export buttons shown in the top bar. */
 	quickExport: QuickExport[];
+	/** The colour theme. */
 	palette: Palette;
 	saturation: Saturation;
 };
@@ -56,6 +60,12 @@ export const defaultPrefs: Readonly<UserPrefs> = {
 	palette: "standard",
 	saturation: "full",
 	setLabel: "title",
+};
+
+/** Palettes of earlier versions (they coloured the layer tags only), and the theme that has their use now. */
+const OLD_PALETTES: Record<string, Palette> = {
+	"okabe-ito": "red-green",
+	muted: "red-green",
 };
 
 /** `v` when it is one of the choices, else the default. */
@@ -79,7 +89,11 @@ export function readPrefs(text: string | null): UserPrefs {
 		quickExport: Array.isArray(shown)
 			? QUICK_EXPORTS.filter((b) => shown.includes(b))
 			: [...defaultPrefs.quickExport],
-		palette: oneOf(raw.palette, PALETTES, defaultPrefs.palette),
+		palette: oneOf(
+			OLD_PALETTES[String(raw.palette)] ?? raw.palette,
+			PALETTES,
+			defaultPrefs.palette,
+		),
 		saturation: oneOf(raw.saturation, SATURATIONS, defaultPrefs.saturation),
 		setLabel: oneOf(raw.setLabel, SET_LABELS, defaultPrefs.setLabel),
 	};

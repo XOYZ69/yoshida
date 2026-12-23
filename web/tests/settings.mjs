@@ -1,5 +1,6 @@
 // The user settings as stored text: defaults, unknown values, order; and
-// the palettes, which must stay told apart with colour blindness.
+// the colour themes: what they tell apart must stay so with the colour
+// blindness they are for, and be readable.
 //
 //   node --experimental-strip-types tests/settings.mjs
 import { readFileSync } from "node:fs";
@@ -24,10 +25,20 @@ ok("nothing stored: the defaults", same(readPrefs(null), defaultPrefs));
 for (const bad of ["{", "null", "[]", "3", '{"quickExport":"png"}'])
 	ok(`${bad}: the defaults`, same(readPrefs(bad), defaultPrefs));
 const p = readPrefs(
-	'{"quickExport":["pdf","nope","png"],"palette":"okabe-ito","saturation":"x"}',
+	'{"quickExport":["pdf","nope","png"],"palette":"red-green","saturation":"x"}',
 );
 ok("known buttons, in their order", same(p.quickExport, ["png", "pdf"]));
-ok("a palette is read", p.palette === "okabe-ito");
+ok("a colour theme is read", p.palette === "red-green");
+for (const [old, now] of [
+	["okabe-ito", "red-green"],
+	["muted", "red-green"],
+	["lightness", "lightness"],
+	["constructor", "standard"],
+])
+	ok(
+		`a stored palette "${old}" is now ${now}`,
+		readPrefs(JSON.stringify({ palette: old })).palette === now,
+	);
 ok("an unknown value has its default", p.saturation === "full");
 ok(
 	"no buttons is a choice",
@@ -41,25 +52,24 @@ ok(
 ok("a tag's name", tagLabel("red", true) === "Red");
 ok("in another palette", /^Colour 1 \("red"/.test(tagLabel("red", false)));
 
-// ------------------------------------------------------------ the palettes in app.css
+// ------------------------------------------------------------ the colour themes in app.css
 
 const css = readFileSync(new URL("../src/app.css", import.meta.url), "utf8");
 for (const t of ACCENT_TOKENS)
 	ok(`--${t} is in app.css`, css.includes(`\t--${t}: `));
 
-/** The tag colours of a palette, for the light (0) or the dark (1) theme. */
-function tags(id, dark) {
-	const block = css
-		.slice(css.indexOf(`[data-palette="${id}"] {`))
-		.split("}")[0];
-	return layerTags.map((t) => {
-		const hex = [
-			...(block.match(new RegExp(`--tag-${t}: (.*);`))?.[1] ?? "").matchAll(
-				/#[0-9a-f]{6}/g,
-			),
-		].map((m) => m[0]);
-		return hex[dark] ?? hex[0];
-	});
+/** What a theme sets: name to [light, dark]. A later block wins, as in CSS. */
+function theme(id) {
+	const found = {};
+	for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+		const base = /(^|\s):root\s*(,|$)/.test(m[1]);
+		if (!base && !m[1].includes(`[data-palette="${id}"]`)) continue;
+		for (const [, name, value] of m[2].matchAll(/--([\w-]+):\s*([^;]+);/g)) {
+			const hex = value.match(/#[0-9a-f]{6}/g);
+			if (hex) found[name] = [hex[0], hex[1] ?? hex[0]];
+		}
+	}
+	return found;
 }
 const linear = (hex) =>
 	[1, 3, 5].map((i) => {
@@ -84,6 +94,9 @@ const vision = {
 		[-0.078411, 0.930809, 0.147602],
 		[0.004733, 0.691367, 0.3039],
 	],
+	// No colour at all: the luminance alone.
+	achromatopsia: [0, 1, 2].map(() => [0.2126, 0.7152, 0.0722]),
+	"full colour vision": [0, 1, 2].map((i) => [0, 1, 2].map((k) => +(i === k))),
 };
 const oklab = (rgb) => {
 	const [l, m, s] = times(
@@ -100,33 +113,113 @@ const oklab = (rgb) => {
 		0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
 	];
 };
-/** The smallest distance between two of the colours, as seen. */
-function closest(colours, seen) {
-	const labs = colours.map((c) => oklab(times(seen, linear(c))));
+/** The smallest distance between two of the named colours, as seen. */
+function closest(named, seen) {
+	const labs = Object.entries(named).map(([n, c]) => [
+		n,
+		oklab(times(seen, linear(c))),
+	]);
 	let min = [9, ""];
-	labs.forEach((a, i) => {
-		for (let j = 0; j < i; j++) {
-			const d = Math.hypot(...a.map((v, k) => v - labs[j][k]));
-			if (d < min[0]) min = [d, `${layerTags[j]}/${layerTags[i]}`];
+	labs.forEach(([n, a], i) => {
+		for (const [o, b] of labs.slice(0, i)) {
+			const d = Math.hypot(...a.map((v, k) => v - b[k]));
+			if (d < min[0]) min = [d, `${o}/${n}`];
 		}
 	});
 	return min;
 }
+const contrast = (a, b) => {
+	const [x, y] = [a, b].map(
+		(c) => times(vision.achromatopsia, linear(c))[0] + 0.05,
+	);
+	return Math.max(x, y) / Math.min(x, y);
+};
+/** Whom each theme is for. */
+const seenBy = {
+	standard: ["full colour vision"],
+	"red-green": ["protanopia", "deuteranopia", "full colour vision"],
+	"blue-yellow": ["tritanopia", "full colour vision"],
+	lightness: Object.keys(vision),
+};
+const tagNames = layerTags.map((t) => `tag-${t}`);
+const group = (prefix) => ACCENT_TOKENS.filter((t) => t.startsWith(prefix));
+/** Colours that must be told apart, and by how much (OKLab). */
+const GROUPS = [
+	["status text", ["err", "warn-text", "ok"], 0.07],
+	["status fills", ["err", "warn", "ok"], 0.07],
+	["tags", tagNames, 0.04],
+	["file types", group("file-").filter((t) => t !== "file-component"), 0.04],
+	["code", group("syn-").filter((t) => t !== "syn-hole"), 0.04],
+];
+ok(
+	"every theme says whom it is for",
+	same(
+		Object.keys(seenBy),
+		PALETTES.map((p) => p.id),
+	),
+);
 for (const { id } of PALETTES) {
+	const all = theme(id);
 	for (const dark of [0, 1]) {
-		const list = tags(id, dark);
-		ok(`${id}: every tag has a colour`, list.every(Boolean));
-		if (id === "standard") continue;
-		for (const [name, m] of Object.entries(vision)) {
-			const [d, pair] = closest(list, m);
+		const at = `${id} ${dark ? "dark" : "light"}`;
+		const pick = (names) =>
+			Object.fromEntries(names.map((n) => [n, all[n]?.[dark]]));
+		ok(
+			`${at}: every status and tag has a colour`,
+			Object.values(pick(["err", "warn", "ok", ...tagNames])).every(Boolean),
+		);
+		for (const sight of seenBy[id])
+			for (const [what, names, least] of GROUPS) {
+				// The standard theme is as it always was; files and code by
+				// lightness alone is more than the last theme says it does.
+				if (id === "standard" && !what.startsWith("status")) continue;
+				if (sight === "achromatopsia" && /file|code/.test(what)) continue;
+				if (
+					id === "lightness" &&
+					/file|code/.test(what) &&
+					sight === "tritanopia"
+				)
+					continue;
+				const [d, pair] = closest(pick(names), vision[sight]);
+				ok(
+					`${at}: ${what} told apart with ${sight}`,
+					d >= least,
+					`${d.toFixed(3)} ${pair}`,
+				);
+			}
+		for (const [front, back, least] of [
+			...["err", "warn-text", "ok", ...group("syn-").slice(0, 6)].map((t) => [
+				t,
+				"bg",
+				4.5,
+			]),
+			["on-status", "err", 4.5],
+			["on-status", "ok", 4.5],
+			["on-warn", "warn", 4.5],
+			...group("file-")
+				.filter((t) => t !== "file-component")
+				.map((t) => [t, "bg", 3]),
+		]) {
+			const c = contrast(all[front][dark], all[back][dark]);
 			ok(
-				`${id} ${dark ? "dark" : "light"}: told apart with ${name}`,
-				d > 0.04,
-				`${d.toFixed(3)} ${pair}`,
+				`${at}: --${front} on --${back} can be read`,
+				c >= least,
+				c.toFixed(2),
 			);
 		}
 	}
 }
+// Why the themes are there: the standard colours do run together.
+ok(
+	"standard: error and warning run together with deuteranopia",
+	closest(
+		{
+			err: theme("standard").err[0],
+			"warn-text": theme("standard")["warn-text"][0],
+		},
+		vision.deuteranopia,
+	)[0] < 0.04,
+);
 
 ok("set lists show titles unless chosen", readPrefs(null).setLabel === "title");
 ok(

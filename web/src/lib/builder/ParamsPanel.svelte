@@ -526,7 +526,7 @@ function withDefault(ft: Json, v: Json | undefined): Json {
             {#if p.label}<span class="label">{p.label}</span>{/if}
             <span class="type">{t}{p.required ? ', required' : ''}</span>
             {#if p.note}<span class="has-note" title={String(p.note)}><Icon name="info" /></span>{/if}
-            {#if probs.length}<span class="dot"></span>{/if}
+            {#if probs.length}{@const worst = (['error', 'warning', 'hint'] as const).find((s) => probs.some((d) => d.severity === s))}<span class="sev-dot {worst}" role="img" aria-label="Has {worst}s" title="Has {worst}s"></span>{/if}
           </button>
           {#if open === name}
             <div class="body">
@@ -793,12 +793,6 @@ function withDefault(ft: Json, v: Json | undefined): Json {
   .type {
     color: var(--muted);
     font-size: 12px;
-  }
-  .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--err);
   }
   .body {
     padding: 8px 12px;

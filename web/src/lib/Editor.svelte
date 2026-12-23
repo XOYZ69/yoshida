@@ -86,10 +86,13 @@ const theme = EditorView.theme({
 		borderRight: "1px solid var(--line)",
 	},
 	// Translucent so the selection layer, drawn beneath the text, shows through.
-	".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--hover) 55%, transparent)" },
+	".cm-activeLine": {
+		backgroundColor: "color-mix(in srgb, var(--hover) 55%, transparent)",
+	},
 	".cm-activeLineGutter": { backgroundColor: "var(--hover)" },
 	"&.cm-focused .cm-selectionBackground, .cm-selectionBackground": {
-		backgroundColor: "color-mix(in srgb, var(--accent) 30%, var(--bg-code)) !important",
+		backgroundColor:
+			"color-mix(in srgb, var(--accent) 30%, var(--bg-code)) !important",
 	},
 	".cm-cursor": { borderLeftColor: "var(--fg)" },
 	".cm-tooltip": {
@@ -97,6 +100,28 @@ const theme = EditorView.theme({
 		color: "var(--fg)",
 		border: "1px solid var(--line)",
 	},
+	// Problems: the lint package's own colours are fixed ones.
+	".cm-lintRange-error": {
+		backgroundImage: "none",
+		textDecoration: "underline wavy var(--err)",
+	},
+	".cm-lintRange-warning": {
+		backgroundImage: "none",
+		textDecoration: "underline dashed var(--warn-text)",
+	},
+	".cm-diagnostic-error": { borderLeftColor: "var(--err)" },
+	".cm-diagnostic-warning": { borderLeftColor: "var(--warn)" },
+	".cm-lintPoint-error:after": { borderBottomColor: "var(--err)" },
+	".cm-lintPoint-warning:after": { borderBottomColor: "var(--warn)" },
+	".cm-lint-marker-error, .cm-lint-marker-warning": {
+		content: "normal",
+		textAlign: "center",
+		lineHeight: "1",
+	},
+	".cm-lint-marker-error": { color: "var(--err)" },
+	".cm-lint-marker-warning": { color: "var(--warn-text)" },
+	".cm-lint-marker-error:before": { content: "'●'" },
+	".cm-lint-marker-warning:before": { content: "'▲'" },
 	".cm-panels": { backgroundColor: "var(--bg-bar)", color: "var(--fg)" },
 	// The search panel (Ctrl+F), built in searchPanel.ts.
 	[searchRoot]: {
@@ -108,7 +133,11 @@ const theme = EditorView.theme({
 		backgroundColor: "var(--bg-bar)",
 		color: "var(--fg)",
 	},
-	[`${searchRoot} .ys-row`]: { display: "flex", alignItems: "center", gap: "6px" },
+	[`${searchRoot} .ys-row`]: {
+		display: "flex",
+		alignItems: "center",
+		gap: "6px",
+	},
 	[`${searchRoot} .ys-field`]: {
 		flex: "1",
 		minWidth: "0",
@@ -158,8 +187,14 @@ const theme = EditorView.theme({
 		fontWeight: "600",
 		lineHeight: "1",
 	},
-	[`${searchRoot} .ys-toggle-word`]: { textDecoration: "underline", textUnderlineOffset: "2px" },
-	[`${searchRoot} .ys-toggle:hover`]: { background: "var(--hover)", color: "var(--fg)" },
+	[`${searchRoot} .ys-toggle-word`]: {
+		textDecoration: "underline",
+		textUnderlineOffset: "2px",
+	},
+	[`${searchRoot} .ys-toggle:hover`]: {
+		background: "var(--hover)",
+		color: "var(--fg)",
+	},
 	[`${searchRoot} .ys-toggle[aria-pressed="true"]`]: {
 		background: "color-mix(in srgb, var(--accent) 16%, transparent)",
 		color: "var(--accent)",
@@ -179,7 +214,10 @@ const theme = EditorView.theme({
 		color: "var(--muted)",
 		cursor: "pointer",
 	},
-	[`${searchRoot} .ys-btn:hover`]: { background: "var(--hover)", color: "var(--fg)" },
+	[`${searchRoot} .ys-btn:hover`]: {
+		background: "var(--hover)",
+		color: "var(--fg)",
+	},
 	[`${searchRoot} .ys-count`]: {
 		flex: "none",
 		minWidth: "3.5em",

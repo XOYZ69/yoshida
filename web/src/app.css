@@ -19,11 +19,6 @@
 	/* Filled accent surfaces (active toggles, primary buttons) and the text on them. */
 	--accent-strong: #3a62d8;
 	--on-accent: #ffffff;
-	/* Text on filled error / hint badges. */
-	--on-status: light-dark(#ffffff, #1a1814);
-	--err: light-dark(#c8321f, #ff6b5c);
-	--warn: light-dark(#e0a100, #f0b429);
-	--warn-text: light-dark(#96620a, #f0b429);
 	--check-a: light-dark(#ebe5d8, #2a2621);
 	--check-b: light-dark(#f7f3ea, #322d27);
 	/* Behind color swatches: the same in both themes, so a see-through color looks the same too. */
@@ -34,8 +29,6 @@
 	--logo-card-2: light-dark(#9db5fb, #3f5597);
 	--logo-card-3: light-dark(#c9d7fd, #2c3757);
 	--logo-ink: light-dark(#ffffff, #1b1b1f);
-	/* Approved, done and other good news (editor only). */
-	--ok: light-dark(#2a7d3f, #5fd17b);
 	/* File type icons in the Files tab (editor only). Each one is at least
 	   3:1 against --bg, --hover and --sel in both themes. */
 	--file-design: light-dark(#3b6cf6, #6e93ff);
@@ -50,12 +43,25 @@
 	--mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
-/* Colour tags of layers, mixed faintly into the row in the layer list, and
-   components (layers shared between designs; groups use the accent). The
-   user picks a palette in the settings (settings/prefs.ts); data-palette on
-   any other element shows that palette there. */
+/* The colour themes: every colour that means something (status, layer tags,
+   file types, code). The user picks one in the settings (settings/prefs.ts);
+   data-palette on any other element shows that theme there. Each theme sets
+   the status and tag colours, so nothing is left over from another.
+   tests/settings.mjs simulates colour blindness on them.
+
+   --err, --warn-text and --ok are text colours (4.5:1 on the backgrounds);
+   --warn is the lighter fill of warning marks. --on-status is the text on
+   filled --err and --ok, --on-warn the text on --warn. */
 :root,
 [data-palette="standard"] {
+	--err: light-dark(#c8321f, #ff6b5c);
+	--warn: light-dark(#e0a100, #f0b429);
+	--warn-text: light-dark(#96620a, #f0b429);
+	--ok: light-dark(#2a7d3f, #5fd17b);
+	--on-status: light-dark(#ffffff, #1a1814);
+	--on-warn: #1a1814;
+	/* Tags are mixed faintly into the row in the layer list. Components are
+	   layers shared between designs; groups use the accent. */
 	--component: light-dark(#b23cc4, #e08cf0);
 	--tag-red: light-dark(#d9412e, #ff6b5c);
 	--tag-orange: light-dark(#e07a10, #f59a3c);
@@ -66,10 +72,23 @@
 	--tag-purple: light-dark(#8a4fd6, #b48cff);
 	--tag-pink: light-dark(#c2387a, #f07ab0);
 	--tag-gray: light-dark(#6b7480, #9eabbc);
+	/* The JSON editor and expression inputs. */
+	--syn-key: light-dark(#8b3d8f, #d9a6f2);
+	--syn-string: light-dark(#2f7a3a, #9bd49a);
+	--syn-number: light-dark(#b1560f, #f2b277);
+	--syn-keyword: light-dark(#2856c7, #8fb0ff);
+	--syn-ref: light-dark(#b0347f, #f08cc8);
+	--syn-param: light-dark(#0b7a87, #6fd0d8);
+	--syn-hole: light-dark(rgba(59, 108, 246, 0.09), rgba(110, 147, 255, 0.14));
 }
 
-/* Okabe and Ito's eight colours, and a dark indigo. */
-[data-palette="okabe-ito"] {
+/* Red-green safe (protanopia, deuteranopia): dark red, yellow and blue.
+   The tags are Okabe and Ito's eight colours and a dark indigo. */
+[data-palette="red-green"] {
+	--err: light-dark(#842300, #ff7f3f);
+	--warn: light-dark(#dca000, #ffe27a);
+	--warn-text: light-dark(#8a6a00, #ffe27a);
+	--ok: light-dark(#0062b8, #6cb6ff);
 	--component: light-dark(#b34e00, #f0a060);
 	--tag-red: #d55e00;
 	--tag-orange: #e69f00;
@@ -82,22 +101,45 @@
 	--tag-gray: light-dark(#6b7480, #b8c0cc);
 }
 
-/* Paul Tol's "muted" qualitative scheme. */
-[data-palette="muted"] {
-	--component: light-dark(#882255, #dd7fa8);
-	--tag-red: #cc6677;
-	--tag-orange: #999933;
-	--tag-yellow: #ddcc77;
-	--tag-green: #117733;
-	--tag-teal: #44aa99;
-	--tag-blue: #88ccee;
-	--tag-purple: light-dark(#332288, #7466cc);
-	--tag-pink: light-dark(#882255, #b0407a);
-	--tag-gray: light-dark(#b5b5b5, #c4c4c4);
+/* Blue-yellow safe (tritanopia): red, teal and brown or yellow. */
+[data-palette="blue-yellow"] {
+	--err: light-dark(#d3042d, #ff5b86);
+	--warn: light-dark(#e0a100, #fbeb5c);
+	--warn-text: light-dark(#653500, #fbeb5c);
+	--ok: light-dark(#027486, #1fb895);
+	--component: light-dark(#b34e00, #f0a060);
+	--tag-red: light-dark(#ef3502, #ef2635);
+	--tag-orange: light-dark(#dc9804, #ffac8b);
+	--tag-yellow: light-dark(#896a08, #b78d00);
+	--tag-green: light-dark(#2ba20e, #3b8608);
+	--tag-teal: light-dark(#00c8bb, #0fd4d3);
+	--tag-blue: light-dark(#024fc5, #4f90fe);
+	--tag-purple: light-dark(#ab86fe, #c7acfd);
+	--tag-pink: light-dark(#990073, #b8349b);
+	--tag-gray: light-dark(#4b4050, #d1ecf2);
+	--file-design: light-dark(#0484f7, #356eec);
+	--file-cards: light-dark(#264e04, #38f998);
+	--file-json: light-dark(#945f06, #986e03);
+	--file-font: light-dark(#7b33b9, #bf80fe);
+	--file-markdown: light-dark(#006f5d, #0dbcae);
+	--file-pdf: light-dark(#c41937, #ffa682);
+	--file-text: light-dark(#707797, #e0e6fe);
+	--file-image: light-dark(#8f0453, #f24e76);
+	--syn-key: light-dark(#842eb1, #ffb7e9);
+	--syn-string: light-dark(#3e6006, #90d42c);
+	--syn-number: light-dark(#a45103, #b38704);
+	--syn-keyword: light-dark(#4119a5, #7086ff);
+	--syn-ref: light-dark(#762601, #ff5972);
+	--syn-param: light-dark(#017490, #3dfffd);
 }
 
-/* Steps of lightness, dark to light, along one run of hues (viridis). */
+/* By lightness: errors, warnings and approvals differ in lightness alone, and
+   the tags are its steps, dark to light, along one run of hues (viridis). */
 [data-palette="lightness"] {
+	--err: light-dark(#5a0a00, #dd6a3c);
+	--warn: light-dark(#d9a13a, #ffee80);
+	--warn-text: light-dark(#935e06, #ffee80);
+	--ok: light-dark(#044382, #58bdf5);
 	--component: light-dark(#b34e00, #f0a060);
 	--tag-red: light-dark(#440154, #5b2a86);
 	--tag-orange: light-dark(#472d7b, #5a4fa3);
@@ -108,6 +150,24 @@
 	--tag-purple: light-dark(#5ec962, #6dd571);
 	--tag-pink: light-dark(#addc30, #b9e548);
 	--tag-gray: light-dark(#fde725, #fdef7a);
+}
+
+[data-palette="red-green"],
+[data-palette="lightness"] {
+	--file-design: light-dark(#023b93, #5865eb);
+	--file-cards: light-dark(#008bd8, #0186a2);
+	--file-json: light-dark(#c36701, #f7c502);
+	--file-font: light-dark(#5845cd, #c58cfe);
+	--file-markdown: light-dark(#0d9580, #1ac9ab);
+	--file-pdf: light-dark(#b20737, #ff723d);
+	--file-text: light-dark(#4f6580, #d0ecfe);
+	--file-image: light-dark(#760458, #d73260);
+	--syn-key: light-dark(#740063, #ba7ba4);
+	--syn-string: light-dark(#535ae0, #a0c0ff);
+	--syn-number: light-dark(#732700, #ffca74);
+	--syn-keyword: light-dark(#0b2eac, #6486fe);
+	--syn-ref: light-dark(#c71e50, #ff6627);
+	--syn-param: light-dark(#067492, #7afeed);
 }
 
 :root[data-theme="light"] {
@@ -187,17 +247,6 @@ textarea {
 .left select {
 	min-width: 0;
 	max-width: 100%;
-}
-
-/* Syntax colours for the JSON editor and expression inputs. */
-:root {
-	--syn-key: light-dark(#8b3d8f, #d9a6f2);
-	--syn-string: light-dark(#2f7a3a, #9bd49a);
-	--syn-number: light-dark(#b1560f, #f2b277);
-	--syn-keyword: light-dark(#2856c7, #8fb0ff);
-	--syn-ref: light-dark(#b0347f, #f08cc8);
-	--syn-param: light-dark(#0b7a87, #6fd0d8);
-	--syn-hole: light-dark(rgba(59, 108, 246, 0.09), rgba(110, 147, 255, 0.14));
 }
 
 /* While a splitter, window or grip is dragged: no text selection, no iframe/canvas stealing the pointer. */
@@ -383,4 +432,24 @@ body.dragging-ui {
 	letter-spacing: 0.05em;
 	color: var(--muted);
 	white-space: nowrap;
+}
+
+/* The mark of a problem without room for words: an error is a round dot, a
+   warning a triangle, so the shape tells them apart as well as the colour. */
+.sev-dot {
+	flex: none;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--err);
+}
+.sev-dot.warning {
+	width: 9px;
+	height: 8px;
+	border-radius: 0;
+	background: var(--warn-text);
+	clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+.sev-dot.hint {
+	background: var(--muted);
 }

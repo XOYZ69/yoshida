@@ -413,15 +413,15 @@ $effect(() => {
     color: var(--muted);
   }
   .chip.done {
-    background: light-dark(#e3f1e6, #1f3a26);
+    background: color-mix(in srgb, var(--ok) 14%, var(--bg));
     color: var(--ok);
   }
   .chip.missing {
-    background: light-dark(#fbefd2, #3a2f12);
+    background: color-mix(in srgb, var(--warn) 18%, var(--bg));
     color: var(--warn-text);
   }
   .chip.bad {
-    background: light-dark(#f8e0dc, #3d1f1b);
+    background: color-mix(in srgb, var(--err) 14%, var(--bg));
     color: var(--err);
   }
 </style>

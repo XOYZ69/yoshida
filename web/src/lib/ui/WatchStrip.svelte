@@ -192,10 +192,18 @@ function boxOf(t: Thumb | undefined) {
 		font-size: 10px;
 		line-height: 14px;
 		text-align: center;
-		color: var(--on-status);
+		color: var(--on-warn);
 		background: var(--warn);
 	}
+	.badge::before {
+		content: "▲ ";
+		font-size: 8px;
+	}
+	.badge.err::before {
+		content: "● ";
+	}
 	.badge.err {
+		color: var(--on-status);
 		background: var(--err);
 	}
 	.watch-pin {

@@ -1,5 +1,5 @@
 <script lang="ts">
-// The "User" tab: settings of the person, kept in this browser.
+// The "User" tab: settings of the person, kept on this computer.
 import { resetLayout } from "../state/layout.svelte";
 import type { Reviewer } from "../state/reviewer.svelte";
 import { layerTags } from "../tags";
@@ -60,21 +60,21 @@ const swatch = (token: string) =>
 
 <Category id="appearance" title="Appearance">
   {@render choice('Theme', 'theme', THEMES, prefs.theme, (v) => (prefs.theme = v as ThemePref))}
-  {@render choice('Saturation', 'saturation', SATURATIONS, prefs.get('saturation'), (v) => prefs.set('saturation', v as (typeof SATURATIONS)[number]['id']))}
-  <p class="help">Of the accent, layer, file and code colours. Error, warning and review colours stay as they are.</p>
   <div class="f top">
-    <span class="l" id="palette-label">Layer colours</span>
+    <span class="l" id="palette-label">Colours</span>
     <div class="pals" role="radiogroup" aria-labelledby="palette-label">
       {#each PALETTES as p (p.id)}
         <label class="pal" title={p.note}>
           <input type="radio" name="setting-palette" value={p.id} checked={prefs.get('palette') === p.id} onchange={() => prefs.set('palette', p.id)} data-testid="setting-palette-{p.id}" />
           <span class="pn">{p.label}</span>
-          <span class="sws" data-palette={p.id} aria-hidden="true">{#each layerTags as t}<i style:background={swatch(`tag-${t}`)}></i>{/each}<i class="cmp" style:background={swatch('component')}></i></span>
+          <span class="sws" data-palette={p.id} aria-hidden="true"><b style:color="var(--err)">✗</b><b style:color="var(--warn-text)">▲</b><b style:color="var(--ok)">✓</b>{#each layerTags as t}<i style:background={swatch(`tag-${t}`)}></i>{/each}</span>
         </label>
       {/each}
     </div>
   </div>
-  <p class="help">The colour tags of layers and groups, and components (the last one). Only how they look here: the design keeps the tag.</p>
+  <p class="help">Errors, warnings, approvals, layer tags, files and code in the whole editor, not your cards.</p>
+  {@render choice('Saturation', 'saturation', SATURATIONS, prefs.get('saturation'), (v) => prefs.set('saturation', v as (typeof SATURATIONS)[number]['id']))}
+  <p class="help">Of the accent, layer, file and code colours. Errors, warnings and approvals keep theirs. Full tells them apart best.</p>
 </Category>
 
 <Category id="setlists" title="Set lists">
@@ -218,18 +218,22 @@ const swatch = (token: string) =>
     margin: 0;
   }
   .pn {
-    width: 158px;
+    width: 112px;
   }
   .sws {
     display: inline-flex;
+    align-items: center;
     gap: 2px;
+  }
+  .sws b {
+    width: 14px;
+    font-size: 13px;
+    line-height: 14px;
+    text-align: center;
   }
   .sws i {
     width: 14px;
     height: 14px;
     border-radius: 3px;
-  }
-  .sws .cmp {
-    margin-left: 4px;
   }
 </style>

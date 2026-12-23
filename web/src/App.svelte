@@ -7,7 +7,7 @@
 	import { pictureSize } from "./lib/builder/picture";
 	import ParamsPanel from "./lib/builder/ParamsPanel.svelte";
 	import Stage, { type Sprite } from "./lib/builder/Stage.svelte";
-	import { hostWord, isDesktop, rendererWord } from "./lib/desktop.ts";
+	import { hostWord, isDesktop, keptWhere, rendererWord } from "./lib/desktop.ts";
 	import CardForm from "./lib/CardForm.svelte";
 	import TelemetryNotice from "./lib/telemetry/TelemetryNotice.svelte";
 	import TelemetryWindow from "./lib/telemetry/TelemetryWindow.svelte";
@@ -1570,7 +1570,7 @@
 				danger: true,
 				action: () => forgetProject(current),
 			});
-		items.push({ separator: true }, { heading: `Saved in ${hostWord()}` });
+		items.push({ separator: true }, { heading: `Saved ${keptWhere()}` });
 		if (!autosave.projects.length)
 			items.push({
 				label: "Nothing yet: changes are saved here automatically",
@@ -2195,7 +2195,7 @@
 			if (!why) return true;
 			return confirmAction({
 				title: `Reload from '${sync.link?.name ?? "the folder"}' without a snapshot?`,
-				message: `No snapshot of the project could be kept: ${why}. Reloading replaces the project's files in ${hostWord()} with the folder's, and Undo does not take a reload back. Export the project as a .yoshida file first to keep its current state.`,
+				message: `No snapshot of the project could be kept: ${why}. Reloading replaces the project's files ${keptWhere()} with the folder's, and Undo does not take a reload back. Export the project as a .yoshida file first to keep its current state.`,
 				confirm: "Reload anyway",
 				danger: true,
 			});
@@ -4928,7 +4928,7 @@
 			>
 		</div>
 		<p class="muted small">
-			Values to see the component with. They are kept in this browser, not in
+			Values to see the component with. They are kept {keptWhere()}, not in
 			the project; an empty field uses the param's default.
 		</p>
 		<div class="preview-size">
@@ -5222,8 +5222,8 @@
 			<span
 				class="saved {autosave.state}"
 				title={sync.link
-					? `Linked to the folder '${sync.link.name}': changes are written to the files in it. The browser does not reveal where that folder is (a network drive works too), so check the folder itself. A copy is also kept in ${hostWord()}. Nothing is sent to a server.`
-					: `Projects are saved in ${hostWord()} only; their content is never sent to a server. Use Export project file in the project menu to keep a copy elsewhere.`}
+					? `Linked to the folder '${sync.link.name}': changes are written to the files in it. ${isDesktop() ? `The folder is ${(sync.link.ref as { root?: string }).root ?? "on disk"}.` : "The browser does not reveal where that folder is (a network drive works too), so check the folder itself."} A copy is also kept ${keptWhere()}. Saving sends nothing to a server.`
+					: `Projects are saved ${keptWhere()} only; saving sends nothing to a server. Use Export project file in the project menu to keep a copy elsewhere.`}
 			>
 				{#if autosave.state === "saved"}<Icon name="check" />{:else if autosave.state === "unsaved"}<span class="dot" aria-hidden="true"></span>{:else if autosave.state === "error"}<Icon name="alert" />{/if}
 				<span class="text"
@@ -5239,7 +5239,7 @@
 						>{autosave.state === "saved"
 							? sync.link
 								? ` to folder ${sync.link.name}`
-								: ` in ${hostWord()}`
+								: ` ${keptWhere()}`
 							: ["saving", "unsaved", "error"].includes(autosave.state)
 								? ""
 								: " (saved once you change it)"}</span
@@ -6349,7 +6349,7 @@
 		text-overflow: ellipsis;
 	}
 	.folder-chip.warn {
-		color: var(--warn);
+		color: var(--warn-text);
 	}
 	.folder-toast {
 		position: fixed;
@@ -6405,7 +6405,7 @@
 		flex: none;
 	}
 	.saved.unsaved {
-		color: var(--warn);
+		color: var(--warn-text);
 	}
 	.saved.error {
 		color: var(--err);
@@ -6419,8 +6419,8 @@
 		margin-left: -4px;
 		padding: 1px 5px;
 		border-radius: 4px;
-		background: #d92d20;
-		color: #fff;
+		background: var(--err);
+		color: var(--on-status);
 		font-size: 10px;
 		font-weight: 700;
 		letter-spacing: 0.06em;
@@ -6791,10 +6791,18 @@
 		font-size: 10px;
 		line-height: 14px;
 		text-align: center;
-		color: var(--on-status);
+		color: var(--on-warn);
 		background: var(--warn);
 	}
+	.watch-count::before {
+		content: "▲ ";
+		font-size: 8px;
+	}
+	.watch-count.failing::before {
+		content: "● ";
+	}
 	.watch-count.failing {
+		color: var(--on-status);
 		background: var(--err);
 	}
 	.status-text {

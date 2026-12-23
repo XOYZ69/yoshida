@@ -12,7 +12,7 @@ let closeBtn: HTMLButtonElement | undefined = $state();
 const t = $derived(progress.task);
 /** Shown until the user closes it: a failure, or a finished task with a summary. */
 const waiting = $derived(
-	t?.state === 'error' || (t?.state === 'done' && t.summary !== ''),
+	t?.state === "error" || (t?.state === "done" && t.summary !== ""),
 );
 
 $effect(() => {
@@ -124,7 +124,7 @@ function close() {
           <summary>Activity ({t.log.length})</summary>
           <ol bind:this={logEl}>
             {#each t.log as l}
-              <li class:error={l.kind === 'error'}><span class="at">{stamp(l.at)}</span>{l.text}</li>
+              <li class:error={l.kind === 'error'}><span class="at">{stamp(l.at)}</span>{l.kind === 'error' ? '✗ ' : ''}{l.text}</li>
             {/each}
           </ol>
         </details>

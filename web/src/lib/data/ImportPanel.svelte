@@ -959,6 +959,7 @@ const columnsW = new Panel("data.import", {
   }
   .chg {
     background: color-mix(in srgb, var(--accent) 14%, var(--bg));
+    font-weight: 600;
   }
   .kept {
     color: var(--muted);
@@ -967,6 +968,15 @@ const columnsW = new Panel("data.import", {
   .bad {
     background: color-mix(in srgb, var(--err) 14%, var(--bg)) !important;
     color: var(--err) !important;
+  }
+  .bad::before,
+  .warn::before {
+    content: '●';
+    margin-right: 4px;
+    font-size: 8px;
+  }
+  .warn::before {
+    content: '▲';
   }
   .warn {
     background: color-mix(in srgb, var(--warn) 16%, var(--bg));

@@ -2204,7 +2204,7 @@ const folds = new Folds("inspector");
     opacity: 0.4;
   }
   .sub.bad {
-    color: var(--danger, #c0392b);
+    color: var(--err);
   }
   .sub .hint {
     opacity: 0.75;

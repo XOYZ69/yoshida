@@ -388,7 +388,7 @@ const groupIds = $derived.by(() => {
           <span class="rule"></span>
           <span class="dlabel">{typeof r.l.label === 'string' && r.l.label ? r.l.label : r.id}</span>
           <span class="rule"></span>
-          {#if problems.get(r.id)}<span class="dot {problems.get(r.id)}" title="Has problems"></span>{/if}
+          {#if problems.get(r.id)}<span class="sev-dot {problems.get(r.id)}" role="img" aria-label="Has {problems.get(r.id)}s" title="Has {problems.get(r.id)}s"></span>{/if}
         </button>
         <span class="tools">
           <button
@@ -413,7 +413,7 @@ const groupIds = $derived.by(() => {
           {#if r.l.repeat}<span class="badge" title="Repeated"><Icon name="repeat" /></span>{/if}
           {#if r.l.extends}<span class="badge" title="Extends {r.l.extends}"><Icon name="extends" />{r.l.extends}</span>{/if}
           {#if Array.isArray(r.l.effects) && r.l.effects.length}<span class="badge" title="Effects"><Icon name="effects" /></span>{/if}
-          {#if problems.get(r.id)}<span class="dot {problems.get(r.id)}" title="Has problems"></span>{/if}
+          {#if problems.get(r.id)}<span class="sev-dot {problems.get(r.id)}" role="img" aria-label="Has {problems.get(r.id)}s" title="Has {problems.get(r.id)}s"></span>{/if}
         </button>
         <span class="tools">
           <button
@@ -591,18 +591,6 @@ const groupIds = $derived.by(() => {
     font-size: 10px;
     color: var(--accent);
     white-space: nowrap;
-  }
-  .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    flex: none;
-  }
-  .dot.error {
-    background: var(--err);
-  }
-  .dot.warning {
-    background: var(--warn);
   }
   /* The row tools float over the end of the name instead of reserving
      width, so names are only cut while the tools are showing. */

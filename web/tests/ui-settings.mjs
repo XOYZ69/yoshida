@@ -255,8 +255,30 @@ ok("Esc closes the dialog, not the settings", await win.isVisible());
 
 const red = await css("--tag-red");
 const accent = await css("--accent");
-await id("setting-palette-okabe-ito").check();
-ok("a palette changes the tags", (await css("--tag-red")) !== red);
+const themed = async () => {
+	const out = [];
+	for (const t of ["err", "warn-text", "ok", "file-cards", "syn-string"])
+		out.push(await css(`--${t}`));
+	return out;
+};
+const before = await themed();
+await id("setting-palette-red-green").check();
+ok("a colour theme changes the tags", (await css("--tag-red")) !== red);
+ok(
+	"and errors, warnings, approvals, files and code",
+	JSON.stringify(await themed()) !== JSON.stringify(before) &&
+		(await themed()).every((v, i) => v !== before[i]),
+);
+ok(
+	"the swatches of a theme are evenly spaced",
+	await win.evaluate((w) =>
+		[...w.querySelectorAll(".sws")].every((row) => {
+			const at = [...row.children].map((c) => c.getBoundingClientRect());
+			const gaps = at.slice(1).map((r, i) => r.left - at[i].right);
+			return at.length === 12 && Math.max(...gaps) - Math.min(...gaps) < 0.1;
+		}),
+	),
+);
 ok("and not the accent", (await css("--accent")) === accent);
 const chroma = () =>
 	p.evaluate(() => {
@@ -283,7 +305,7 @@ ok(
 const saved = await stored("yoshida.settings");
 ok(
 	"the settings are kept",
-	saved.palette === "okabe-ito" &&
+	saved.palette === "red-green" &&
 		saved.saturation === "low" &&
 		saved.quickExport.length === 0,
 	JSON.stringify(saved),
@@ -296,7 +318,7 @@ await q.waitForSelector(".project-btn");
 ok(
 	"they apply after a load",
 	(await q.evaluate(() => document.documentElement.dataset.palette)) ===
-		"okabe-ito" && (await q.locator(".exports .btn-group").count()) === 0,
+		"red-green" && (await q.locator(".exports .btn-group").count()) === 0,
 );
 await id("setting-palette-standard").check();
 for (const x of ["png", "zip", "pdf", "more"])
@@ -311,6 +333,81 @@ ok(
 );
 await q.close();
 ok("full saturation is the plain colour", (await css("--accent")) === accent);
+
+// ------------------------------------------------------------ where it is kept
+
+const where = () => win.locator(".where").innerText();
+ok(
+	"on the web the settings are kept in this browser",
+	(await where()) === "Kept in this browser, for every project",
+);
+{
+	const app = await b.newContext({ viewport: { width: 1366, height: 768 } });
+	await app.addInitScript(() => {
+		window.__TAURI_INTERNALS__ = { invoke: async () => null };
+		// An older version's palette, which coloured the layer tags only.
+		localStorage.setItem("yoshida.settings", '{"palette":"okabe-ito"}');
+	});
+	const a = await app.newPage();
+	a.on("pageerror", (e) => errors.push(e.message));
+	await a.goto(base);
+	await a.waitForFunction(
+		() =>
+			/rendered in/.test(document.querySelector(".status")?.textContent ?? ""),
+		null,
+		{ timeout: 30000 },
+	);
+	await a.keyboard.press("Control+,");
+	const w = a.locator("[data-testid=settings-window]");
+	ok(
+		"in the desktop app they are kept on this computer",
+		(await w.locator(".where").innerText()) ===
+			"Kept on this computer, for every project",
+	);
+	ok(
+		"an older palette choice carries over",
+		await w.locator("[data-testid=setting-palette-red-green]").isChecked(),
+	);
+	/** The page's words, tooltips and labels that name a browser. */
+	const named = () =>
+		a.evaluate(() => {
+			const out = [];
+			for (const e of document.querySelectorAll("body *")) {
+				for (const k of ["title", "aria-label", "placeholder", "data-tip"])
+					if (/browser/i.test(e.getAttribute(k) ?? ""))
+						out.push(e.getAttribute(k));
+				for (const n of e.childNodes)
+					if (n.nodeType === 3 && /browser/i.test(n.data)) out.push(n.data);
+			}
+			return out;
+		});
+	const found = await named();
+	await w.locator("[data-testid=settings-tab-project]").click();
+	found.push(...(await named()));
+	await a.keyboard.press("Escape");
+	await a.click(".project-btn");
+	found.push(...(await named()));
+	await a.keyboard.press("Escape");
+	await a.click("[data-testid=privacy-button]");
+	found.push(...(await named()));
+	await a.keyboard.press("Escape");
+	for (const s of ["project", "data", "translate", "review", "design"]) {
+		await a.click(`[data-stage=${s}]`);
+		await a.waitForTimeout(300);
+		found.push(...(await named()));
+	}
+	for (const s of ["overview", "stats", "settings", "backup"]) {
+		await a.click("[data-stage=project]");
+		const tab = a.locator(`[data-testid=project-section-${s}]`);
+		if (await tab.count()) {
+			await tab.click();
+			await a.waitForTimeout(200);
+			found.push(...(await named()));
+		}
+	}
+	ok("the desktop app names no browser", !found.length, found.join(" | "));
+	await app.close();
+}
 
 // ------------------------------------------------------------ the window itself
 
