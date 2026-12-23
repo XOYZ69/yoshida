@@ -8,7 +8,13 @@ import type { Files } from "../project";
 import type { Project } from "../state/project.svelte";
 
 /** Which texts the table shows. */
-export type StatusFilter = "all" | "missing" | "todo" | "done" | "problems" | "unused";
+export type StatusFilter =
+	| "all"
+	| "missing"
+	| "todo"
+	| "done"
+	| "problems"
+	| "unused";
 
 /** Problems a language brings to a set's cards: by card id, those the source does not have. */
 export type FitCheck = { files: Files; byCard: Map<string, Diagnostic[]> };
@@ -16,17 +22,28 @@ export type FitCheck = { files: Files; byCard: Map<string, Diagnostic[]> };
 /** Fit problems: text that does not fit (3203) or is longer than max_length (2002). */
 export const FIT_CODES = new Set([3203, 2002]);
 
-const diagKey = (d: Diagnostic) => [d.code, d.file, d.path, d.card ?? "", d.message].join("\u0000");
+const diagKey = (d: Diagnostic) =>
+	[d.code, d.file, d.path, d.card ?? "", d.message].join("\u0000");
 
 /** The problems of `lang` that the source does not have, by card id. */
-export function newProblems(inLang: Diagnostic[], inSource: Diagnostic[]): Map<string, Diagnostic[]> {
+export function newProblems(
+	inLang: Diagnostic[],
+	inSource: Diagnostic[],
+): Map<string, Diagnostic[]> {
 	// The message names the text, which differs between languages: compare without it.
-	const k = (d: Diagnostic) => [d.code, d.file, d.path, d.card ?? ""].join("\u0000");
+	const k = (d: Diagnostic) =>
+		[d.code, d.file, d.path, d.card ?? ""].join("\u0000");
 	const before = new Set(inSource.map(k));
 	const out = new Map<string, Diagnostic[]>();
 	const seen = new Set<string>();
 	for (const d of inLang) {
-		if (d.severity === "hint" || d.file.startsWith("lang/") || before.has(k(d)) || !d.card) continue;
+		if (
+			d.severity === "hint" ||
+			d.file.startsWith("lang/") ||
+			before.has(k(d)) ||
+			!d.card
+		)
+			continue;
 		const key = diagKey(d);
 		if (seen.has(key)) continue;
 		seen.add(key);
@@ -119,10 +136,18 @@ export class TranslateUi {
 	}
 
 	/** What the preview found for single cards, by `lang\0set\0card`. */
-	cards = $state.raw(new Map<string, { files: Files; problems: Diagnostic[] }>());
+	cards = $state.raw(
+		new Map<string, { files: Files; problems: Diagnostic[] }>(),
+	);
 
 	/** Keeps what the preview found for one card. */
-	keepCard(lang: string, set: string, card: string, files: Files, problems: Diagnostic[]) {
+	keepCard(
+		lang: string,
+		set: string,
+		card: string,
+		files: Files,
+		problems: Diagnostic[],
+	) {
 		if (files !== this.#project.files) return;
 		const next = new Map(this.cards);
 		// Only the cards of the files as they are now.

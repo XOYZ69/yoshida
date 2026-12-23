@@ -2,7 +2,14 @@
 // status in the shown language and its problems, and the filters over them.
 import type { Diagnostic, Param, StringEntry } from "../engine";
 import type { StatusFilter } from "./state.svelte";
-import { entryKey, entryPointer, holes, type StringStatus, statusOf, textLength } from "./strings.ts";
+import {
+	entryKey,
+	entryPointer,
+	holes,
+	type StringStatus,
+	statusOf,
+	textLength,
+} from "./strings.ts";
 
 export type Row = {
 	key: string;
@@ -25,14 +32,21 @@ export type ProblemSources = {
 };
 
 /** max_length of the param a card text is the value of; null for design texts and list fields. */
-export function maxLength(e: StringEntry, params: Map<string, Param[]>): number | null {
+export function maxLength(
+	e: StringEntry,
+	params: Map<string, Param[]>,
+): number | null {
 	if (e.kind !== "card" || e.key.includes(".")) return null;
 	const p = params.get(e.set)?.find((x) => x.name === e.key);
 	return typeof p?.max_length === "number" ? p.max_length : null;
 }
 
 /** The rows of `entries`, with what differs from `edits` (strings written but not yet read back) applied. */
-export function makeRows(entries: StringEntry[], src: ProblemSources, edits: Map<string, string | null> = new Map()): Row[] {
+export function makeRows(
+	entries: StringEntry[],
+	src: ProblemSources,
+	edits: Map<string, string | null> = new Map(),
+): Row[] {
 	const byPtr = new Map<string, string[]>();
 	for (const d of src.diagnostics) {
 		if (d.code === 1123 || d.severity === "hint") continue;
@@ -42,13 +56,20 @@ export function makeRows(entries: StringEntry[], src: ProblemSources, edits: Map
 	}
 	return entries.map((raw) => {
 		const key = entryKey(raw);
-		const entry = edits.has(key) ? { ...raw, text: edits.get(key) ?? null } : raw;
+		const entry = edits.has(key)
+			? { ...raw, text: edits.get(key) ?? null }
+			: raw;
 		const problems = [...(byPtr.get(entryPointer(entry)) ?? [])];
 		const max = maxLength(entry, src.params);
 		if (entry.text !== null) {
 			if (max !== null && textLength(entry.text) > max)
-				problems.push(`${textLength(entry.text)} characters, more than max_length ${max}`);
-			if (entry.kind === "design" && holes(entry.text).join() !== holes(entry.source).join())
+				problems.push(
+					`${textLength(entry.text)} characters, more than max_length ${max}`,
+				);
+			if (
+				entry.kind === "design" &&
+				holes(entry.text).join() !== holes(entry.source).join()
+			)
 				problems.push("Its {…} differ from the source text's");
 			if (entry.kind === "card" && entry.card !== null) {
 				const fit = src.fit(entry.set, entry.card);
@@ -91,7 +112,8 @@ export function queryMatches(query: string, r: Row): boolean {
 	const words = query.toLowerCase().split(/\s+/).filter(Boolean);
 	if (!words.length) return true;
 	const e = r.entry;
-	const hay = `${e.source}\n${e.text ?? ""}\n${e.file}\n${e.card ?? ""}\n${e.key}`.toLowerCase();
+	const hay =
+		`${e.source}\n${e.text ?? ""}\n${e.file}\n${e.card ?? ""}\n${e.key}`.toLowerCase();
 	return words.every((w) => hay.includes(w));
 }
 
@@ -107,7 +129,10 @@ export function filterRows(rows: Row[], f: Filter): Row[] {
 }
 
 /** How many rows each status filter would show with the other filters as they are. */
-export function statusCounts(rows: Row[], f: Filter): Record<Exclude<StatusFilter, "unused">, number> {
+export function statusCounts(
+	rows: Row[],
+	f: Filter,
+): Record<Exclude<StatusFilter, "unused">, number> {
 	const base = rows.filter(
 		(r) =>
 			(f.designs || r.entry.kind !== "design") &&
@@ -116,7 +141,13 @@ export function statusCounts(rows: Row[], f: Filter): Record<Exclude<StatusFilte
 			queryMatches(f.query, r),
 	);
 	const n = (s: StatusFilter) => base.filter((r) => statusMatches(s, r)).length;
-	return { all: base.length, missing: n("missing"), todo: n("todo"), done: n("done"), problems: n("problems") };
+	return {
+		all: base.length,
+		missing: n("missing"),
+		todo: n("todo"),
+		done: n("done"),
+		problems: n("problems"),
+	};
 }
 
 /** Texts that need a string, and how many have one: the progress of a language. */
@@ -132,7 +163,11 @@ export function progress(rows: Row[]): { done: number; total: number } {
 }
 
 /** The row after `from` (or before, with `dir` -1) that is missing a string; null when there is none. */
-export function nextMissing(rows: Row[], from: number, dir: 1 | -1 = 1): number | null {
+export function nextMissing(
+	rows: Row[],
+	from: number,
+	dir: 1 | -1 = 1,
+): number | null {
 	const n = rows.length;
 	for (let k = 1; k <= n; k++) {
 		const i = (((from + dir * k) % n) + n) % n;

@@ -11,7 +11,10 @@ const b = await chromium.launch();
 const ctx = await b.newContext({ viewport: { width: 1500, height: 950 } });
 await ctx.addInitScript(() => {
 	if (!localStorage.getItem("yoshida.telemetry"))
-		localStorage.setItem("yoshida.telemetry", JSON.stringify({ level: "off", notice: 1 }));
+		localStorage.setItem(
+			"yoshida.telemetry",
+			JSON.stringify({ level: "off", notice: 1 }),
+		);
 });
 const p = await ctx.newPage();
 const errors = [];
@@ -22,9 +25,14 @@ const ok = (name, cond, extra = "") => {
 	console.log(`${cond ? "PASS" : "FAIL"} ${name} ${extra}`);
 };
 const rendered = () =>
-	p.waitForFunction(() => /rendered in/.test(document.querySelector(".status")?.textContent ?? ""), null, {
-		timeout: 30000,
-	});
+	p.waitForFunction(
+		() =>
+			/rendered in/.test(document.querySelector(".status")?.textContent ?? ""),
+		null,
+		{
+			timeout: 30000,
+		},
+	);
 /** The selected layer as written in the design (from the JSON view's source of truth: the editor's files). */
 const layer = () =>
 	p.evaluate(async () => {
@@ -34,7 +42,8 @@ const layer = () =>
 			r.onerror = () => rej(r.error);
 		});
 		const tx = db.transaction(["meta", "files"], "readonly");
-		const get = (req) => new Promise((r) => (req.onsuccess = () => r(req.result)));
+		const get = (req) =>
+			new Promise((r) => (req.onsuccess = () => r(req.result)));
 		const metas = await get(tx.objectStore("meta").getAll());
 		if (!metas.length) return null;
 		metas.sort((a, b) => b.updated - a.updated);
@@ -71,10 +80,15 @@ let l = await eventually(async () => {
 });
 ok(
 	"a part of the picture has all four sides",
-	l && ["x", "y", "w", "h"].every((k) => typeof l.source[k] === "number") && l.source.x === 0,
+	l &&
+		["x", "y", "w", "h"].every((k) => typeof l.source[k] === "number") &&
+		l.source.x === 0,
 	JSON.stringify(l?.source),
 );
-ok("the inspector shows them", (await insp('[aria-label="source.w"], :text("source.w")').count()) > 0);
+ok(
+	"the inspector shows them",
+	(await insp('[aria-label="source.w"], :text("source.w")').count()) > 0,
+);
 
 await insp("[data-testid=image-source-remove]").click();
 l = await eventually(async () => {
@@ -82,7 +96,10 @@ l = await eventually(async () => {
 	return x && !x.source ? x : null;
 });
 ok("Whole picture removes it", !!l && !l.source);
-ok("and offers it again", await insp("[data-testid=image-source-add]").isVisible());
+ok(
+	"and offers it again",
+	await insp("[data-testid=image-source-add]").isVisible(),
+);
 ok("flip is in the inspector", (await insp(':text("flip")').count()) > 0);
 ok("no page errors", errors.length === 0, errors.join("\n"));
 await b.close();

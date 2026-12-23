@@ -32,19 +32,24 @@ export type StringStatus =
 	/** No letters (numbers, symbols, only `{…}`): needs no string. */
 	| "free";
 
-export function statusOf(e: Pick<StringEntry, "text" | "source" | "needed">): StringStatus {
+export function statusOf(
+	e: Pick<StringEntry, "text" | "source" | "needed">,
+): StringStatus {
 	if (e.text === null) return e.needed ? "missing" : "free";
 	return e.text === e.source ? "same" : "done";
 }
 
 /** One key per text of the project: the place of its string in the strings file. */
-export const entryKey = (e: Pick<StringEntry, "kind" | "file" | "card" | "key">) =>
-	`${e.kind}\u0000${e.file}\u0000${e.card ?? ""}\u0000${e.key}`;
+export const entryKey = (
+	e: Pick<StringEntry, "kind" | "file" | "card" | "key">,
+) => `${e.kind}\u0000${e.file}\u0000${e.card ?? ""}\u0000${e.key}`;
 
 const esc = (s: string) => s.replace(/~/g, "~0").replace(/\//g, "~1");
 
 /** The JSON pointer of a text's string in the strings file, as the core reports problems there. */
-export function entryPointer(e: Pick<StringEntry, "kind" | "file" | "card" | "key">): string {
+export function entryPointer(
+	e: Pick<StringEntry, "kind" | "file" | "card" | "key">,
+): string {
 	return e.kind === "card"
 		? `/cards/${esc(e.file)}/${esc(e.card ?? "")}/${esc(e.key)}`
 		: `/designs/${esc(e.file)}/${esc(e.key)}`;
@@ -60,18 +65,27 @@ export function pointerKeys(ptr: string): string[] {
 
 /** The `{…}` holes of a template, sorted: a design string should keep the source's. */
 export function holes(text: string): string[] {
-	return [...text.matchAll(/\{[^{}]*\}/g)].map((m) => m[0].replace(/\s+/g, "")).sort();
+	return [...text.matchAll(/\{[^{}]*\}/g)]
+		.map((m) => m[0].replace(/\s+/g, ""))
+		.sort();
 }
 
 /** Characters as a reader counts them (code points, not UTF-16 units), like the core's max_length. */
 export const textLength = (s: string) => [...s].length;
 
 type JsonObject = { [key: string]: unknown };
-const isObj = (v: unknown): v is JsonObject => !!v && typeof v === "object" && !Array.isArray(v);
+const isObj = (v: unknown): v is JsonObject =>
+	!!v && typeof v === "object" && !Array.isArray(v);
 /** Sets a key as the object's own, also `__proto__`. */
 const put = (o: JsonObject, k: string, v: unknown) =>
-	Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true });
-const own = (o: JsonObject, k: string) => (Object.hasOwn(o, k) ? o[k] : undefined);
+	Object.defineProperty(o, k, {
+		value: v,
+		writable: true,
+		enumerable: true,
+		configurable: true,
+	});
+const own = (o: JsonObject, k: string) =>
+	Object.hasOwn(o, k) ? o[k] : undefined;
 
 export type StringsRead = {
 	/** The parsed file; null when there is none or it cannot be edited. */
@@ -82,22 +96,44 @@ export type StringsRead = {
 };
 
 /** Reads a strings file for editing: refused when the core cannot read it or a rewrite would change it. */
-export function readStrings(code: string, bytes: Uint8Array | undefined): StringsRead {
+export function readStrings(
+	code: string,
+	bytes: Uint8Array | undefined,
+): StringsRead {
 	const path = stringsPath(code);
 	if (!bytes) return { doc: null, error: "", exists: false };
-	if (!isUtf8(bytes)) return { doc: null, error: `${path} is not UTF-8 text.`, exists: true };
+	if (!isUtf8(bytes))
+		return { doc: null, error: `${path} is not UTF-8 text.`, exists: true };
 	const text = new TextDecoder().decode(bytes);
 	const j = jsonProblem(text);
-	if (j) return { doc: null, error: `${path} is not JSON the core reads (${j}).`, exists: true };
+	if (j)
+		return {
+			doc: null,
+			error: `${path} is not JSON the core reads (${j}).`,
+			exists: true,
+		};
 	const trouble = rewriteTrouble(text);
-	if (trouble) return { doc: null, error: `${path} cannot be rewritten as it is: ${trouble}.`, exists: true };
+	if (trouble)
+		return {
+			doc: null,
+			error: `${path} cannot be rewritten as it is: ${trouble}.`,
+			exists: true,
+		};
 	const p = fileProblem(path, text);
-	if (p) return { doc: null, error: `${path} is not a strings file the core reads: ${p}.`, exists: true };
+	if (p)
+		return {
+			doc: null,
+			error: `${path} is not a strings file the core reads: ${p}.`,
+			exists: true,
+		};
 	return { doc: JSON.parse(text), error: "", exists: true };
 }
 
 /** One change of a string: the text, or null to remove the string (the source text is drawn again). */
-export type StringChange = { entry: Pick<StringEntry, "kind" | "file" | "card" | "key" | "text">; text: string | null };
+export type StringChange = {
+	entry: Pick<StringEntry, "kind" | "file" | "card" | "key" | "text">;
+	text: string | null;
+};
 
 /** `steps.0.name` → ["steps", "0", "name"] when it is a list item field by index. */
 const itemKey = (key: string) => {
@@ -116,7 +152,14 @@ function keyIn(place: JsonObject, e: StringChange["entry"]): string {
 	if (ik && e.text !== null)
 		for (const k of Object.keys(place)) {
 			const m = /^([^.]+)\.(.+)\.([^.]+)$/.exec(k);
-			if (m && m[1] === ik.param && m[3] === ik.field && !/^\d+$/.test(m[2]) && place[k] === e.text) return k;
+			if (
+				m &&
+				m[1] === ik.param &&
+				m[3] === ik.field &&
+				!/^\d+$/.test(m[2]) &&
+				place[k] === e.text
+			)
+				return k;
 		}
 	return e.key;
 }
@@ -127,7 +170,11 @@ function keyIn(place: JsonObject, e: StringChange["entry"]): string {
  * everything else stays. Throws when the file cannot be edited, or when the
  * result would be a file the core cannot read.
  */
-export function withStrings(code: string, bytes: Uint8Array | undefined, changes: StringChange[]): string {
+export function withStrings(
+	code: string,
+	bytes: Uint8Array | undefined,
+	changes: StringChange[],
+): string {
 	const r = readStrings(code, bytes);
 	if (r.error) throw new Error(r.error);
 	const doc: JsonObject = r.doc ?? { format: 1, lang: code };
@@ -161,7 +208,8 @@ export function withStrings(code: string, bytes: Uint8Array | undefined, changes
 		if (text === null) delete place[k];
 		else put(place, k, text);
 		// Nothing left for a card or a file: it goes too.
-		if (e.kind === "card" && !Object.keys(place).length) delete (fileObj as JsonObject)[e.card ?? ""];
+		if (e.kind === "card" && !Object.keys(place).length)
+			delete (fileObj as JsonObject)[e.card ?? ""];
 		if (!Object.keys(fileObj as JsonObject).length) delete t[e.file];
 	}
 	const next = formatJson(doc);
@@ -171,7 +219,11 @@ export function withStrings(code: string, bytes: Uint8Array | undefined, changes
 }
 
 /** The strings file's text without the string at `pointer` (a string that matches no text). */
-export function withoutPointer(code: string, bytes: Uint8Array | undefined, pointer: string): string {
+export function withoutPointer(
+	code: string,
+	bytes: Uint8Array | undefined,
+	pointer: string,
+): string {
 	const r = readStrings(code, bytes);
 	if (r.error) throw new Error(r.error);
 	if (!r.doc) throw new Error(`${stringsPath(code)} does not exist.`);
@@ -183,7 +235,8 @@ export function withoutPointer(code: string, bytes: Uint8Array | undefined, poin
 		chain.push(next);
 	}
 	const last = keys[keys.length - 1];
-	if (!Object.hasOwn(chain[chain.length - 1], last)) throw new Error(`nothing at ${pointer}`);
+	if (!Object.hasOwn(chain[chain.length - 1], last))
+		throw new Error(`nothing at ${pointer}`);
 	delete chain[chain.length - 1][last];
 	// Objects left empty below `cards` and `designs` go.
 	for (let i = chain.length - 1; i >= 2; i--)
@@ -197,19 +250,25 @@ export function withoutPointer(code: string, bytes: Uint8Array | undefined, poin
 // ------------------------------------------------------------- languages
 
 /** The project's languages as written in yoshida.json; null without (or when not an object). */
-export function languagesOf(doc: JsonObject | null): { source: string; targets: string[] } | null {
+export function languagesOf(
+	doc: JsonObject | null,
+): { source: string; targets: string[] } | null {
 	const l = doc ? own(doc, "languages") : undefined;
 	if (!isObj(l)) return null;
 	const source = typeof l.source === "string" ? l.source : "";
-	const targets = Array.isArray(l.targets) ? l.targets.filter((t): t is string => typeof t === "string") : [];
+	const targets = Array.isArray(l.targets)
+		? l.targets.filter((t): t is string => typeof t === "string")
+		: [];
 	return { source, targets };
 }
 
 /** Why a code cannot be added as a language: not valid, or already one of the project's. "" when it can. */
 export function codeProblem(code: string, taken: string[]): string {
 	if (!code) return "Type a language code, like en or pt-BR.";
-	if (!validCode(code)) return `'${code}' is not a language code: 2 or 3 lowercase letters, then parts after '-' (en, fil, pt-BR).`;
-	if (taken.includes(code)) return `'${code}' is already a language of the project.`;
+	if (!validCode(code))
+		return `'${code}' is not a language code: 2 or 3 lowercase letters, then parts after '-' (en, fil, pt-BR).`;
+	if (taken.includes(code))
+		return `'${code}' is already a language of the project.`;
 	return "";
 }
 
@@ -217,7 +276,8 @@ export function codeProblem(code: string, taken: string[]): string {
 
 export type Delimiter = "," | "\t";
 
-const cell = (s: string, d: Delimiter) => (/["\r\n]/.test(s) || s.includes(d) ? `"${s.replace(/"/g, '""')}"` : s);
+const cell = (s: string, d: Delimiter) =>
+	/["\r\n]/.test(s) || s.includes(d) ? `"${s.replace(/"/g, '""')}"` : s;
 
 /** Header of the table for translators; the last column is the language. */
 export const TABLE_COLUMNS = ["file", "card", "key", "set", "source"] as const;
@@ -227,9 +287,14 @@ export const TABLE_COLUMNS = ["file", "card", "key", "set", "source"] as const;
  * goes, the set, the source and the string in `code` (empty when missing).
  * CSV starts with a byte order mark, so spreadsheets read it as UTF-8.
  */
-export function writeTable(entries: StringEntry[], code: string, d: Delimiter): string {
+export function writeTable(
+	entries: StringEntry[],
+	code: string,
+	d: Delimiter,
+): string {
 	const rows = [[...TABLE_COLUMNS, code]];
-	for (const e of entries) rows.push([e.file, e.card ?? "", e.key, e.set, e.source, e.text ?? ""]);
+	for (const e of entries)
+		rows.push([e.file, e.card ?? "", e.key, e.set, e.source, e.text ?? ""]);
 	const text = `${rows.map((r) => r.map((c) => cell(c, d)).join(d)).join("\r\n")}\r\n`;
 	return d === "," ? `﻿${text}` : text;
 }
@@ -270,24 +335,43 @@ export function planTable(
 	code: string,
 	opts: { clear?: boolean; lines?: number[] } = {},
 ): ImportPlan {
-	const plan: ImportPlan = { column: "", changes: [], unchanged: 0, empty: 0, unknown: [], repeated: [], error: "" };
+	const plan: ImportPlan = {
+		column: "",
+		changes: [],
+		unchanged: 0,
+		empty: 0,
+		unknown: [],
+		repeated: [],
+		error: "",
+	};
 	const head = (rows[0] ?? []).map((h) => h.trim());
 	const lower = head.map((h) => h.toLowerCase());
 	const col = (n: string) => lower.indexOf(n);
-	const [fi, ci, ki, si] = [col("file"), col("card"), col("key"), col("source")];
+	const [fi, ci, ki, si] = [
+		col("file"),
+		col("card"),
+		col("key"),
+		col("source"),
+	];
 	if (fi < 0 || ki < 0) {
-		plan.error = "The table needs the columns file and key (and card for card texts), as an exported table has them.";
+		plan.error =
+			"The table needs the columns file and key (and card for card texts), as an exported table has them.";
 		return plan;
 	}
 	let ti = head.indexOf(code);
-	if (ti < 0) for (const n of ["text", "translation", "target", code.toLowerCase()]) if (ti < 0) ti = col(n);
+	for (const n of ["text", "translation", "target", code.toLowerCase()]) {
+		if (ti >= 0) break;
+		ti = col(n);
+	}
 	if (ti < 0) ti = head.length - 1;
 	if ([fi, ci, ki, si].includes(ti)) {
 		plan.error = `No column holds the strings: name one '${code}'.`;
 		return plan;
 	}
 	plan.column = head[ti];
-	const byKey = new Map(entries.map((e) => [`${e.file}\u0000${e.card ?? ""}\u0000${e.key}`, e]));
+	const byKey = new Map(
+		entries.map((e) => [`${e.file}\u0000${e.card ?? ""}\u0000${e.key}`, e]),
+	);
 	// The last row of each text counts.
 	const last = new Map<string, { line: number; row: string[] }>();
 	for (let r = 1; r < rows.length; r++) {
@@ -303,7 +387,8 @@ export function planTable(
 	for (const [key, { line, row }] of last) {
 		const e = byKey.get(key)!;
 		const raw = row[ti] ?? "";
-		const sourceChanged = si >= 0 && row[si] !== undefined && row[si] !== e.source;
+		const sourceChanged =
+			si >= 0 && row[si] !== undefined && row[si] !== e.source;
 		if (raw === "") {
 			plan.empty++;
 			if (!opts.clear || e.text === null) continue;
@@ -330,7 +415,12 @@ const NL = "\\n";
  * text is written `\n`.
  */
 export function copyLines(entries: StringEntry[]): string {
-	return entries.map((e, i) => `${i + 1}\t${e.source.replace(/\\/g, "\\\\").replace(/\r?\n/g, NL)}`).join("\n");
+	return entries
+		.map(
+			(e, i) =>
+				`${i + 1}\t${e.source.replace(/\\/g, "\\\\").replace(/\r?\n/g, NL)}`,
+		)
+		.join("\n");
 }
 
 export type PastePlan = {
@@ -349,7 +439,12 @@ export type PastePlan = {
  * skipped; an empty translation is left out.
  */
 export function planPaste(text: string, copied: StringEntry[]): PastePlan {
-	const out: PastePlan = { changes: [], unknown: [], skipped: 0, holesChanged: [] };
+	const out: PastePlan = {
+		changes: [],
+		unknown: [],
+		skipped: 0,
+		holesChanged: [],
+	};
 	const at = new Map<number, number>();
 	for (const line of text.split(/\r?\n/)) {
 		if (!line.trim()) continue;
@@ -377,6 +472,7 @@ export function planPaste(text: string, copied: StringEntry[]): PastePlan {
 		}
 	}
 	for (const c of out.changes)
-		if (holes(c.entry.source).join() !== holes(c.text).join()) out.holesChanged.push(c.n);
+		if (holes(c.entry.source).join() !== holes(c.text).join())
+			out.holesChanged.push(c.n);
 	return out;
 }
