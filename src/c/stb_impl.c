@@ -68,6 +68,30 @@ void ystb_nsvg_bounds(NSVGshape *s, const float *xform, float *bounds) {
 	nsvg__getLocalBounds(bounds, s, t);
 }
 
+/* Moves the whole picture by (dx, dy) image pixels: shapes, paths and the
+   transforms of gradient paints (which also place the pattern fills), so
+   that drawing it shows another part of it at the origin. */
+void ystb_nsvg_translate(NSVGimage *image, float dx, float dy) {
+	for (NSVGshape *s = image->shapes; s != 0; s = s->next) {
+		s->bounds[0] += dx; s->bounds[1] += dy; s->bounds[2] += dx; s->bounds[3] += dy;
+		for (NSVGpath *p = s->paths; p != 0; p = p->next) {
+			p->bounds[0] += dx; p->bounds[1] += dy; p->bounds[2] += dx; p->bounds[3] += dy;
+			for (int i = 0; i < p->npts; i++) {
+				p->pts[i * 2] += dx;
+				p->pts[i * 2 + 1] += dy;
+			}
+		}
+		NSVGpaint *paints[2] = { &s->fill, &s->stroke };
+		for (int k = 0; k < 2; k++) {
+			if (paints[k]->type != NSVG_PAINT_LINEAR_GRADIENT && paints[k]->type != NSVG_PAINT_RADIAL_GRADIENT) continue;
+			/* xform maps image to gradient coordinates: take the move back first. */
+			float *t = paints[k]->gradient->xform;
+			t[4] -= t[0] * dx + t[2] * dy;
+			t[5] -= t[1] * dx + t[3] * dy;
+		}
+	}
+}
+
 /* Draws the shapes from `first` up to, not including, `end`. */
 void ystb_nsvg_draw_range(NSVGrasterizer *r, NSVGimage *image, NSVGshape *first, NSVGshape *end, float scale, unsigned char *dst, int w, int h, int stride) {
 	NSVGshape *all = image->shapes, *last = first;

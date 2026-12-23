@@ -440,9 +440,61 @@ pub const Assets = struct {
         return if (entry == .ok) entry.ok else null;
     }
 
+    /// The part `src` (x, y, w, h in the picture's own pixels) of the SVG
+    /// at `path` drawn on its own for a `w` x `h` pixel area, its
+    /// `currentColor` replaced by `tint` when given. Kept with the file's
+    /// images when `keep`, else owned by the caller (`freeImage`); null
+    /// when it is not an SVG or cannot be drawn.
+    pub fn svgPart(a: *Assets, path: []const u8, src: [4]f64, w: f64, h: f64, tint: ?[7]u8, keep: bool) Allocator.Error!?*raster.Image {
+        if (!a.svgs.contains(path)) return null;
+        const pw: u32 = @intFromFloat(std.math.clamp(@ceil(w), 1, 8192));
+        const ph: u32 = @intFromFloat(std.math.clamp(@ceil(h), 1, 8192));
+        const tint_hex: []const u8 = if (tint) |t| t[1..] else "";
+        const key = if (keep) try std.fmt.allocPrint(a.gpa, "{s}\x00svgpart\x00{d},{d},{d},{d}\x00{d}x{d}\x00{s}", .{ path, src[0], src[1], src[2], src[3], pw, ph, tint_hex }) else null;
+        if (key) |k| if (a.images.get(k)) |e| {
+            a.gpa.free(k);
+            return if (e == .ok) e.ok else null;
+        };
+        errdefer if (key) |k| a.gpa.free(k);
+        const bytes = a.vfs.read(path) orelse "";
+        var arena_state = std.heap.ArenaAllocator.init(a.gpa);
+        defer arena_state.deinit();
+        const doc = if (tint) |t| try svgread.withCurrentColor(arena_state.allocator(), bytes, t) else bytes;
+        const entry: ImageEntry = switch (try a.svgPixelsOf(a.gpa, doc, src, .{ @floatFromInt(pw), @floatFromInt(ph) }, 0)) {
+            .ok => |d| made: {
+                defer a.gpa.free(d.rgba);
+                const px = try a.gpa.alloc(u16, d.rgba.len);
+                defer a.gpa.free(px);
+                for (d.rgba, px) |b, *o| o.* = @as(u16, b) * 257;
+                const img = try a.gpa.create(raster.Image);
+                errdefer a.gpa.destroy(img);
+                img.* = try raster.Image.fromStraight(a.gpa, d.w, d.h, px);
+                break :made .{ .ok = img };
+            },
+            .bad => |msg| .{ .bad = msg },
+        };
+        if (key) |k| {
+            try a.images.put(a.gpa, k, entry);
+        } else if (entry == .bad) a.gpa.free(entry.bad);
+        return if (entry == .ok) entry.ok else null;
+    }
+
+    /// Frees an image `svgPart` or `picturePart` gave without `keep`.
+    pub fn freeImage(a: *Assets, img: *raster.Image) void {
+        img.deinit(a.gpa);
+        a.gpa.destroy(img);
+    }
+
     /// The pixels x, y, w, h of `base` (an image of `path`), mirrored by
-    /// `flip`, kept with the file's other images.
-    pub fn picturePart(a: *Assets, path: []const u8, base: *raster.Image, rect: [4]u32, flip: design_mod.Flip) Allocator.Error!*raster.Image {
+    /// `flip`: kept with the file's other images when `keep`, else owned
+    /// by the caller (`freeImage`).
+    pub fn picturePart(a: *Assets, path: []const u8, base: *raster.Image, rect: [4]u32, flip: design_mod.Flip, keep: bool) Allocator.Error!*raster.Image {
+        if (!keep) {
+            const img = try a.gpa.create(raster.Image);
+            errdefer a.gpa.destroy(img);
+            img.* = try base.part(a.gpa, rect[0], rect[1], rect[2], rect[3], flip == .x or flip == .both, flip == .y or flip == .both);
+            return img;
+        }
         const key = try std.fmt.allocPrint(a.gpa, "{s}\x00part\x00{x}\x00{d},{d},{d},{d},{s}", .{ path, @intFromPtr(base), rect[0], rect[1], rect[2], rect[3], @tagName(flip) });
         if (a.images.get(key)) |e| {
             a.gpa.free(key);
@@ -487,6 +539,14 @@ pub const Assets = struct {
     /// draws the shapes; text, gradients and patterns go through
     /// svgread.zig first. `depth` counts patterns inside patterns.
     fn svgPixels(a: *Assets, out: Allocator, bytes: []const u8, cover: ?[2]f64, depth: u8) Allocator.Error!SvgPixels {
+        return a.svgPixelsOf(out, bytes, null, cover, depth);
+    }
+
+    /// `svgPixels` of the part `view` (x, y, w, h in the picture's own
+    /// pixels) alone, scaled to cover `cover`: the pixels hold only that
+    /// part, so a small part of a large picture costs no more than its
+    /// size. Over 8192 pixels a side the scale is lowered, never the part.
+    fn svgPixelsOf(a: *Assets, out: Allocator, bytes: []const u8, view: ?[4]f64, cover: ?[2]f64, depth: u8) Allocator.Error!SvgPixels {
         var arena_state = std.heap.ArenaAllocator.init(a.gpa);
         defer arena_state.deinit();
         const arena = arena_state.allocator();
@@ -498,9 +558,16 @@ pub const Assets = struct {
         } else try arena.dupeZ(u8, bytes);
         const svg = c.nsvgParse(text_z.ptr, "px", 96) orelse return .{ .bad = try a.gpa.dupe(u8, "cannot parse SVG") };
         defer c.nsvgDelete(svg);
-        const iw: f64 = if (svg.width > 0) svg.width else 100;
-        const ih: f64 = if (svg.height > 0) svg.height else 100;
-        const s: f64 = if (cover) |cv| @max(cv[0] / iw, cv[1] / ih) else 1;
+        var iw: f64 = if (svg.width > 0) svg.width else 100;
+        var ih: f64 = if (svg.height > 0) svg.height else 100;
+        if (view) |v| {
+            c.ystb_nsvg_translate(svg, @floatCast(-v[0]), @floatCast(-v[1]));
+            iw = @max(v[2], 1e-3);
+            ih = @max(v[3], 1e-3);
+        }
+        var s: f64 = if (cover) |cv| @max(cv[0] / iw, cv[1] / ih) else 1;
+        if (view != null) s = @min(s, 8192 / iw, 8192 / ih);
+        if (!(s > 0) or !std.math.isFinite(s)) s = 1;
         const pw: u32 = @intFromFloat(std.math.clamp(@ceil(iw * s), 1, 8192));
         const ph: u32 = @intFromFloat(std.math.clamp(@ceil(ih * s), 1, 8192));
         if (@as(u64, pw) * ph > limits.image_pixels) return .{ .bad = try std.fmt.allocPrint(a.gpa, "SVG drawn at {d} x {d}, above the {d} megapixel limit", .{ pw, ph, limits_mod.megapixels(limits.image_pixels) }) };
@@ -1809,36 +1876,45 @@ const Ctx = struct {
         return ctx.assets.sized(path, w, h);
     }
 
-    /// `svgAt` for an SVG whose `currentColor` is `tint` (its alpha left out).
-    fn svgTinted(ctx: *Ctx, raw_path: []const u8, w: f32, h: f32, tint: Color) Allocator.Error!?*raster.Image {
-        const path = (try project.normalize(ctx.arena, raw_path)) orelse return null;
-        var hex: [7]u8 = undefined;
-        _ = std.fmt.bufPrint(&hex, "#{X:0>2}{X:0>2}{X:0>2}", .{ tint.r >> 8, tint.g >> 8, tint.b >> 8 }) catch unreachable;
-        return ctx.assets.sizedTinted(path, w, h, hex);
-    }
+    /// The picture an image layer draws: `img` itself, or an image made
+    /// for it that the caller frees when `owned` (`Assets.freeImage`).
+    const Picture = struct { img: *raster.Image, owned: bool = false };
 
     /// The picture an image layer draws into a dw x dh rectangle: an SVG
     /// drawn at that size (tinted when `tinted`), then the part `source`
-    /// names and mirrored by `flip`. `img` is the picture at its own size.
-    fn picture(ctx: *Ctx, r: *const Resolved, img: *raster.Image, dw: f32, dh: f32, tinted: bool) Allocator.Error!*raster.Image {
+    /// names (of an SVG only that part is drawn, at dw x dh) and mirrored
+    /// by `flip`. `img` is the picture at its own size. Parts and mirrored
+    /// pictures are kept with the assets when `keep` (a vector scene
+    /// points at them), else made for this one drawing.
+    fn picture(ctx: *Ctx, r: *const Resolved, img: *raster.Image, dw: f32, dh: f32, tinted: bool, keep: bool) Allocator.Error!Picture {
         const iw: f32 = @floatFromInt(img.w);
         const ih: f32 = @floatFromInt(img.h);
-        const src = r.source orelse [4]f64{ 0, 0, iw, ih };
-        // The whole picture at the size that gives the part dw x dh.
-        const fw = if (r.source == null) dw else dw * iw / @as(f32, @floatCast(src[2]));
-        const fh = if (r.source == null) dh else dh * ih / @as(f32, @floatCast(src[3]));
-        const base = (if (tinted) try ctx.svgTinted(r.src, fw, fh, r.tint.?) else try ctx.svgAt(r.src, fw, fh)) orelse img;
-        if (r.source == null and r.flip == .none) return base;
-        const kx = @as(f64, @floatFromInt(base.w)) / iw;
-        const ky = @as(f64, @floatFromInt(base.h)) / ih;
-        const bw: f64 = @floatFromInt(base.w);
-        const bh: f64 = @floatFromInt(base.h);
-        const x0 = std.math.clamp(@round(src[0] * kx), 0, bw - 1);
-        const y0 = std.math.clamp(@round(src[1] * ky), 0, bh - 1);
-        const x1 = std.math.clamp(@round((src[0] + src[2]) * kx), x0 + 1, bw);
-        const y1 = std.math.clamp(@round((src[1] + src[3]) * ky), y0 + 1, bh);
         const path = (try project.normalize(ctx.arena, r.src)) orelse r.src;
-        return ctx.assets.picturePart(path, base, .{ @intFromFloat(x0), @intFromFloat(y0), @intFromFloat(x1 - x0), @intFromFloat(y1 - y0) }, r.flip);
+        var hex: ?[7]u8 = null;
+        if (tinted) {
+            const t = r.tint.?;
+            var buf: [7]u8 = undefined;
+            _ = std.fmt.bufPrint(&buf, "#{X:0>2}{X:0>2}{X:0>2}", .{ t.r >> 8, t.g >> 8, t.b >> 8 }) catch unreachable;
+            hex = buf;
+        }
+        const src = r.source orelse {
+            const base = (try ctx.assets.sizedTinted(path, dw, dh, hex)) orelse img;
+            if (r.flip == .none) return .{ .img = base };
+            return .{ .img = try ctx.assets.picturePart(path, base, .{ 0, 0, base.w, base.h }, r.flip, keep), .owned = !keep };
+        };
+        if (try ctx.assets.svgPart(path, src, dw, dh, hex, keep)) |part| {
+            if (r.flip == .none) return .{ .img = part, .owned = !keep };
+            const flipped = try ctx.assets.picturePart(path, part, .{ 0, 0, part.w, part.h }, r.flip, keep);
+            if (!keep) ctx.assets.freeImage(part);
+            return .{ .img = flipped, .owned = !keep };
+        }
+        // A bitmap (or an SVG that cannot be drawn so): the part of the
+        // picture at its own size.
+        const x0 = std.math.clamp(@round(src[0]), 0, iw - 1);
+        const y0 = std.math.clamp(@round(src[1]), 0, ih - 1);
+        const x1 = std.math.clamp(@round(src[0] + src[2]), x0 + 1, iw);
+        const y1 = std.math.clamp(@round(src[1] + src[3]), y0 + 1, ih);
+        return .{ .img = try ctx.assets.picturePart(path, img, .{ @intFromFloat(x0), @intFromFloat(y0), @intFromFloat(x1 - x0), @intFromFloat(y1 - y0) }, r.flip, keep), .owned = !keep };
     }
 
     /// Loads an image for a layer. Returns null for a placeholder (preview).
@@ -3447,8 +3523,9 @@ const Ctx = struct {
                         dy = tf + (hf - dh) / 2;
                     },
                 }
-                const drawn = try ctx.picture(r, img, dw, dh, r.tint_svg);
-                try raster.drawImage(ctx.gpa, target, drawn, dx, dy, dw, dh, .{ lf, tf, lf + wf, tf + hf }, r.smoothing == .bilinear, 1);
+                const drawn = try ctx.picture(r, img, dw, dh, r.tint_svg, false);
+                defer if (drawn.owned) ctx.assets.freeImage(drawn.img);
+                try raster.drawImage(ctx.gpa, target, drawn.img, dx, dy, dw, dh, .{ lf, tf, lf + wf, tf + hf }, r.smoothing == .bilinear, 1);
                 // The image is alone on `target` (see `paintsAlone`).
                 if (r.tint) |t| if (!r.tint_svg) raster.tintReplace(target, t, @floatCast(r.tint_strength));
                 if (r.clip.len < 3 and r.radius > 0) {
@@ -3976,7 +4053,7 @@ const Ctx = struct {
         var bytes = ctx.assets.vfs.read(path) orelse "";
         if (r.source != null or r.flip != .none) {
             // A part of the picture, or a mirrored one, goes in as pixels.
-            drawn = try ctx.picture(r, img, rect[2] * sc.raster_scale, rect[3] * sc.raster_scale, false);
+            drawn = (try ctx.picture(r, img, rect[2] * sc.raster_scale, rect[3] * sc.raster_scale, false, true)).img;
             bytes = "";
         } else if (try ctx.assets.sized(path, rect[2] * sc.raster_scale, rect[3] * sc.raster_scale)) |sv| {
             // An SVG goes in as pixels at the scene's raster scale.
@@ -4908,6 +4985,55 @@ test "image source: one cell of a sprite sheet, with auto size, from a PNG and a
     // The right half of the SVG.
     try std.testing.expectEqual([4]u16{ 0, 0, 65535, 65535 }, pixel(&b, 21, 1));
     try std.testing.expectEqual([4]u16{ 0, 0, 65535, 65535 }, pixel(&b, 28, 8));
+}
+
+test "image source of an SVG draws only that part, sharp and tinted at any zoom, and keeps nothing" {
+    const gpa = std.testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var fs = project.MemFs.init(gpa);
+    defer fs.deinit();
+    // Eight stripes of 50 x 200: red, green, blue, yellow, cyan, magenta,
+    // black, grey; and a currentColor field with a dot at (1, 1).
+    try fs.put("s.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"400\" height=\"200\"><rect x=\"0\" width=\"50\" height=\"200\" fill=\"#ff0000\"/><rect x=\"50\" width=\"50\" height=\"200\" fill=\"#00ff00\"/><rect x=\"100\" width=\"50\" height=\"200\" fill=\"#0000ff\"/><rect x=\"150\" width=\"50\" height=\"200\" fill=\"#ffff00\"/><rect x=\"200\" width=\"50\" height=\"200\" fill=\"#00ffff\"/><rect x=\"250\" width=\"50\" height=\"200\" fill=\"#ff00ff\"/><rect x=\"300\" width=\"50\" height=\"200\" fill=\"#000000\"/><rect x=\"350\" width=\"50\" height=\"200\" fill=\"#888888\"/></svg>");
+    try fs.put("c.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"400\" height=\"200\"><rect width=\"400\" height=\"200\" fill=\"currentColor\"/><circle cx=\"1\" cy=\"1\" r=\"0.5\" fill=\"#000\"/></svg>");
+    try fs.put("t.design.json",
+        \\{ "format": 1, "name": "t", "canvas": { "width": 100, "height": 100, "background": "#FFFFFF" },
+        \\  "params": { "src": { "type": "text", "default": "s.svg" }, "sx": { "type": "number", "default": 0 }, "sw": { "type": "number", "default": 4 } },
+        \\  "layers": [
+        \\    { "id": "s", "type": "image", "src": "s.svg", "visible": "src == 's.svg'", "source": { "x": "sx", "y": 0, "w": "sw", "h": "sw" }, "box": { "x": 0, "y": 0, "w": 100, "h": 100 } },
+        \\    { "id": "c", "type": "image", "src": "c.svg", "visible": "src == 'c.svg'", "tint": "#00FF00", "source": { "x": "sx", "y": 0, "w": "sw", "h": "sw" }, "box": { "x": 0, "y": 0, "w": 100, "h": 100 } }
+        \\  ] }
+    );
+    try fs.put("t.cards.json",
+        \\{ "format": 1, "design": "t.design.json", "cards": [
+        \\  { "id": "black", "sx": 302, "sw": 4 }, { "id": "grey", "sx": 380, "sw": 4 },
+        \\  { "id": "dot", "src": "c.svg", "sw": 2 }, { "id": "near", "sx": 302, "sw": 4.5 } ] }
+    );
+    var diags = diag.List.init(arena);
+    const proj = try project.load(arena, fs.vfs(), &diags);
+    try std.testing.expectEqual(@as(usize, 0), diags.errorCount());
+    var assets = Assets.init(gpa, fs.vfs());
+    defer assets.deinit();
+    const want = [_]struct { card: usize, px: [2]usize, rgb: [3]u16 }{
+        // 4 x 4 pixels at x 302 of 400, zoomed 25 times: inside the black stripe.
+        .{ .card = 0, .px = .{ 50, 50 }, .rgb = .{ 0, 0, 0 } },
+        .{ .card = 1, .px = .{ 50, 50 }, .rgb = .{ 0x8888, 0x8888, 0x8888 } },
+        // 50 times: tinted green around the dot, which is sharp in the middle.
+        .{ .card = 2, .px = .{ 2, 2 }, .rgb = .{ 0, 65535, 0 } },
+        .{ .card = 2, .px = .{ 50, 50 }, .rgb = .{ 0, 0, 0 } },
+        .{ .card = 3, .px = .{ 50, 50 }, .rgb = .{ 0, 0, 0 } },
+    };
+    for (want) |wnt| {
+        var b = (try renderCard(gpa, &assets, &proj.sets[0], wnt.card, .{}, &diags)).?;
+        defer b.deinit(gpa);
+        const p = pixel(&b, wnt.px[0], wnt.px[1]);
+        try std.testing.expectEqual(wnt.rgb, [3]u16{ p[0], p[1], p[2] });
+        // Only the two files themselves are kept, not a picture per zoom.
+        try std.testing.expect(assets.images.count() <= 2);
+    }
+    try std.testing.expectEqual(@as(usize, 0), diags.errorCount());
 }
 
 test "image flip mirrors the picture, also an expression, and source outside the picture is warning 3216" {
