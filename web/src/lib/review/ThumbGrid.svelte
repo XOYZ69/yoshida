@@ -112,6 +112,8 @@ $effect(() => {
 		}
 	}
 	list.sort((a, b) => a.at - b.at);
+	// Another language: the same cards are drawn again.
+	void ui.thumbs.lang;
 	untrack(() => {
 		ui.thumbs.want(list.map((x) => x.w));
 		ui.thumbs.touch();
@@ -210,7 +212,7 @@ const label = (it: ReviewItem) => {
         <div class="row" style:top="{r.top + GAP}px" style:gap="{GAP}px" style:padding-left="{GAP}px">
           {#each items.slice(r.from, r.to) as it, k (it.set + '\u0000' + it.index + '\u0000' + k)}
             {@const c = card(it)}
-            {@const t = c ? ui.thumbs.get({ set: it.set, index: it.index, card: c }) : { thumb: ui.thumbs.cache.get(slotOf(it.set, it.index)), stale: true, sharp: false }}
+            {@const t = c ? ui.thumbs.get({ set: it.set, index: it.index, card: c }) : { thumb: ui.thumbs.cache.get(slotOf(it.set, it.index, ui.thumbs.lang)), stale: true, sharp: false }}
             {@const p = problems.get(problemKey(it.set, it.id))}
             <button
               class="cell"

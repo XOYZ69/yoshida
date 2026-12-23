@@ -15,14 +15,17 @@ import type { Files } from "../project";
 import { textOf } from "../project";
 import type { Go } from "../projectstage/go";
 import type { ProjectStageUi } from "../projectstage/state.svelte";
+import type { QaMark } from "../qa";
 import { needsReview, QA_FILE } from "../qa";
 import { setLabelByName } from "../settings/state.svelte";
 import { Panel, sidePanels, winH } from "../state/layout.svelte";
 import type { Project } from "../state/project.svelte";
 import type { Review } from "../state/review.svelte";
+import type { LangRenders } from "../translate/renders.svelte";
 import { overlay } from "../ui/overlay.svelte";
 import PanelSplit from "../ui/PanelSplit.svelte";
 import QaControl from "../ui/QaControl.svelte";
+import Select from "../ui/Select.svelte";
 import SetList from "../ui/SetList.svelte";
 import { cardSlot } from "./approved";
 import CardDiff from "./CardDiff.svelte";
@@ -38,6 +41,7 @@ import {
 	type StatusFilter,
 	stepItem,
 } from "./items";
+import LangCards from "./LangCards.svelte";
 import type { ReviewStageUi, Size, View } from "./state.svelte";
 import ThumbGrid from "./ThumbGrid.svelte";
 
@@ -54,6 +58,7 @@ let {
 	project,
 	review,
 	ui,
+	renders,
 	checks,
 	image,
 	stale,
@@ -67,6 +72,8 @@ let {
 	project: Project;
 	review: Review;
 	ui: ReviewStageUi;
+	/** The language pictures, shared with the Translate stage. */
+	renders: LangRenders;
 	/** The Project stage's card checks (problems that depend on card data). */
 	checks: ProjectStageUi;
 	/** The main preview's picture of the current card. */
@@ -81,7 +88,44 @@ let {
 	redo: () => string[] | undefined;
 } = $props();
 
-const items = $derived(reviewItems(project.sets, review.sets, review.doc));
+/** The target language shown and reviewed, "" for the source. */
+const languages = $derived(review.languages);
+const lang = $derived(languages?.targets.includes(ui.lang) ? ui.lang : "");
+$effect.pre(() => {
+	ui.thumbs.lang = lang;
+	// Before and after is of the source's approval pictures.
+	if (lang && ui.view === "diff") ui.view = "grid";
+});
+/** A target language's reviews by set, as `review.sets` has the source's. */
+const qaSets = $derived.by(() => {
+	if (!lang) return review.sets;
+	const of = review.langSets.filter((s) => s.lang === lang);
+	return project.sets.map(
+		(s) => of.find((x) => x.set === s.name) ?? { key: "", cards: [] },
+	);
+});
+const items = $derived(reviewItems(project.sets, qaSets, review.doc));
+const langCodes = $derived(
+	languages?.targets.length ? [languages.source, ...languages.targets] : [],
+);
+/** The large view of a project with languages shows them all, each with its review. */
+const compare = $derived(ui.view === "large" && langCodes.length > 0);
+/** The reviews compared need only their buttons until one has more to say. */
+const reviewHeight = $derived(
+	langCodes.some((c) => {
+		const of = c === languages?.source ? "" : c;
+		const r = of
+			? review.langReview(project.setName, project.cardIndex, of)
+			: null;
+		const e = of ? r?.entry : review.entry;
+		const status = of ? r?.status : review.statuses[project.cardIndex];
+		return !!e?.comments?.length || status === "stale";
+	})
+		? 180
+		: 76,
+);
+/** The language code of the pick. */
+const code = $derived(lang || languages?.source || "");
 
 /** Card checks that ran on the files as they are now. */
 const bySet = $derived.by(() => {
@@ -94,7 +138,9 @@ const thumbProblems = $derived.by(() => {
 	const m = new Map<string, { errors: number; warnings: number }>();
 	for (const [slot, t] of ui.thumbs.cache) {
 		if (!t.errors && !t.warnings) continue;
-		m.set(problemKey(slot.slice(0, slot.indexOf("\u0000")), t.id), {
+		const [set, , of = ""] = slot.split("\u0000");
+		if (of !== lang) continue;
+		m.set(problemKey(set, t.id), {
 			errors: t.errors,
 			warnings: t.warnings,
 		});
@@ -132,10 +178,18 @@ const currentSet = $derived(setsByName.get(project.setName));
 const at = $derived(findItem(items, project.setName, project.cardIndex));
 const current = $derived(at < 0 ? undefined : items[at]);
 const shownAt = $derived(findItem(shown, project.setName, project.cardIndex));
-const entry = $derived(review.entry);
+/** The review of the current card in the language picked. */
+const entry = $derived(
+	lang
+		? review.langReview(project.setName, project.cardIndex, lang)?.entry
+		: review.entry,
+);
 
 let grid: ReturnType<typeof ThumbGrid> | undefined = $state();
 let composer: HTMLInputElement | undefined = $state();
+/** The comment field and the highlighted comment of each language compared. */
+let composers = $state<Record<string, HTMLInputElement | undefined>>({});
+let activeIn = $state("");
 let setFilter = $state("");
 let keysOpen = $state(false);
 
@@ -201,7 +255,17 @@ function setSet(name: string) {
 		goToCard(name, i < 0 ? null : items[i].index);
 	}
 }
+function setLang(code: string) {
+	ui.lang = code === languages?.source ? "" : code;
+	review.pinTarget = null;
+}
 function setView(v: View) {
+	if (v === "diff" && lang) {
+		project.say(
+			`Before and after is kept for ${languages?.source} only: choose it as the language.`,
+		);
+		return;
+	}
 	ui.view = v;
 	ui.save();
 }
@@ -262,7 +326,10 @@ function mark(m: "approved" | "needs-changes" | null) {
 		);
 		return;
 	}
-	if (!review.mark(m)) return;
+	const done = lang
+		? review.markLang(current.set, current.index, lang, m)
+		: review.mark(m);
+	if (!done) return;
 	marked = slotKey(current);
 	if (ui.advance && m) queueMicrotask(() => step(1));
 }
@@ -313,7 +380,15 @@ function onkey(e: KeyboardEvent) {
 	else if (k === "a") mark("approved");
 	else if (k === "n") mark("needs-changes");
 	else if (k === "x") mark(null);
-	else if (k === "c") queueMicrotask(() => composer?.focus());
+	else if (k === "c")
+		queueMicrotask(() => (compare ? composers[code] : composer)?.focus());
+	else if (k === "l" && langCodes.length)
+		setLang(
+			langCodes[
+				(langCodes.indexOf(code) + (e.shiftKey ? langCodes.length - 1 : 1)) %
+					langCodes.length
+			],
+		);
 	else if (k === "enter" && !t?.closest("button, a"))
 		setView(ui.view === "large" ? "grid" : "large");
 	else if (k === "d") setView(ui.view === "diff" ? "grid" : "diff");
@@ -435,13 +510,57 @@ const reviewH = new Panel("review.marks", {
 
 <svelte:window onkeydown={onkey} />
 
+{#snippet keys()}
+  <dl class="keys" data-testid="review-keys">
+    <dt>A</dt><dd>approve</dd>
+    <dt>N</dt><dd>needs changes</dd>
+    <dt>X</dt><dd>clear the mark</dd>
+    <dt>C</dt><dd>comment</dd>
+    <dt>J K ← →</dt><dd>next, previous</dd>
+    <dt>↑ ↓</dt><dd>row up, down</dd>
+    <dt>U</dt><dd>next still to review</dd>
+    {#if langCodes.length}<dt>L</dt><dd>next language</dd>{/if}
+    <dt>Enter</dt><dd>large view</dd>
+    <dt>D</dt><dd>before and after</dd>
+    <dt>M</dt><dd>compare mode</dd>
+    <dt>G Esc</dt><dd>grid</dd>
+  </dl>
+{/snippet}
+
+<!-- The review of the current card in one of the languages compared. -->
+{#snippet langQa(c: string)}
+  {#if current && project.currentCard}
+    {@const at = current}
+    {@const of = c === languages?.source ? '' : c}
+    {@const r = of ? review.langReview(at.set, at.index, of) : null}
+    {@const e = of ? r?.entry : review.entry}
+    <QaControl
+      compact
+      card={`${slotKey(at)}\u0000${of}`}
+      status={of ? (r?.status ?? 'unreviewed') : (review.statuses[at.index] ?? 'unreviewed')}
+      entry={e}
+      onmark={(m: QaMark | null) => { setLang(c); mark(m); }}
+      oncomment={(t) => (of ? review.addLang(at.set, at.index, of, t) : review.add(t))}
+      onedit={(id, patch) => (of ? review.editLang(at.set, at.index, of, id, patch) : review.edit(id, patch))}
+      onremove={(id) => (of ? review.removeLang(at.set, at.index, of, id) : review.remove(id))}
+      active={activeIn.startsWith(`${c} `) ? activeIn.slice(c.length + 1) : null}
+      onactive={(id) => (activeIn = id ? `${c} ${id}` : '')}
+      bind:composer={composers[c]} />
+  {/if}
+{/snippet}
+
 <section class="rstage" data-testid="stage-review" aria-label="Review">
   <div class="bar">
     <div class="seg" role="tablist" aria-label="Review view">
       {#each VIEWS as v}
-        <button role="tab" aria-selected={ui.view === v.id} class:on={ui.view === v.id} onclick={() => setView(v.id)} title="{v.label} ({v.key})" data-testid="review-view-{v.id}">{v.label}</button>
+        <button role="tab" aria-selected={ui.view === v.id} class:on={ui.view === v.id} disabled={v.id === 'diff' && !!lang} onclick={() => setView(v.id)} title={v.id === 'diff' && lang ? `Before and after is kept for ${languages?.source} only` : `${v.label} (${v.key})`} data-testid="review-view-{v.id}">{v.label}</button>
       {/each}
     </div>
+    {#if langCodes.length}
+      <span class="lang" data-testid="review-lang">
+        <Select compact caption="Language" label="Review language" title="The language the cards are shown and reviewed in (L)" value={code} options={langCodes.map((c) => ({ value: c, detail: c === languages?.source ? 'source' : undefined }))} onchange={setLang} />
+      </span>
+    {/if}
     <span class="sum" data-testid="review-summary">
       {ui.set ? labelOf(ui.set) : 'All sets'} · {n(shown.length)} of {n(items.length)} card{items.length === 1 ? '' : 's'}
       {#if ui.keeping}<span class="muted"> · keeping {ui.keeping} approved picture{ui.keeping === 1 ? '' : 's'}</span>{/if}
@@ -463,7 +582,7 @@ const reviewH = new Panel("review.marks", {
     <label class="tog" title="After A or N, go to the next card the filters keep"><input type="checkbox" checked={ui.advance} onchange={(e) => { ui.advance = e.currentTarget.checked; ui.save(); }} data-testid="review-advance" /> Next after a mark</label>
   </div>
 
-  <div class="body" style:--left={panels.left.css()} style:--right={panels.right.css()}>
+  <div class="body" class:compare style:--left={panels.left.css()} style:--right={panels.right.css()}>
     <aside class="left" aria-label="Filters and export">
       <h3>Status</h3>
       <ul class="list" role="radiogroup" aria-label="Status">
@@ -509,7 +628,7 @@ const reviewH = new Panel("review.marks", {
       <div class="export" data-testid="review-export">
         <h3>Export</h3>
         {#if currentSet}
-          <p class="note" data-testid="review-export-note">{labelOf(currentSet.name)}: {setApproved} of {setTally.length} approved{setApproved < setTally.length ? '; the export holds every card' : ''}.</p>
+          <p class="note" data-testid="review-export-note">{labelOf(currentSet.name)}: {setApproved} of {setTally.length} approved{lang ? ` in ${lang}; the export is in ${languages?.source}` : setApproved < setTally.length ? '; the export holds every card' : ''}.</p>
         {/if}
         <div class="btns">
           <button onclick={exporter.exportPng} disabled={exportBusy || !currentSet?.ok || !project.currentCard} title="The current card as a PNG image">PNG</button>
@@ -524,6 +643,25 @@ const reviewH = new Panel("review.marks", {
     <div class="centre">
       {#if ui.view === 'grid'}
         <ThumbGrid bind:this={grid} {labelOf} {ui} items={shown} {groups} heads={!ui.set} current={shownAt} card={cardOf} {problems} empty={items.length ? 'No card matches these filters.' : 'This project has no cards to review.'} onpick={pick} onopen={(it) => { pick(it); setView('large'); }} />
+      {:else if compare}
+        <div class="chead">
+          <span class="mono cid" data-testid="review-current">{project.currentCard?.id ?? '–'}</span>
+          <span class="muted cset">{currentSet ? labelOf(currentSet.name) : ''}</span>
+          {#if current && twins > 1}<span class="muted cset" data-testid="review-shared">{twins} cards with this id share one review</span>{/if}
+          <span class="spacer"></span>
+          {#if !lang && current?.status === 'stale'}<button class="link" onclick={() => setView('diff')} data-testid="review-show-diff">Show what changed (D)</button>{/if}
+          <button class="nav" onclick={() => step(-1)} aria-label="Previous card (K)" title="Previous card the filters keep (K)">‹</button>
+          <button class="nav" onclick={() => step(1)} aria-label="Next card (J)" title="Next card the filters keep (J)">›</button>
+          <button class="open" onclick={() => go({ stage: 'data', set: project.setName, card: project.cardIndex })} data-testid="review-open-data">Open in Data</button>
+          <button class="open" onclick={() => go({ stage: 'design', set: project.setName, card: project.cardIndex })} data-testid="review-open-design">Open in Design</button>
+        </div>
+        <div class="large" data-testid="review-large">
+          <LangCards {renders} files={project.files} set={currentSet} card={project.cardIndex} codes={langCodes} source={languages?.source ?? ''} selected={code} idle={ui.idle} onpick={setLang} {reviewHeight}>
+            {#snippet review(c)}
+              {@render langQa(c)}
+            {/snippet}
+          </LangCards>
+        </div>
       {:else if ui.view === 'large'}
         <div class="large" data-testid="review-large">
           <DataPreview {image} {stale} label={project.currentCard?.id ?? 'the card'} />
@@ -533,6 +671,7 @@ const reviewH = new Panel("review.marks", {
       {/if}
     </div>
 
+    {#if !compare}
     <PanelSplit panel={panels.right} label="Current card width" after />
     <aside class="right" aria-label="Current card">
       <div class="rhead">
@@ -543,7 +682,13 @@ const reviewH = new Panel("review.marks", {
         <button class="nav" onclick={() => step(1)} aria-label="Next card (J)" title="Next card the filters keep (J)">›</button>
       </div>
       {#if ui.view === 'grid'}
-        <div class="pv"><DataPreview {image} {stale} label={project.currentCard?.id ?? 'the card'} /></div>
+        <div class="pv">
+          {#if lang}
+            <LangCards {renders} files={project.files} set={currentSet} card={project.cardIndex} codes={[lang]} source={languages?.source ?? ''} selected={lang} idle={ui.idle} />
+          {:else}
+            <DataPreview {image} {stale} label={project.currentCard?.id ?? 'the card'} />
+          {/if}
+        </div>
         <PanelSplit panel={reviewH} axis="y" label="Review height" after />
       {/if}
       <div class="rbody" style:flex={ui.view === 'grid' && reviewH.px !== null ? `0 0 ${reviewH.px}px` : undefined}>
@@ -556,19 +701,19 @@ const reviewH = new Panel("review.marks", {
           {#if twins > 1}
             <p class="why" data-testid="review-shared">{twins} cards of {labelOf(current.set)} have the id {current.id}, so they share one review. Give each its own id in Data.</p>
           {/if}
-          {#if current.status === 'approved' && ui.view !== 'diff'}
+          {#if current.status === 'approved' && ui.view !== 'diff' && !lang}
             <p class="muted small"><button class="link" onclick={() => setView('diff')}>Compare with the approved picture (D)</button></p>
           {/if}
           <QaControl
-            card={slotKey(current)}
+            card={`${slotKey(current)}\u0000${lang}`}
             status={current.status}
             {entry}
             onmark={(m) => mark(m)}
-            oncomment={review.add}
-            onedit={review.edit}
-            onremove={review.remove}
+            oncomment={(t) => (lang ? review.addLang(current.set, current.index, lang, t) : review.add(t))}
+            onedit={(id, patch) => (lang ? review.editLang(current.set, current.index, lang, id, patch) : review.edit(id, patch))}
+            onremove={(id) => (lang ? review.removeLang(current.set, current.index, lang, id) : review.remove(id))}
             pinTarget={review.pinTarget}
-            onpin={(id) => {
+            onpin={lang ? undefined : (id) => {
               review.pinTarget = id;
               if (id) review.active = id;
               if (id) project.say('Pins are placed on the card in Design.');
@@ -586,26 +731,17 @@ const reviewH = new Panel("review.marks", {
           <p class="muted small">{project.sets.length ? 'Pick a card.' : 'This project has no sets to review.'}</p>
         {/if}
         {#if keysOpen}
-          <dl class="keys" data-testid="review-keys">
-            <dt>A</dt><dd>approve</dd>
-            <dt>N</dt><dd>needs changes</dd>
-            <dt>X</dt><dd>clear the mark</dd>
-            <dt>C</dt><dd>comment</dd>
-            <dt>J K ← →</dt><dd>next, previous</dd>
-            <dt>↑ ↓</dt><dd>row up, down</dd>
-            <dt>U</dt><dd>next still to review</dd>
-            <dt>Enter</dt><dd>large view</dd>
-            <dt>D</dt><dd>before and after</dd>
-            <dt>M</dt><dd>compare mode</dd>
-            <dt>G Esc</dt><dd>grid</dd>
-          </dl>
+          {@render keys()}
         {/if}
       </div>
     </aside>
+    {:else if keysOpen}
+      <div class="floating">{@render keys()}</div>
+    {/if}
   </div>
   <div class="status" data-testid="review-status">
     <span class="msg">{project.status}</span>
-    <span class="hint"><kbd>A</kbd> approve <kbd>N</kbd> needs changes <kbd>C</kbd> comment <kbd>J</kbd><kbd>K</kbd> next <kbd>U</kbd> to review <kbd>D</kbd> diff <kbd>?</kbd></span>
+    <span class="hint"><kbd>A</kbd> approve <kbd>N</kbd> needs changes <kbd>C</kbd> comment <kbd>J</kbd><kbd>K</kbd> next <kbd>U</kbd> to review {#if langCodes.length}<kbd>L</kbd> language {/if}<kbd>D</kbd> diff <kbd>?</kbd></span>
   </div>
 </section>
 
@@ -715,6 +851,41 @@ const reviewH = new Panel("review.marks", {
     min-height: 0;
     display: grid;
     grid-template-columns: var(--left) 1px minmax(0, 1fr) 1px var(--right);
+  }
+  .body.compare {
+    position: relative;
+    grid-template-columns: var(--left) 1px minmax(0, 1fr);
+  }
+  .floating {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    padding: 4px 10px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: var(--shadow-pop);
+    z-index: 2;
+  }
+  .chead {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 6px 0 10px;
+    border-bottom: 1px solid var(--line);
+    flex: none;
+    min-width: 0;
+  }
+  .chead .open {
+    height: 22px;
+    padding: 0 6px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .lang {
+    display: inline-flex;
+    flex: none;
   }
   .left {
     display: flex;

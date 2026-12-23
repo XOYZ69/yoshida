@@ -105,6 +105,8 @@ export class ReviewStageUi {
 	/** Where the swipe divides before (left) and after (right), 0 to 1. */
 	swipe = $state(0.5);
 	diff = $state.raw<CardDiff | null>(null);
+	/** The target language shown and reviewed; "" for the source. */
+	lang = $state("");
 	/** Pictures being kept (approvals waiting for their render). */
 	keeping = $state(0);
 	readonly thumbs: Thumbs;
@@ -159,6 +161,9 @@ export class ReviewStageUi {
 		});
 	}
 
+	/** Whether the editor is free for a render now. */
+	idle = () => this.#host.idle();
+
 	get filter(): Filter {
 		return { status: this.status, set: this.set, problems: this.problems };
 	}
@@ -193,6 +198,8 @@ export class ReviewStageUi {
 		this.status = status;
 		this.problems = "all";
 		this.view = "grid";
+		// The status asked for is of the source language.
+		this.lang = "";
 		this.save();
 	}
 
@@ -221,6 +228,7 @@ export class ReviewStageUi {
 		this.thumbs.reset();
 		this.diff = null;
 		this.set = "";
+		this.lang = "";
 		if (this.view === "diff") this.view = "grid";
 	}
 

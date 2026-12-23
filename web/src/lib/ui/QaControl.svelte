@@ -28,6 +28,7 @@ let {
 	onkeys,
 	onoverview,
 	composer = $bindable(),
+	compact = false,
 }: {
 	/** Names the card shown; a comment being written is dropped when it changes. */
 	card?: string;
@@ -43,13 +44,16 @@ let {
 	onremove: (id: string) => void;
 	/** The comment waiting for a click on the card to be pinned. */
 	pinTarget?: string | null;
-	onpin: (id: string | null) => void;
+	/** Without it comments cannot be pinned here. */
+	onpin?: (id: string | null) => void;
 	active?: string | null;
 	onactive: (id: string | null) => void;
 	/** Opens the list of keys. */
-	onkeys: () => void;
-	onoverview: () => void;
+	onkeys?: () => void;
+	onoverview?: () => void;
 	composer?: HTMLInputElement;
+	/** For narrow places: no links at the foot, a short placeholder. */
+	compact?: boolean;
 } = $props();
 
 const comments = $derived(entry?.comments ?? []);
@@ -69,7 +73,7 @@ function add() {
 }
 </script>
 
-<div class="qa-control" role="group" aria-label="Card review">
+<div class="qa-control" class:compact role="group" aria-label="Card review">
   <div class="line">
     <QaBadge {status} text />
     {#if open}<span class="open" title="Comments still to address">{open} open</span>{/if}
@@ -87,7 +91,7 @@ function add() {
   {#if status === 'stale'}
     <p class="hint">{statusLabel.stale}: approve it again after looking at it.</p>
   {/if}
-  {#if entry?.by || entry?.at}
+  {#if !compact && (entry?.by || entry?.at)}
     <p class="meta">Marked{entry.by ? ` by ${entry.by}` : ''}{entry.at ? ` · ${entry.at.replace('T', ' ')}` : ''}</p>
   {/if}
   {#if comments.length}
@@ -111,8 +115,10 @@ function add() {
               }}></textarea>
             {#if c.by || c.at}<span class="meta">{c.by ?? ''}{c.by && c.at ? ' · ' : ''}{c.at ? c.at.replace('T', ' ') : ''}</span>{/if}
             <div class="acts">
+          {#if onpin}
           <button class:on={pinTarget === c.id} onclick={() => onpin(pinTarget === c.id ? null : c.id)} title={pinTarget === c.id ? 'Click the card to place the pin (Esc cancels)' : c.x !== undefined ? 'Move the pin (P)' : 'Pin to the card (P)'}>{pinTarget === c.id ? 'Click card' : c.x !== undefined ? 'Move' : 'Pin'}</button>
           {#if c.x !== undefined}<button onclick={() => onedit(c.id, { x: undefined, y: undefined })} title="Take the pin off the card">Unpin</button>{/if}
+          {/if}
           <button onclick={() => onedit(c.id, { resolved: !c.resolved })} title={c.resolved ? 'Open it again' : 'Mark as addressed'}>{c.resolved ? 'Reopen' : 'Resolve'}</button>
           <button class="x" onclick={() => onremove(c.id)} aria-label="Delete comment {i + 1}" title="Delete the comment">×</button>
             </div>
@@ -124,7 +130,7 @@ function add() {
   <input
     class="composer"
     type="text"
-    placeholder="Add a comment (C), Enter to save"
+    placeholder={compact ? 'Comment, Enter to save' : 'Add a comment (C), Enter to save'}
     aria-label="New comment"
     bind:this={composer}
     bind:value={draft}
@@ -135,10 +141,12 @@ function add() {
         e.currentTarget.blur();
       }
     }} />
+  {#if !compact}
   <div class="line foot">
     <button class="link" onclick={onoverview} title="Every comment and mark of the project (O)">Overview</button>
     <button class="link" onclick={onkeys} title="The review keys (?)">Keys <kbd>?</kbd></button>
   </div>
+  {/if}
 </div>
 
 <style>
@@ -169,6 +177,13 @@ function add() {
   li button:not(.num) {
     padding: 1px 8px;
     font-size: 12px;
+  }
+  .compact {
+    gap: 4px;
+    margin-top: 4px;
+  }
+  .compact .line button {
+    padding: 1px 6px;
   }
   .ok.on {
     border-color: var(--ok);

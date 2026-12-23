@@ -40,13 +40,15 @@ export function tilesFor(
 	h: number,
 	cw: number,
 	ch: number,
+	/** Height under each card for controls, and the narrowest column. */
+	{ under = 0, minCol = 0 } = {},
 ): Tiles {
 	const at = (cols: number): Tiles => {
 		const row = h / Math.ceil(n / cols);
 		return {
 			cols,
 			w: Math.max(0, w / cols - SIDES),
-			h: Math.max(0, row - CAPTION - BELOW),
+			h: Math.max(0, row - CAPTION - BELOW - under),
 			row,
 			scrolls: false,
 		};
@@ -55,18 +57,25 @@ export function tilesFor(
 	if (layout === "stack") return at(1);
 	const width = (t: Tiles) => Math.min(t.w, (t.h * cw) / ch);
 	let best = at(1);
-	for (let cols = 2; cols <= n; cols++) {
+	const wide = (cols: number) => !minCol || cols === 1 || w / cols >= minCol;
+	for (let cols = 2; cols <= n && wide(cols); cols++) {
 		const t = at(cols);
 		if (width(t) > width(best)) best = t;
 	}
 	const min = cw > ch ? MIN.landscape : MIN.portrait;
 	if (width(best) >= min) return best;
 	const room = w - BAR;
-	const cols = Math.min(n, Math.max(1, Math.floor(room / (min + SIDES))));
+	const cols = Math.min(
+		n,
+		Math.max(1, Math.floor(room / Math.max(min + SIDES, minCol))),
+	);
 	const tw = Math.max(0, room / cols - SIDES);
 	// Never higher than the panel, so a whole card can be seen.
-	const th = Math.min((tw * ch) / cw, Math.max(0, h - CAPTION - BELOW));
-	const row = Math.ceil(th) + CAPTION + BELOW;
+	const th = Math.min(
+		(tw * ch) / cw,
+		Math.max(min / 2, h - CAPTION - BELOW - under),
+	);
+	const row = Math.ceil(th) + CAPTION + BELOW + under;
 	return {
 		cols,
 		w: tw,

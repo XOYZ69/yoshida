@@ -19,6 +19,7 @@ import type { CardInfo, Diagnostic, Engine, RenderResult } from "../engine";
 import { renderClock } from "../engine";
 import { QA_FILE } from "../qa";
 import type { Project } from "../state/project.svelte";
+import { stringsPath } from "../translate/strings";
 import { thumbScale } from "../watch";
 
 /** The most larger renders kept (XL). */
@@ -86,7 +87,8 @@ const idOf = (d: Uint8Array) => {
 	return id;
 };
 
-export const slotOf = (set: string, index: number) => `${set}\u0000${index}`;
+export const slotOf = (set: string, index: number, lang = "") =>
+	`${set}\u0000${index}${lang ? `\u0000${lang}` : ""}`;
 
 /** A render's RGBA pixels as ImageData, without a copy. */
 export const pixelsOf = (r: RenderResult) =>
@@ -107,6 +109,8 @@ export class Thumbs {
 	sharp = $state.raw(new Map<string, Thumb>());
 	/** The box of a thumbnail's picture, in CSS pixels. */
 	box = $state(PROXY_BOX);
+	/** The language the cards are drawn in; "" for the source. */
+	lang = $state("");
 	/** Whether cards on screen get a larger render where the proxy is blurry. */
 	sharpen = $state(false);
 	/** Proxies of the cards in view: how many are rendered; null when done. */
@@ -166,9 +170,15 @@ export class Thumbs {
 			p.sets.map((s) => s.cards_file).filter((f): f is string => !!f),
 		);
 		skip.add(QA_FILE);
+		// Of the strings files only the drawn language's counts.
+		const own = this.lang && stringsPath(this.lang);
 		const parts: string[] = [];
 		for (const [path, d] of p.files)
-			if (!skip.has(path) && !notes.test(path))
+			if (
+				!skip.has(path) &&
+				!notes.test(path) &&
+				(path === own || !/^lang\/[^/]*\.strings\.json$/.test(path))
+			)
 				parts.push(`${path}:${idOf(d)}`);
 		return parts.join("|");
 	});
@@ -192,6 +202,7 @@ export class Thumbs {
 		return [
 			w.set,
 			w.index,
+			this.lang,
 			w.card.id,
 			JSON.stringify(w.card.values),
 			JSON.stringify(w.card.canvas ?? null),
@@ -203,8 +214,10 @@ export class Thumbs {
 	/** The thumbnails by set and card id, for a card that moved to another slot. */
 	#byId = $derived.by(() => {
 		const m = new Map<string, Thumb>();
-		for (const [slot, t] of this.cache)
-			m.set(`${slot.slice(0, slot.indexOf("\u0000"))}\u0000${t.id}`, t);
+		for (const [slot, t] of this.cache) {
+			const [set, , lang = ""] = slot.split("\u0000");
+			m.set(`${set}\u0000${t.id}\u0000${lang}`, t);
+		}
 		return m;
 	});
 
@@ -218,16 +231,21 @@ export class Thumbs {
 		stale: boolean;
 		sharp: boolean;
 	} {
-		let thumb = this.cache.get(slotOf(w.set, w.index));
+		let thumb = this.cache.get(this.#slot(w));
 		if (thumb && thumb.id !== w.card.id)
-			thumb = this.#byId.get(`${w.set}\u0000${w.card.id}`);
+			thumb = this.#byId.get(`${w.set}\u0000${w.card.id}\u0000${this.lang}`);
 		const stale = !!thumb && thumb.key !== this.keyOf(w);
 		const s = this.#sharpScale(w);
-		const big = s ? this.sharp.get(slotOf(w.set, w.index)) : undefined;
+		const big = s ? this.sharp.get(this.#slot(w)) : undefined;
 		// The larger render only while it shows the card as it is now.
 		if (big?.url && !stale && big.key === this.keyOf(w, s))
 			return { thumb: big, stale, sharp: true };
 		return { thumb, stale, sharp: false };
+	}
+
+	/** Where the picture of a card in the drawn language is kept. */
+	#slot(w: Wanted) {
+		return slotOf(w.set, w.index, this.lang);
 	}
 
 	/** The cards in view, in the order to render them. */
@@ -291,7 +309,7 @@ export class Thumbs {
 		const total = this.#wanted.length;
 		let done = 0;
 		for (const w of this.#wanted)
-			if (this.cache.get(slotOf(w.set, w.index))?.key === this.keyOf(w)) done++;
+			if (this.cache.get(this.#slot(w))?.key === this.keyOf(w)) done++;
 		if (done < total) {
 			clearTimeout(this.#linger);
 			this.#linger = undefined;
@@ -309,10 +327,10 @@ export class Thumbs {
 	/** Proxies first; then the larger renders of the cards on screen. */
 	#next(): Job | null {
 		for (const w of this.#wanted) {
-			if (this.#busy(slotOf(w.set, w.index))) continue;
+			if (this.#busy(this.#slot(w))) continue;
 			const key = this.keyOf(w);
 			// A set whose canvas is not known yet is rendered small once to learn it.
-			if (this.cache.get(slotOf(w.set, w.index))?.key !== key) {
+			if (this.cache.get(this.#slot(w))?.key !== key) {
 				const scale = this.#scale(w.set, w.card);
 				if (
 					!scale &&
@@ -324,11 +342,11 @@ export class Thumbs {
 		}
 		for (const w of this.#wanted) {
 			const scale = w.seen ? this.#sharpScale(w) : 0;
-			if (!scale || !this.cache.get(slotOf(w.set, w.index))?.url) continue;
+			if (!scale || !this.cache.get(this.#slot(w))?.url) continue;
 			const key = this.keyOf(w, scale);
 			if (
-				!this.#busy(slotOf(w.set, w.index)) &&
-				this.sharp.get(slotOf(w.set, w.index))?.key !== key
+				!this.#busy(this.#slot(w)) &&
+				this.sharp.get(this.#slot(w))?.key !== key
 			)
 				return { w, key, scale, sharp: true };
 		}
@@ -368,18 +386,20 @@ export class Thumbs {
 	}
 
 	async #run(job: Job) {
-		const slot = slotOf(job.w.set, job.w.index);
+		const slot = this.#slot(job.w);
 		const gen = this.#gen;
 		const files = this.#files;
+		const lang = this.lang;
 		this.#running.set(slot, job);
 		let thumb: Thumb | null = null;
 		try {
-			thumb = await this.#draw(job, gen, files);
+			thumb = await this.#draw(job, gen, files, lang);
 		} finally {
 			if (this.#running.get(slot) === job) this.#running.delete(slot);
 		}
 		// Dropped when another project came meanwhile; what is in view now goes on.
-		if (thumb && gen === this.#gen) {
+		// And when another language was chosen meanwhile.
+		if (thumb && gen === this.#gen && lang === this.lang) {
 			this.#fresh.set(slot, { thumb, sharp: job.sharp });
 			this.#showing ??= setTimeout(() => this.#show(), SHOW_MS);
 		}
@@ -394,6 +414,7 @@ export class Thumbs {
 		{ w, key, scale, sharp }: Job,
 		gen: number,
 		files: string,
+		lang: string,
 	): Promise<Thumb | null> {
 		try {
 			const r = await this.#host.engine.picture({
@@ -402,10 +423,14 @@ export class Thumbs {
 				...renderClock(),
 				preview: true,
 				scale,
+				...(lang ? { lang } : {}),
 			});
-			if (gen !== this.#gen) return null;
+			if (gen !== this.#gen || lang !== this.lang) return null;
 			this.learn(w.set, w.card, r);
-			const own = this.#own(r.diagnostics);
+			// Problems of the strings file are the Translate table's, not the card's.
+			const own = this.#own(
+				r.diagnostics.filter((d) => !d.file.startsWith("lang/")),
+			);
 			const learned = sharp ? scale : this.#scale(w.set, w.card);
 			const s = learned || scale;
 			const cw = r.canvas_width || r.width / scale;
@@ -459,7 +484,7 @@ export class Thumbs {
 			}
 			const cap = sharp ? SHARP_CAP : this.#host.cap();
 			if (m.size > cap) {
-				const keep = new Set(this.#wanted.map((w) => slotOf(w.set, w.index)));
+				const keep = new Set(this.#wanted.map((w) => this.#slot(w)));
 				for (const [k, t] of m) {
 					if (m.size <= cap) break;
 					if (keep.has(k)) continue;
@@ -477,7 +502,7 @@ export class Thumbs {
 	/** Moves the thumbnails in view to the end, so they are the last to go. */
 	touch() {
 		for (const w of this.#wanted) {
-			const k = slotOf(w.set, w.index);
+			const k = this.#slot(w);
 			const t = this.cache.get(k);
 			if (!t) continue;
 			this.cache.delete(k);

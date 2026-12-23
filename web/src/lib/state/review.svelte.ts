@@ -120,6 +120,25 @@ export class Review {
 		this.#host.write(withMark(this.doc, r.key, r.id, mark, r.hash, this.reviewer.stamp(), r.content));
 		return true;
 	};
+	/** Adds a comment to a card in a target language. */
+	addLang = (set: string, index: number, lang: string, text: string) => {
+		const r = this.langReview(set, index, lang);
+		if (r)
+			this.#host.write(
+				withComment(this.doc, r.key, r.id, r.hash, { text, content: r.content, ...this.reviewer.stamp() }).doc,
+			);
+	};
+
+	editLang = (set: string, index: number, lang: string, id: string, patch: Partial<Pick<QaComment, "text" | "resolved">>) => {
+		const r = this.langReview(set, index, lang);
+		if (r) this.#host.write(withCommentEdit(this.doc, r.key, r.id, id, patch));
+	};
+
+	removeLang = (set: string, index: number, lang: string, id: string) => {
+		const r = this.langReview(set, index, lang);
+		if (r) this.#host.write(withoutComment(this.doc, r.key, r.id, id));
+	};
+
 	key = $derived.by(
 		() => this.#p.currentSet?.cards_file ?? this.#p.currentSet?.name ?? "",
 	);

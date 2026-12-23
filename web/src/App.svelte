@@ -5843,6 +5843,7 @@
 				{project}
 				{review}
 				ui={reviewUi}
+				renders={translateUi.renders}
 				checks={projectUi}
 				{image}
 				{stale}
