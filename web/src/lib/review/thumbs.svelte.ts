@@ -5,8 +5,8 @@
 // not rendered. A render already sent cannot be stopped; when the card
 // changed meanwhile its picture is kept as out of date and rendered again.
 //
-// Every card is rendered once, at PROXY_BOX, and the grid scales that
-// picture to the size chosen, so changing the size renders nothing again.
+// Every card is rendered once, at PROXY_BOX (the size L), and the grid scales
+// that picture down for S and M, so changing between them renders nothing.
 // Only where the chosen size would make it blurry (`sharpen`, XL) the cards
 // on screen get a second, larger render once all proxies in view are there;
 // until then the proxy is shown.
@@ -24,8 +24,8 @@ import { thumbScale } from "../watch";
 export const THUMB_CAP = 400;
 /** The most larger renders kept (XL). */
 export const SHARP_CAP = 48;
-/** The box every proxy is rendered for, in CSS pixels (the size M). */
-export const PROXY_BOX = { w: 108, h: 150 };
+/** The box every proxy is rendered for, in CSS pixels (the size L). */
+export const PROXY_BOX = { w: 150, h: 210 };
 /** A larger render is made when the proxy would be scaled up more than this. */
 const BLURRY = 1.25;
 /** The progress stays this long after the last proxy, so it does not blink. */

@@ -36,8 +36,8 @@ export type Size = "s" | "m" | "l" | "xl";
 /** The picture box of a thumbnail per size, in CSS pixels. */
 export const SIZES: Record<Size, { w: number; h: number }> = {
 	s: { w: 76, h: 106 },
-	m: PROXY_BOX,
-	l: { w: 150, h: 210 },
+	m: { w: 108, h: 150 },
+	l: PROXY_BOX,
 	xl: { w: 340, h: 476 },
 };
 

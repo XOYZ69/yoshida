@@ -298,6 +298,14 @@ ok(
 );
 await size("l");
 ok("the proxy is scaled to the size", (await width()) > m * 1.2);
+// The one proxy is made for L, so no size up to L scales it up (soft).
+const pixels = () =>
+	thumb("heroes", "h1")
+		.locator("img")
+		.evaluate((i) => i.naturalWidth - i.clientWidth * devicePixelRatio);
+ok("L shows the proxy without scaling it up", (await pixels()) >= -1);
+await size("m");
+ok("M scales the same picture down", (await pixels()) > 20);
 await size("xl");
 const sharp = p.locator("[data-testid=review-thumb][data-sharp=true]");
 const larger = (await renders()) - before;
