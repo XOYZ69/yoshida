@@ -5,7 +5,7 @@
 // "Open project file", and a backup of many projects.
 //
 //   node --experimental-strip-types tests/backup.mjs
-import { unzipSync } from "fflate";
+import { unzipSync, zipSync } from "fflate";
 import {
 	backupName,
 	backupZip,
@@ -208,6 +208,27 @@ const enc = (s) => new TextEncoder().encode(s);
 		"backup name",
 		backupName("My Game", new Date(2026, 11, 3)),
 		"my-game-backup-2026-12-03.yoshida",
+	);
+}
+
+// ------------------------------------------------------------ archives from elsewhere
+
+{
+	const z = (o) =>
+		zipSync(Object.fromEntries(Object.entries(o).map(([k, v]) => [k, enc(v)])));
+	const r = filesFromZip(
+		z({
+			"p/yoshida.json": "{}",
+			"p/docs/out": "a file named out",
+			"p/notes/.yoshida": "a file named .yoshida",
+			"p/out/x.png": "render output",
+			"p/node_modules/a.js": "x",
+		}),
+	);
+	eq(
+		"only folders are skipped by name, not files",
+		[...r.files.keys()].sort(),
+		["docs/out", "notes/.yoshida", "yoshida.json"],
 	);
 }
 

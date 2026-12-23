@@ -564,7 +564,14 @@ export function filesFromZip(data: Uint8Array): {
 			editor.set(rel.slice(EDITOR_DATA_DIR.length), all[p]);
 			continue;
 		}
-		if (rel.split("/").some((x) => skipDirs.has(x))) continue;
+		// Folders the CLI skips (out/, .git/, ...); a file of that name stays.
+		if (
+			rel
+				.split("/")
+				.slice(0, -1)
+				.some((x) => skipDirs.has(x))
+		)
+			continue;
 		files.set(rel, all[p]);
 	}
 	return { name: strip ? first : null, files, editor };
