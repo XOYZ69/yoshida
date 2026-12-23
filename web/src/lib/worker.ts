@@ -40,7 +40,8 @@ type Msg = { id: number } & (
 	| { op: "files"; files: [string, Uint8Array][] }
 	| { op: "put"; path: string; data: Uint8Array }
 	| { op: "remove"; path: string }
-	| { op: "check" }
+	| { op: "check"; lang?: string }
+	| { op: "strings"; lang?: string }
 	| { op: "memory" }
 	| { op: "render"; args: object }
 	| { op: "encode"; args: object; encodings: Encoding[] }
@@ -54,7 +55,13 @@ type Msg = { id: number } & (
 	| { op: "svg"; args: object }
 	| { op: "renderAll"; args: object; ids: string[] }
 	| { op: "measure"; args: object; cards: number[] }
-	| { op: "checkCards"; set: string; date: string; now: string }
+	| {
+			op: "checkCards";
+			set: string;
+			date: string;
+			now: string;
+			lang?: string;
+	  }
 	| { op: "scope"; set: string; path: string; component_preview?: object }
 	| {
 			op: "barcode";
@@ -85,6 +92,7 @@ type Msg = { id: number } & (
 			cards: number;
 			vector?: boolean;
 			scale?: number;
+			lang?: string;
 	  }
 );
 
@@ -248,7 +256,19 @@ async function handle(
 			return { result: null };
 		}
 		case "check":
-			return { result: request({ op: "check" }).json };
+			return {
+				result: request({
+					op: "check",
+					...(msg.lang ? { lang: msg.lang } : {}),
+				}).json,
+			};
+		case "strings":
+			return {
+				result: request({
+					op: "strings",
+					...(msg.lang ? { lang: msg.lang } : {}),
+				}).json,
+			};
 		case "memory":
 			// The engine's memory never shrinks: this is the most any request needed.
 			return { result: { bytes: wasm?.memory.buffer.byteLength ?? 0 } };
@@ -383,6 +403,7 @@ async function handle(
 					set: msg.set,
 					date: msg.date,
 					now: msg.now,
+					...(msg.lang ? { lang: msg.lang } : {}),
 				}).json,
 			};
 		case "barcode":
@@ -394,6 +415,7 @@ async function handle(
 		case "pdf": {
 			// One page per request, so the page can show real progress.
 			request({ op: "pdf_begin" });
+			const lang = msg.lang ? { lang: msg.lang } : {};
 			const diagnostics: unknown[] = [];
 			const seen = new Set<string>();
 			for (let i = 0; i < msg.cards; i++) {
@@ -406,6 +428,7 @@ async function handle(
 					crop_marks: msg.crop_marks,
 					vector: msg.vector,
 					scale: msg.scale,
+					...lang,
 				});
 				// Problems in the design come back with every page; keep one of each.
 				for (const d of page.json.diagnostics ?? []) {

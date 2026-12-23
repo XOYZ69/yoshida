@@ -178,6 +178,39 @@ export type RenderArgs = {
 	except?: string[];
 	/** For a component set ("component:<path>"). */
 	component_preview?: ComponentPreview;
+	/** A language of the project: the card with the texts of lang/<code>.strings.json. */
+	lang?: string;
+};
+
+/** A project's languages in yoshida.json. */
+export type Languages = { source: string; targets: string[] };
+
+/** One text the strings file of a language can translate (the `strings` op). */
+export type StringEntry = {
+	kind: "card" | "design";
+	/** Where the string goes: cards → file → card → key, or designs → file → key. */
+	file: string;
+	card: string | null;
+	key: string;
+	/** The text in the source language (a design text: the template as written). */
+	source: string;
+	/** The string of the strings file; null when it has none. */
+	text: string | null;
+	/** False for a text without letters, which needs no string. */
+	needed: boolean;
+	/** Where the source text is written. */
+	at: { file: string; path: string };
+	set: string;
+	/** The card (card texts) or the layer (design texts). */
+	index: number;
+};
+
+export type StringsResult = {
+	languages: Languages | null;
+	lang: string | null;
+	file: string | null;
+	entries: StringEntry[];
+	diagnostics: Diagnostic[];
 };
 
 /** The file type of a sheet, with the quality (1 to 100) and the `#rrggbb` background of a JPEG or WebP. */
@@ -361,8 +394,8 @@ export class Engine {
 		return this.call<null>({ op: "remove", path });
 	}
 
-	async check() {
-		const r = await this.call<CheckResult>({ op: "check" });
+	async check(lang?: string) {
+		const r = await this.call<CheckResult>({ op: "check", lang });
 		// Item fields come as "text" or { type, options, default }.
 		for (const s of [...(r.project?.sets ?? []), ...(r.components ?? [])])
 			for (const p of s.params) {
@@ -381,13 +414,22 @@ export class Engine {
 		return r;
 	}
 
-	/** Every card of a set evaluated without drawing: errors that depend on card data. */
-	checkCards(set: string, clock: Clock) {
+	/** Every card of a set evaluated without drawing: errors that depend on card data. With `lang`, in that language. */
+	checkCards(set: string, clock: Clock, lang?: string) {
 		return this.call<{ diagnostics: Diagnostic[] }>({
 			op: "checkCards",
 			set,
 			...clock,
+			lang,
 		});
+	}
+
+	/**
+	 * Every text of the project a strings file can translate, with its
+	 * string in `lang` (none: every text is null), for the Translate stage.
+	 */
+	strings(lang?: string) {
+		return this.call<StringsResult>({ op: "strings", lang });
 	}
 
 	/**
@@ -451,6 +493,7 @@ export class Engine {
 		cards: number,
 		progress?: (done: number) => void,
 		vector?: { scale?: number },
+		lang?: string,
 	) {
 		return this.call<{
 			pages: number;
@@ -465,6 +508,7 @@ export class Engine {
 				cards,
 				vector: vector !== undefined,
 				scale: vector?.scale,
+				lang,
 			},
 			[],
 			progress,
