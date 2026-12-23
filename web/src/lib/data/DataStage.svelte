@@ -9,7 +9,7 @@
 // the address bar, Ctrl+K and the other stages follow it.
 import { onDestroy, tick, untrack } from "svelte";
 import type { Param, SetInfo } from "../engine";
-import { cardIdRe, textOf } from "../project";
+import { cardIdRe } from "../project";
 import { needsReview, type QaStatus, statusLabel } from "../qa";
 import type { Project } from "../state/project.svelte";
 import type { Review } from "../state/review.svelte";
@@ -22,6 +22,7 @@ import {
 	applyEdits,
 	type CardsFile,
 	cardCount,
+	cardText,
 	deleteCards,
 	duplicateCards,
 	extraKeys,
@@ -80,8 +81,9 @@ let {
 	text: (path: string) => string;
 	/** Writes a file as one undo step (a key joins quick changes of one field). */
 	write: (path: string, text: string, key?: string) => void;
-	undo: () => void;
-	redo: () => void;
+	/** Undo and redo return the files they put back. */
+	undo: () => string[] | undefined;
+	redo: () => string[] | undefined;
 	goToCard: (set: string, index: number | null) => void;
 	/** A card got another id (pins follow it). */
 	renamed: (set: string, from: string, to: string) => void;
@@ -104,7 +106,10 @@ const parsed = $derived.by((): { file: CardsFile | null; error: string } => {
 	if (!path) return { file: null, error: "" };
 	if (!source) return { file: null, error: `${path} is not in the project.` };
 	try {
-		return { file: readCards(path, textOf(source)), error: "" };
+		return {
+			file: readCards(path, cardText(path, source), hasBom(source)),
+			error: "",
+		};
 	} catch (e) {
 		return {
 			file: null,
@@ -129,6 +134,24 @@ const coreIndex = $derived.by(() => {
 		if (!m.has(c.id)) m.set(c.id, i);
 	});
 	return m;
+});
+/**
+ * Each card's index in the check's cards, by its position in the file (-1
+ * when the check does not have it). The core skips only the entries it
+ * cannot read, so the n-th readable card is its n-th card, also when ids
+ * repeat; a check from before the last edit falls back to the id.
+ */
+const coreOf = $derived.by(() => {
+	const out = new Array<number>(count).fill(-1);
+	const f = file;
+	if (!f || !set) return out;
+	let k = 0;
+	for (let r = 0; r < count; r++) {
+		if (!rowOk(f, r)) continue;
+		out[r] = set.cards[k]?.id === ids[r] ? k : (coreIndex.get(ids[r]) ?? -1);
+		k++;
+	}
+	return out;
 });
 const sv = $derived(ui.of(`${project.id ?? project.name}|${set?.name ?? ""}`));
 
@@ -182,8 +205,8 @@ function cardValue(row: number, key: string): unknown {
 }
 
 function qaOf(row: number): QaStatus | null {
-	const ci = coreIndex.get(ids[row]);
-	return ci === undefined ? null : (review.statuses[ci] ?? null);
+	const ci = coreOf[row] ?? -1;
+	return ci < 0 ? null : (review.statuses[ci] ?? null);
 }
 
 const qaRank: Record<QaStatus, number> = {
@@ -259,8 +282,11 @@ const filterKeys = $derived([
 	...extras,
 ]);
 
+// What a cell shows depends on the file and on the design's params.
 const hay = $derived.by(() => {
 	void file;
+	void paramOf;
+	void filterKeys;
 	return new Map<number, string>();
 });
 
@@ -322,12 +348,14 @@ function leadPlace() {
 	clearTimeout(lead);
 	lead = undefined;
 	if (!set || cursorRow < 0) return;
-	const ci = coreIndex.get(ids[cursorRow]);
-	if (ci !== undefined && ci !== project.cardIndex) goToCard(set.name, ci);
+	const ci = coreOf[cursorRow] ?? -1;
+	if (ci >= 0 && ci !== project.cardIndex) goToCard(set.name, ci);
 }
 
 function followPlace(id: string | undefined) {
-	const r = id ? ids.indexOf(id) : -1;
+	// The place's own card, also when another card has the same id.
+	const at = coreOf.indexOf(project.cardIndex);
+	const r = id ? (at >= 0 && ids[at] === id ? at : ids.indexOf(id)) : -1;
 	const next = r >= 0 ? r : Math.min(Math.max(cursorRow, 0), count - 1);
 	if (next !== cursorRow) cursorRow = next;
 	grid?.goto(next);
@@ -373,9 +401,10 @@ function onrow(row: number) {
 /** Changes the card file: read it, change it, write it back as one undo step. */
 function mutate<T>(fn: (f: CardsFile) => T, key?: string): T | undefined {
 	if (!path) return undefined;
-	const before = text(path);
 	try {
-		const f = readCards(path, before, hasBom(project.files.get(path)));
+		const bytes = project.files.get(path);
+		const before = bytes ? cardText(path, bytes) : text(path);
+		const f = readCards(path, before, hasBom(bytes));
 		const r = fn(f);
 		const out = writeCards(f);
 		if (out !== before) write(path, out, key);
@@ -470,7 +499,10 @@ async function remove() {
 		confirm: "Delete",
 		danger: true,
 	});
-	if (!ok) return;
+	if (!ok) {
+		grid?.focus();
+		return;
+	}
 	const first = Math.min(...rows);
 	if (
 		mutate((f) => {
@@ -654,8 +686,8 @@ function onkey(e: KeyboardEvent) {
 	const k = e.key.toLowerCase();
 	if (mod && !e.altKey && !typing && (k === "z" || k === "y")) {
 		e.preventDefault();
-		if (k === "y" || e.shiftKey) redo();
-		else undo();
+		const again = k === "y" || e.shiftKey;
+		undone(again ? redo() : undo(), again ? "Redid" : "Undid");
 		return;
 	}
 	if (k === "escape" && sv.list && drawer?.contains(t)) {
@@ -678,6 +710,21 @@ function onkey(e: KeyboardEvent) {
 			?.focus();
 	else return;
 	e.preventDefault();
+}
+
+/**
+ * After undo or redo: a change in another set's cards is shown there (the
+ * set opens), any other file is named, so nothing changes out of sight.
+ */
+function undone(paths: string[] | undefined, what: string) {
+	if (!paths?.length || (path && paths.includes(path))) return;
+	const other = project.sets.find(
+		(s) => s.cards_file && paths.includes(s.cards_file),
+	);
+	if (other) {
+		goToCard(other.name, null);
+		say(`${what} a change to the cards of ${other.name}.`);
+	} else say(`${what} a change to ${paths.join(", ")}.`);
 }
 
 function setView(v: "grid" | "record") {
@@ -747,7 +794,7 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
         {/if}
       </div>
     {:else if !file}
-      <div class="empty"><p class="err">{parsed.error}</p><p class="muted">Fix the file in Design (Advanced, JSON); nothing here changes it.</p></div>
+      <div class="empty"><p class="err">{parsed.error}</p><p class="muted">Nothing here changes it. Fix the file (in Design, Advanced, JSON, or where it was made) and its cards open here.</p></div>
     {:else if importing}
       <ImportPanel {params} {file} {path} {dropped} onapply={runImport} oncancel={closeImport} />
     {:else}
@@ -785,8 +832,8 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
           {/if}
         {/if}
         <span class="spacer"></span>
-        <button class="mini" onclick={() => openImport()} title="Add or update cards from a CSV, TSV or JSON file, or cells pasted from a spreadsheet; a file dropped on the grid opens here too" data-testid="import-cards"><Icon name="upload" /> Import…</button>
-        <button class="mini" onclick={addCard} title="Add a card after the current one" data-testid="add-card"><Icon name="plus" /> Card</button>
+        <button class="mini" onclick={() => openImport()} title="Add or update cards from a CSV, TSV or JSON file, or cells pasted from a spreadsheet; a file dropped on the grid opens here too" data-testid="import-cards" aria-label="Import cards"><Icon name="upload" /><span class="t"> Import…</span></button>
+        <button class="mini" onclick={addCard} title="Add a card after the current one" data-testid="add-card" aria-label="Add a card"><Icon name="plus" /><span class="t"> Card</span></button>
         <button class="ic" onclick={duplicate} disabled={!rowsToChange().length} title="Duplicate the selected cards" aria-label="Duplicate the selected cards" data-testid="duplicate-cards"><Icon name="copy" /></button>
         <button class="ic" onclick={remove} disabled={cursorRow < 0} title="Delete the selected cards" aria-label="Delete the selected cards" data-testid="delete-cards"><Icon name="trash" /></button>
         <button class="ic" onclick={() => move(rowsToChange(), -1)} disabled={viewed || cursorRow <= 0} title={viewed ? 'Clear the sort and filter to move cards' : 'Move up in the file (Alt+Up)'} aria-label="Move the selected cards up"><Icon name="up" /></button>
@@ -987,6 +1034,7 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
     min-height: 0;
     display: flex;
     flex-direction: column;
+    container-type: inline-size;
   }
   .tools {
     display: flex;
@@ -998,6 +1046,18 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
     background: var(--bg);
     flex: none;
     min-width: 0;
+  }
+  /* Only the filter gives way when the stage is narrow (the preview open on a laptop). */
+  .tools > :global(*) {
+    flex: none;
+  }
+  .tools > .spacer {
+    flex: 1;
+  }
+  @container (max-width: 860px) {
+    .tools .t {
+      display: none;
+    }
   }
   .tools button {
     font-size: 12px;
@@ -1039,7 +1099,9 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
     position: relative;
     z-index: 1;
   }
-  .filter {
+  .tools > .filter {
+    flex: 0 1 190px;
+    min-width: 70px;
     width: 190px;
     height: 24px;
     font-size: 12px !important;

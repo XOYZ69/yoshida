@@ -71,21 +71,25 @@ export class History {
 		this.#redo = [];
 	}
 
-	undo() {
+	/** Puts the last step back; returns the files it changed. */
+	undo(): string[] {
 		const s = this.#undo.at(-1);
-		if (!s) return;
+		if (!s) return [];
 		this.#undo = this.#undo.slice(0, -1);
 		this.#redo = [...this.#redo, s.map((f) => this.#current(f.path))];
 		this.#lastKey = "";
 		this.#write(s);
+		return s.map((f) => f.path);
 	}
 
-	redo() {
+	/** Does the last undone step again; returns the files it changed. */
+	redo(): string[] {
 		const s = this.#redo.at(-1);
-		if (!s) return;
+		if (!s) return [];
 		this.#redo = this.#redo.slice(0, -1);
 		this.#undo = [...this.#undo, s.map((f) => this.#current(f.path))];
 		this.#lastKey = "";
 		this.#write(s);
+		return s.map((f) => f.path);
 	}
 }

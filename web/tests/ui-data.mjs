@@ -158,9 +158,11 @@ async function waitStored(path, test, timeout = 8000) {
 }
 
 const enc = (o) =>
-	new TextEncoder().encode(
-		typeof o === "string" ? o : JSON.stringify(o, null, 2),
-	);
+	o instanceof Uint8Array
+		? o
+		: new TextEncoder().encode(
+				typeof o === "string" ? o : JSON.stringify(o, null, 2),
+			);
 async function openZip(name, files) {
 	await p.click(".project-btn");
 	const chooser = p.waitForEvent("filechooser");
@@ -803,6 +805,156 @@ ok(
 	"Design's card form writes through the same list editor",
 	JSON.parse(g).cards.find((x) => x.id === "c3").tags.length === 3,
 );
+
+// ------------------------------------------------------------ files the core reads, never garbled
+
+{
+	const small = {
+		format: 1,
+		name: "Small",
+		canvas: { width: 200, height: 280, background: "#FFFFFF" },
+		params: {
+			name: { type: "text", default: "Card" },
+			cost: { type: "integer", default: 0 },
+		},
+		layers: [
+			{
+				id: "t",
+				type: "text",
+				at: { x: 10, y: 30 },
+				text: "{name}",
+				size: 16,
+				color: "#000000",
+			},
+		],
+	};
+	const sets = [
+		["j", "cards/j.cards.json"],
+		["q", "cards/q.cards.csv"],
+		["w", "cards/w.cards.csv"],
+		["r", "cards/r.cards.json"],
+	];
+	const quoted = 'id,name,cost\na,5" tall,1\nb,B,2\nc,C,3\n';
+	await openZip("safe", {
+		"yoshida.json": {
+			format: 1,
+			sets: sets.map(([name, cards]) => ({
+				name,
+				design: "designs/s.design.json",
+				cards,
+			})),
+		},
+		"designs/s.design.json": small,
+		"cards/j.cards.json": {
+			format: 1,
+			cards: [
+				"garbage",
+				{ id: "b", name: "B", cost: 2 },
+				{ id: "c", name: "C", cost: 3 },
+			],
+		},
+		"cards/q.cards.csv": quoted,
+		"cards/w.cards.csv": Uint8Array.from([
+			...Buffer.from("id,name\na,Caf"),
+			0xe9,
+			...Buffer.from("\nb,B\n"),
+		]),
+		"cards/r.cards.json": {
+			format: 1,
+			cards: ["c1", "c2", "c3", "c4"].map((id, i) => ({ id, name: `N${i}` })),
+		},
+	});
+	await p.keyboard.press("Alt+3");
+	await grid.waitFor();
+	await clickCell(0, "name");
+	await clickCell(2, "cost", { modifiers: ["Shift"] });
+	await p.keyboard.press("Control+d");
+	await p.waitForTimeout(400);
+	const j = JSON.parse(
+		await waitStored("cards/j.cards.json", (t) => !!t),
+	).cards;
+	ok(
+		"fill down from an unreadable card clears nothing",
+		j[1].name === "B" &&
+			j[2].cost === 3 &&
+			/cannot be read/.test(await status()),
+		JSON.stringify(j),
+	);
+
+	await p.click("[data-testid=data-sets] button:has-text('q')");
+	await p.waitForTimeout(400);
+	const main = p.locator("[data-testid=stage-data] .main");
+	ok(
+		"a CSV the core rejects cannot be read, and shows where",
+		/cannot be read: line 2: quote inside an unquoted field/.test(
+			await main.innerText(),
+		) && (await grid.count()) === 0,
+	);
+	ok("and is left as it is", (await stored("cards/q.cards.csv")) === quoted);
+
+	await p.click("[data-testid=data-sets] button:has-text('w')");
+	await p.waitForTimeout(400);
+	ok(
+		"a card file that is not UTF-8 is not edited here",
+		/not UTF-8/.test(await main.innerText()) && (await grid.count()) === 0,
+	);
+
+	// The review filter hides a card while its next cell is being typed:
+	// the value still goes to the card the editor opened on.
+	await p.click("[data-testid=data-sets] button:has-text('r')");
+	await grid.waitFor();
+	await p.click("[data-testid=view-record]");
+	await p.waitForTimeout(300);
+	for (let i = 0; i < 4; i++) {
+		await blur();
+		await p.keyboard.press("a");
+		await p.waitForTimeout(250);
+		await p.keyboard.press("j");
+		await p.waitForTimeout(400);
+	}
+	await p.click("[data-testid=view-grid]");
+	await p.waitForTimeout(300);
+	await p
+		.locator("[data-testid=stage-data] .tools button.select")
+		.first()
+		.click();
+	await p.locator('[role=option]:has-text("Approved")').click();
+	await p.waitForTimeout(500);
+	await clickCell(0, "name");
+	await p.keyboard.type("EDIT0");
+	await p.keyboard.press("Enter");
+	await p.keyboard.type("SECOND");
+	await p.waitForTimeout(2500);
+	await p.keyboard.press("Enter");
+	const r = JSON.parse(
+		await waitStored("cards/r.cards.json", (t) => t.includes("SECOND")),
+	).cards.map((x) => x.name);
+	ok(
+		"an edit lands on its card when the order changes while typing",
+		JSON.stringify(r) === '["EDIT0","SECOND","N2","N3"]',
+		JSON.stringify(r),
+	);
+	await p
+		.locator("[data-testid=stage-data] .tools button.select")
+		.first()
+		.click();
+	await p.locator('[role=option]:has-text("All cards")').click();
+
+	// Undo in one set takes back the last change, made in another: it is shown.
+	await p.click("[data-testid=data-sets] button:has-text('j')");
+	await grid.waitFor();
+	await grid.focus();
+	await p.keyboard.press("Control+z");
+	await p.waitForTimeout(500);
+	ok(
+		"undo of a change in another set goes there",
+		(
+			await p.locator("[data-testid=data-sets] [aria-current=true]").innerText()
+		).startsWith("r") &&
+			/Undid a change to the cards of r/.test(await status()),
+		await status(),
+	);
+}
 
 // ------------------------------------------------------------ the cocktails, for the screenshots
 
