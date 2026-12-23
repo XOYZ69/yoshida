@@ -1141,10 +1141,12 @@ fn checkNames(arena: Allocator, names: y.outname.Names, sets: []const *const y.p
         }
         if (!whole or fronts == 0) continue;
         const base = try names.whole(arena, set);
+        // With the extension, as another set may write cards of that name.
         // Several sheets are numbered: "a-2.png" may be the name of a set, too.
+        const ext = if (args.pdf) "pdf" else card_ext;
         const files = if (args.pdf) 1 else y.sheetplan.sheetCount(spec.?, fronts);
         for (0..files) |k| {
-            const file = if (files > 1) try std.fmt.allocPrint(arena, "{s}-{d}", .{ base, k + 1 }) else base;
+            const file = if (files > 1) try std.fmt.allocPrint(arena, "{s}-{d}.{s}", .{ base, k + 1, ext }) else try std.fmt.allocPrint(arena, "{s}.{s}", .{ base, ext });
             if (!try claimName(arena, &taken, file, .{ .set = set.name }, loose, err)) return false;
         }
     }
@@ -1684,6 +1686,38 @@ test "the last slot is checked for every set before anything is written" {
     w = .fixed(&buf);
     try std.testing.expect(!try check(a, &proj, both[0..1], &.{ "render", "p", "--sheet", "1x1", "--sheet-last", "blank" }, &w));
     try std.testing.expect(try check(a, &proj, &both, &.{ "render", "p", "--sheet", "1x1" }, &w));
+}
+
+test "a sheet and a card file of one name are found before anything is written" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var mem = y.project.MemFs.init(std.testing.allocator);
+    defer mem.deinit();
+    try mem.put("yoshida.json",
+        \\{ "format": 1, "name": "t", "sets": [
+        \\  { "name": "a", "design": "d.design.json", "cards": "a.cards.json", "sheet": { "cols": 2, "rows": 2 }, "output_name": "{set}" },
+        \\  { "name": "b", "design": "d.design.json", "cards": "b.cards.json", "output_name": "{id}" } ] }
+    );
+    try mem.put("d.design.json",
+        \\{ "format": 1, "name": "d", "canvas": { "width": 4, "height": 4 },
+        \\  "layers": [ { "id": "r", "type": "rect", "box": { "x": 0, "y": 0, "w": 4, "h": 4 }, "fill": "#FF0000" } ] }
+    );
+    try mem.put("a.cards.json", "{\"format\":1,\"design\":\"d.design.json\",\"cards\":[{\"id\":\"x\"}]}");
+    try mem.put("b.cards.json", "{\"format\":1,\"design\":\"d.design.json\",\"cards\":[{\"id\":\"a\"}]}");
+    var diags = y.diag.List.init(a);
+    const proj = try y.project.load(a, mem.vfs(), &diags);
+    try std.testing.expectEqual(@as(usize, 0), diags.errorCount());
+    const both = [_]*const y.project.Set{ proj.findSet("a").?, proj.findSet("b").? };
+    var buf: [512]u8 = undefined;
+    var w: Io.Writer = .fixed(&buf);
+    const args = try parseArgs(a, &.{ "render", "p", "--sheet", "auto" });
+    const opts = try sheetOptions(args, &w);
+    const names: y.outname.Names = .{ .proj = &proj };
+    try std.testing.expect(!try checkNames(a, names, &both, opts, args, "png", &w));
+    try std.testing.expect(std.mem.indexOf(u8, w.buffered(), "would both be written as 'a.png'") != null);
+    // One of them alone is fine.
+    try std.testing.expect(try checkNames(a, names, both[0..1], opts, args, "png", &w));
 }
 
 test "the manifest lists written files relative to its folder" {
