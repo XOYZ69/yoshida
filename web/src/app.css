@@ -34,20 +34,10 @@
 	--logo-card-2: light-dark(#9db5fb, #3f5597);
 	--logo-card-3: light-dark(#c9d7fd, #2c3757);
 	--logo-ink: light-dark(#ffffff, #1b1b1f);
+	/* Approved, done and other good news (editor only). */
+	--ok: light-dark(#2a7d3f, #5fd17b);
 	/* File type icons in the Files tab (editor only). Each one is at least
 	   3:1 against --bg, --hover and --sel in both themes. */
-	/* Components (layers shared between designs); groups use the accent. */
-	--component: light-dark(#b23cc4, #e08cf0);
-	/* Colour tags of layers, mixed faintly into the row in the layer list. */
-	--tag-red: light-dark(#d9412e, #ff6b5c);
-	--tag-orange: light-dark(#e07a10, #f59a3c);
-	--tag-yellow: light-dark(#d4a900, #f0c63c);
-	--tag-green: light-dark(#2f8a3e, #5cc46c);
-	--tag-teal: light-dark(#0f8a8a, #3cc4c0);
-	--tag-blue: light-dark(#3b6cf6, #6e93ff);
-	--tag-purple: light-dark(#8a4fd6, #b48cff);
-	--tag-pink: light-dark(#c2387a, #f07ab0);
-	--tag-gray: light-dark(#6b7480, #9eabbc);
 	--file-design: light-dark(#3b6cf6, #6e93ff);
 	--file-component: var(--component);
 	--file-cards: light-dark(#2f8a3e, #5cc46c);
@@ -58,6 +48,66 @@
 	--file-text: light-dark(#5d6878, #9eabbc);
 	--file-image: light-dark(#c2387a, #f07ab0);
 	--mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+/* Colour tags of layers, mixed faintly into the row in the layer list, and
+   components (layers shared between designs; groups use the accent). The
+   user picks a palette in the settings (settings/prefs.ts); data-palette on
+   any other element shows that palette there. */
+:root,
+[data-palette="standard"] {
+	--component: light-dark(#b23cc4, #e08cf0);
+	--tag-red: light-dark(#d9412e, #ff6b5c);
+	--tag-orange: light-dark(#e07a10, #f59a3c);
+	--tag-yellow: light-dark(#d4a900, #f0c63c);
+	--tag-green: light-dark(#2f8a3e, #5cc46c);
+	--tag-teal: light-dark(#0f8a8a, #3cc4c0);
+	--tag-blue: light-dark(#3b6cf6, #6e93ff);
+	--tag-purple: light-dark(#8a4fd6, #b48cff);
+	--tag-pink: light-dark(#c2387a, #f07ab0);
+	--tag-gray: light-dark(#6b7480, #9eabbc);
+}
+
+/* Okabe and Ito's eight colours, and a dark indigo. */
+[data-palette="okabe-ito"] {
+	--component: light-dark(#b34e00, #f0a060);
+	--tag-red: #d55e00;
+	--tag-orange: #e69f00;
+	--tag-yellow: #f0e442;
+	--tag-green: #009e73;
+	--tag-teal: #56b4e9;
+	--tag-blue: #0072b2;
+	--tag-purple: light-dark(#332288, #7d6fd6);
+	--tag-pink: #cc79a7;
+	--tag-gray: light-dark(#6b7480, #b8c0cc);
+}
+
+/* Paul Tol's "muted" qualitative scheme. */
+[data-palette="muted"] {
+	--component: light-dark(#882255, #dd7fa8);
+	--tag-red: #cc6677;
+	--tag-orange: #999933;
+	--tag-yellow: #ddcc77;
+	--tag-green: #117733;
+	--tag-teal: #44aa99;
+	--tag-blue: #88ccee;
+	--tag-purple: light-dark(#332288, #7466cc);
+	--tag-pink: light-dark(#882255, #b0407a);
+	--tag-gray: light-dark(#b5b5b5, #c4c4c4);
+}
+
+/* Steps of lightness, dark to light, along one run of hues (viridis). */
+[data-palette="lightness"] {
+	--component: light-dark(#b34e00, #f0a060);
+	--tag-red: light-dark(#440154, #5b2a86);
+	--tag-orange: light-dark(#472d7b, #5a4fa3);
+	--tag-yellow: light-dark(#3b528b, #4a6cb0);
+	--tag-green: light-dark(#2c728e, #3a88ab);
+	--tag-teal: light-dark(#21918c, #2ba59f);
+	--tag-blue: light-dark(#28ae80, #35bd8c);
+	--tag-purple: light-dark(#5ec962, #6dd571);
+	--tag-pink: light-dark(#addc30, #b9e548);
+	--tag-gray: light-dark(#fde725, #fdef7a);
 }
 
 :root[data-theme="light"] {
@@ -205,7 +255,8 @@ body.dragging-ui {
 .btn-group > :not(:first-child) {
 	border-left: 1px solid var(--line);
 }
-.btn-group > button:hover:not(:disabled):not(.active):not([aria-selected="true"]) {
+.btn-group
+	> button:hover:not(:disabled):not(.active):not([aria-selected="true"]) {
 	background: var(--hover);
 }
 .btn-group > button.active,

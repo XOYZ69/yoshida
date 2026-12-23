@@ -24,7 +24,7 @@ const glyph: Record<QaStatus, string> = {
     color: var(--muted);
   }
   .approved {
-    color: light-dark(#2a7d3f, #5fd17b);
+    color: var(--ok);
   }
   .needs-changes {
     color: var(--err);

@@ -45,12 +45,17 @@ let input: HTMLTextAreaElement | undefined = $state();
 
 const cur = $derived(selected ? rows.findIndex((r) => r.key === selected) : -1);
 const first = $derived(Math.max(0, Math.floor(scrollTop / ROW) - 8));
-const last = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewH) / ROW) + 8));
-const editAt = $derived(editing ? rows.findIndex((r) => r.key === editing) : -1);
+const last = $derived(
+	Math.min(rows.length, Math.ceil((scrollTop + viewH) / ROW) + 8),
+);
+const editAt = $derived(
+	editing ? rows.findIndex((r) => r.key === editing) : -1,
+);
 /** The rows drawn: those in view, and the one being edited wherever it is, so its editor (and draft) stays. */
 const shown = $derived.by(() => {
 	const list = rows.slice(first, last).map((r, k) => ({ r, i: first + k }));
-	if (editAt >= 0 && (editAt < first || editAt >= last)) list.push({ r: rows[editAt], i: editAt });
+	if (editAt >= 0 && (editAt < first || editAt >= last))
+		list.push({ r: rows[editAt], i: editAt });
 	return list;
 });
 
@@ -87,11 +92,15 @@ async function commit(move: number) {
 	const at = rows.findIndex((x) => x.key === key);
 	// A row that left the rows (its editor lost the focus as it went) is
 	// still written, in the language it was typed for.
-	const r = at >= 0 ? rows[at] : editLang === lang ? (editRow ?? undefined) : undefined;
+	const r =
+		at >= 0 ? rows[at] : editLang === lang ? (editRow ?? undefined) : undefined;
 	// The row to go to, by key and before the write: the write can take the
 	// written row out of the rows (a Missing or Problems filter), and then a
 	// position would skip one.
-	const goal = move && r ? rows[Math.max(0, Math.min(rows.length - 1, at + move))] : undefined;
+	const goal =
+		move && r
+			? rows[Math.max(0, Math.min(rows.length - 1, at + move))]
+			: undefined;
 	editing = null;
 	editRow = null;
 	if (r) {
@@ -118,7 +127,11 @@ function onkey(e: KeyboardEvent) {
 	const page = Math.max(1, Math.floor((viewH - HEAD) / ROW) - 1);
 	const r = rows[cur];
 	if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-		const i = nextMissing(rows, cur < 0 ? -1 : cur, e.key === "ArrowDown" ? 1 : -1);
+		const i = nextMissing(
+			rows,
+			cur < 0 ? -1 : cur,
+			e.key === "ArrowDown" ? 1 : -1,
+		);
 		if (i !== null) pick(i);
 	} else if (e.key === "ArrowDown") pick(cur + 1);
 	else if (e.key === "ArrowUp") pick(cur < 0 ? 0 : cur - 1);
@@ -129,7 +142,8 @@ function onkey(e: KeyboardEvent) {
 	else if ((e.key === "Enter" || e.key === "F2") && r) void edit(r);
 	else if ((e.key === "Delete" || e.key === "Backspace") && r && !locked) {
 		if (r.entry.text !== null) onwrite(r, null);
-	} else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && r) void edit(r, e.key);
+	} else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && r)
+		void edit(r, e.key);
 	else return;
 	e.preventDefault();
 	e.stopPropagation();
@@ -159,11 +173,18 @@ const STATUS: Record<Row["status"], string> = {
 function bar(r: Row) {
 	const len = textLength(r.entry.text ?? "");
 	const max = r.max ?? Math.max(textLength(r.entry.source), 1) * 1.5;
-	return { len, w: Math.min(1, len / max), over: r.max !== null && len > r.max };
+	return {
+		len,
+		w: Math.min(1, len / max),
+		over: r.max !== null && len > r.max,
+	};
 }
 
 /** Where a text is, in a few words: the card's id, or the design layer's. */
-const whereOf = (r: Row) => (r.entry.kind === "card" ? (r.entry.card ?? "") : r.entry.key.replace(/\.text$/, ""));
+const whereOf = (r: Row) =>
+	r.entry.kind === "card"
+		? (r.entry.card ?? "")
+		: r.entry.key.replace(/\.text$/, "");
 const fieldOf = (r: Row) => (r.entry.kind === "card" ? r.entry.key : "text");
 
 // The edited row left the rows (a filter, new texts from the core) while
@@ -393,7 +414,7 @@ $effect(() => {
   }
   .chip.done {
     background: light-dark(#e3f1e6, #1f3a26);
-    color: light-dark(#2a7d3f, #5fd17b);
+    color: var(--ok);
   }
   .chip.missing {
     background: light-dark(#fbefd2, #3a2f12);

@@ -3,7 +3,14 @@
 // clear, and a list of comments that can be pinned to the card. The state
 // lives in qa.json (see ../qa.ts); the keys are handled in App.svelte.
 import { untrack } from "svelte";
-import { type QaComment, type QaEntry, type QaMark, type QaStatus, openComments, statusLabel } from "../qa";
+import {
+	openComments,
+	type QaComment,
+	type QaEntry,
+	type QaMark,
+	type QaStatus,
+	statusLabel,
+} from "../qa";
 import QaBadge from "./QaBadge.svelte";
 
 let {
@@ -29,7 +36,10 @@ let {
 	/** Records a review of the card as it is now; null removes the mark. */
 	onmark: (mark: QaMark | null) => void;
 	oncomment: (text: string) => void;
-	onedit: (id: string, patch: Partial<Pick<QaComment, "text" | "resolved" | "x" | "y">>) => void;
+	onedit: (
+		id: string,
+		patch: Partial<Pick<QaComment, "text" | "resolved" | "x" | "y">>,
+	) => void;
 	onremove: (id: string) => void;
 	/** The comment waiting for a click on the card to be pinned. */
 	pinTarget?: string | null;
@@ -161,7 +171,7 @@ function add() {
     font-size: 12px;
   }
   .ok.on {
-    border-color: light-dark(#2a7d3f, #5fd17b);
+    border-color: var(--ok);
   }
   .bad.on {
     border-color: var(--err);
