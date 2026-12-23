@@ -10,7 +10,7 @@
 
 import { untrack } from "svelte";
 import DataPreview from "../data/DataPreview.svelte";
-import type { CardInfo } from "../engine";
+import type { CardInfo, Diagnostic } from "../engine";
 import type { Files } from "../project";
 import { textOf } from "../project";
 import type { Go } from "../projectstage/go";
@@ -21,7 +21,7 @@ import { setLabelByName } from "../settings/state.svelte";
 import { Panel, sidePanels, winH } from "../state/layout.svelte";
 import type { Project } from "../state/project.svelte";
 import type { Review } from "../state/review.svelte";
-import type { LangRenders } from "../translate/renders.svelte";
+import type { TranslateUi } from "../translate/state.svelte";
 import { overlay } from "../ui/overlay.svelte";
 import PanelSplit from "../ui/PanelSplit.svelte";
 import QaControl from "../ui/QaControl.svelte";
@@ -58,7 +58,7 @@ let {
 	project,
 	review,
 	ui,
-	renders,
+	langs,
 	checks,
 	image,
 	stale,
@@ -72,8 +72,8 @@ let {
 	project: Project;
 	review: Review;
 	ui: ReviewStageUi;
-	/** The language pictures, shared with the Translate stage. */
-	renders: LangRenders;
+	/** The Translate stage's state: the language pictures and the language check, shared with it. */
+	langs: TranslateUi;
 	/** The Project stage's card checks (problems that depend on card data). */
 	checks: ProjectStageUi;
 	/** The main preview's picture of the current card. */
@@ -127,13 +127,22 @@ const reviewHeight = $derived(
 /** The language code of the pick. */
 const code = $derived(lang || languages?.source || "");
 
-/** Card checks that ran on the files as they are now. */
+/** Card checks that ran on the files as they are now; in a target language with what the language check found. */
 const bySet = $derived.by(() => {
-	const m = new Map<string, import("../engine").Diagnostic[]>();
+	const m = new Map<string, Diagnostic[]>();
 	for (const [set, c] of checks.checks)
 		if (c.files === project.files) m.set(set, c.diagnostics);
+	if (lang)
+		for (const s of project.sets) {
+			const own = [
+				...(langs.fitOf(lang, s.name)?.byCard.values() ?? []),
+			].flat();
+			if (own.length) m.set(s.name, [...(m.get(s.name) ?? []), ...own]);
+		}
 	return m;
 });
+const isChecked = (set: string) =>
+	checks.checks.get(set)?.files === project.files;
 const thumbProblems = $derived.by(() => {
 	const m = new Map<string, { errors: number; warnings: number }>();
 	for (const [slot, t] of ui.thumbs.cache) {
@@ -477,7 +486,7 @@ const checkable = $derived(
 		.filter((s) => s.ok && s.cards.length && (!ui.set || s.name === ui.set))
 		.map((s) => s.name),
 );
-const checkedNow = $derived(checkable.filter((s) => bySet.has(s)).length);
+const checkedNow = $derived(checkable.filter(isChecked).length);
 /** How many cards of the current card's set share its id (and so its review). */
 const twins = $derived(
 	current
@@ -614,6 +623,7 @@ const reviewH = new Panel("review.marks", {
           {checkedNow ? `${checkedNow} of ${checkable.length} sets checked` : 'Problems from the project check and the proxies rendered.'}
           <button class="link" disabled={!!checks.running || !checkable.length} onclick={() => checks.check(checkable)} title="Evaluate every card of {ui.set ? 'this set' : 'every set'} in the background (text that does not fit, missing images)" data-testid="review-check">Check cards</button>
         {/if}
+        {#if langCodes.length}<button class="link" onclick={() => (langs.listOpen = true)} title="One list of every card whose text does not fit, is much smaller or is missing in a language, for all languages" data-testid="review-lang-check">Check languages…</button>{/if}
       </p>
       <div class="setbox">
         <SetList sets={project.sets} shown={setRows} project={project.id ?? project.name} selected={ui.set} filtering={!!setFilter} rowTestid="review-set" onpick={setSet} all={{ count: n([...tallies.sets.values()].reduce((a, b) => a + b, 0)), testid: 'review-set-all' }}>
@@ -658,7 +668,7 @@ const reviewH = new Panel("review.marks", {
           <button class="open" onclick={() => go({ stage: 'design', set: project.setName, card: project.cardIndex })} data-testid="review-open-design">Open in Design</button>
         </div>
         <div class="large" data-testid="review-large">
-          <LangCards {renders} files={project.files} set={currentSet} card={project.cardIndex} codes={langCodes} source={languages?.source ?? ''} selected={code} idle={ui.idle} onpick={setLang} {reviewHeight}>
+          <LangCards renders={langs.renders} files={project.files} set={currentSet} card={project.cardIndex} codes={langCodes} source={languages?.source ?? ''} selected={code} idle={ui.idle} onpick={setLang} {reviewHeight}>
             {#snippet review(c)}
               {@render langQa(c)}
             {/snippet}
@@ -686,7 +696,7 @@ const reviewH = new Panel("review.marks", {
       {#if ui.view === 'grid'}
         <div class="pv">
           {#if lang}
-            <LangCards {renders} files={project.files} set={currentSet} card={project.cardIndex} codes={[lang]} source={languages?.source ?? ''} selected={lang} idle={ui.idle} />
+            <LangCards renders={langs.renders} files={project.files} set={currentSet} card={project.cardIndex} codes={[lang]} source={languages?.source ?? ''} selected={lang} idle={ui.idle} />
           {:else}
             <DataPreview {image} {stale} label={project.currentCard?.id ?? 'the card'} />
           {/if}

@@ -203,6 +203,15 @@ export class ReviewStageUi {
 		this.save();
 	}
 
+	/** Shows cards of a set in a target language, whatever the filters were; the view stays. */
+	showLang(set: string, lang: string) {
+		if (this.set !== set) this.set = "";
+		this.status = "all";
+		this.problems = "all";
+		this.lang = lang;
+		this.save();
+	}
+
 	/** The project key: its id in this browser, else its name. */
 	projectKeys(): string[] {
 		const p = this.#host.project;

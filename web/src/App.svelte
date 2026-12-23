@@ -290,6 +290,7 @@
 	import TooltipHost from "./lib/ui/TooltipHost.svelte";
 	import Window from "./lib/ui/Window.svelte";
 	import JumpPalette from "./lib/ui/JumpPalette.svelte";
+	import type { CheckRow } from "./lib/translate/langcheck";
 	import { TranslateUi } from "./lib/translate/state.svelte";
 	import { ProjectStageUi } from "./lib/projectstage/state.svelte";
 	import { ReviewStageUi } from "./lib/review/state.svelte";
@@ -337,6 +338,8 @@
 	let TranslateStage =
 		$state<Comp<typeof import("./lib/translate/TranslateStage.svelte")>>();
 	let SearchWindow = $state<Comp<typeof import("./lib/search/SearchWindow.svelte")>>();
+	let LangCheckWindow =
+		$state<Comp<typeof import("./lib/translate/LangCheckWindow.svelte")>>();
 	const lazyParts = {
 		data: () =>
 			import("./lib/data/DataStage.svelte").then((m) => (DataStage = m.default)),
@@ -355,6 +358,10 @@
 		search: () =>
 			import("./lib/search/SearchWindow.svelte").then(
 				(m) => (SearchWindow = m.default),
+			),
+		langcheck: () =>
+			import("./lib/translate/LangCheckWindow.svelte").then(
+				(m) => (LangCheckWindow = m.default),
 			),
 	};
 	const lazyAsked = new Set<string>();
@@ -1115,6 +1122,7 @@
 	$effect(() => loadPart(project.stage));
 	$effect(() => {
 		if (searchUi.open) loadPart("search");
+		if (translateUi.listOpen) loadPart("langcheck");
 	});
 	onMount(async () => {
 		try {
@@ -2593,6 +2601,7 @@
 		{ id: "open", label: "Open project…", keywords: "project menu saved new" },
 		{ id: "export", label: "Export…", keywords: "png zip pdf svg download" },
 		{ id: "export-project", label: "Export project file", keywords: "save backup yoshida" },
+		{ id: "lang-check", label: "Language check", keywords: "translation languages overflow missing strings fit problems" },
 		{ id: "search", label: "Search and replace in project", detail: "Ctrl+Shift+F", keywords: "find replace all files grep" },
 		{ id: "backup", label: "Download backup", keywords: "backup archive save yoshida zip" },
 		{ id: "backup-all", label: "Back up all projects", keywords: "backup archive every saved projects zip" },
@@ -2670,6 +2679,26 @@
 		else if (g.file) onJump({ kind: "file", id: g.file, label: g.file });
 	}
 
+	/**
+	 * Goes to a card and language of the language check, in the stage shown
+	 * when it has languages, else in Review; a design's texts and a strings
+	 * file are Translate's.
+	 */
+	function showLang(r: CheckRow, stage?: "review" | "translate") {
+		const to = stage ?? (project.stage === "translate" ? "translate" : "review");
+		if (r.set) goToCard(r.set, r.index);
+		if (to === "review" && r.index !== null) {
+			reviewUi.showLang(r.set, r.lang);
+			return setStage("review");
+		}
+		project.lang = r.lang;
+		const text = r.findings.find((f) => f.text)?.text;
+		const s = sets.find((x) => x.name === r.set);
+		if (!r.set) translateUi.show(null, r.findings.some((f) => f.code === 1123) ? "unused" : "all");
+		else translateUi.show(text ?? translateUi.textOf(r.lang, r.set, s?.cards[r.index ?? -1]?.id));
+		setStage("translate");
+	}
+
 	function runCommand(id: string) {
 		if (id.startsWith("stage:")) return setStage(id.slice(6) as StageName);
 		if (id === "builder" || id === "json") {
@@ -2690,7 +2719,10 @@
 		else if (id === "privacy") openPrivacy();
 		else if (id === "settings-user") openSettings("user");
 		else if (id === "settings-project") openSettings("project");
-		else if (id === "search") {
+		else if (id === "lang-check") {
+			if (review.languages?.targets.length) translateUi.listOpen = true;
+			else project.status = "This project has no language to translate into yet (Translate stage).";
+		} else if (id === "search") {
 			if (project.files.size) searchUi.show();
 			else project.status = "Open a project first.";
 		} else if (id === "backup") {
@@ -5852,7 +5884,7 @@
 				{project}
 				{review}
 				ui={reviewUi}
-				renders={translateUi.renders}
+				langs={translateUi}
 				checks={projectUi}
 				{image}
 				{stale}
@@ -5904,6 +5936,9 @@
 			apply={replaceInProject}
 			linked={sync.link?.name ?? null}
 		/>
+	{/if}
+	{#if translateUi.listOpen && review.languages?.targets.length && LangCheckWindow}
+		<LangCheckWindow ui={translateUi} {project} languages={review.languages} show={showLang} />
 	{/if}
 	{#if jumpOpen}
 		<JumpPalette

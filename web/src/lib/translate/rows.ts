@@ -56,7 +56,9 @@ export function makeRows(
 ): Row[] {
 	const byPtr = new Map<string, string[]>();
 	for (const d of src.diagnostics) {
-		if (d.code === 1123 || d.severity === "hint") continue;
+		// Unused strings have a list of their own, and max_length is looked at
+		// below, on strings just written too.
+		if (d.code === 1123 || d.code === 2002 || d.severity === "hint") continue;
 		const list = byPtr.get(d.path) ?? [];
 		list.push(d.message);
 		byPtr.set(d.path, list);

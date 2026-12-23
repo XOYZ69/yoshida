@@ -592,10 +592,11 @@ const detailsH = new Panel("translate.details", {
         <h3>Fit</h3>
         <div class="tool">
           {#if ui.fitRunning}
-            <button onclick={() => ui.stopFit()}>Stop ({ui.fitRunning})</button>
+            <button onclick={() => ui.stopFit()} data-testid="stop-fit">Stop ({ui.fitRunning.done} / {ui.fitRunning.total})</button>
           {:else}
-            <button onclick={() => ui.checkFit(lang, fitSets)} disabled={!fitSets.length} title="Evaluate every card {ui.set ? 'of the set' : ''} in {lang} and in {langs.source}: text that no longer fits or is too long" data-testid="check-fit">Check fit{ui.set ? '' : ' of all sets'}</button>
+            <button onclick={() => ui.checkFit([lang], fitSets)} disabled={!fitSets.length} title="Evaluate every card {ui.set ? 'of the set' : ''} in {lang} and in {langs.source}: text that no longer fits, is much smaller or is too long" data-testid="check-fit">Check fit{ui.set ? '' : ' of all sets'}</button>
           {/if}
+          <button onclick={() => (ui.listOpen = true)} title="One list of every card with a problem or a missing string, in every language" data-testid="open-lang-check">All languages…</button>
           <p class="help">{fitDone ? 'Checked: the problems are in the table.' : 'Not checked for the files as they are.'}</p>
         </div>
       </aside>

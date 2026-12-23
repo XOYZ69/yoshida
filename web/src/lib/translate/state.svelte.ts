@@ -1,15 +1,19 @@
 // The Translate stage's state, kept while other stages are shown: the
 // texts of the shown language (the core's `strings` op), the filters, the
-// picked text and the fit checks (each card evaluated in the language and
-// in the source, so only problems the translation brings count).
-import type { Clock, Diagnostic, Engine, StringsResult } from "../engine";
+// picked text, and the language check (each card evaluated in the languages
+// and in the source, so only problems the translation brings count), which
+// Review uses too.
+import type { Diagnostic, Engine, LangsResult, StringsResult } from "../engine";
 import { renderClock } from "../engine";
+import type { CardRequest } from "../pool";
 import type { Files } from "../project";
 import type { Project } from "../state/project.svelte";
 import { loadPref, savePref } from "../ui/drag";
+import { type FindingKind, KINDS, sameFor } from "./langcheck";
 import { PREVIEW_LAYOUTS, type PreviewLayout } from "./previewgrid";
 import { LangRenders } from "./renders.svelte";
 import type { Sort } from "./rows";
+import { entryKey, stringsPath } from "./strings";
 
 const KEY = "yoshida.translate";
 
@@ -24,42 +28,15 @@ export type StatusFilter =
 	| "unused";
 
 /** Problems a language brings to a set's cards: by card id, those the source does not have. */
-export type FitCheck = { files: Files; byCard: Map<string, Diagnostic[]> };
-
-/** Fit problems: text that does not fit (3203) or is longer than max_length (2002). */
-export const FIT_CODES = new Set([3203, 2002]);
+export type FitCheck = {
+	files: Files;
+	byCard: Map<string, Diagnostic[]>;
+	/** Stopped before the set's last card. */
+	partial?: boolean;
+};
 
 const diagKey = (d: Diagnostic) =>
 	[d.code, d.file, d.path, d.card ?? "", d.message].join("\u0000");
-
-/** The problems of `lang` that the source does not have, by card id. */
-export function newProblems(
-	inLang: Diagnostic[],
-	inSource: Diagnostic[],
-): Map<string, Diagnostic[]> {
-	// The message names the text, which differs between languages: compare without it.
-	const k = (d: Diagnostic) =>
-		[d.code, d.file, d.path, d.card ?? ""].join("\u0000");
-	const before = new Set(inSource.map(k));
-	const out = new Map<string, Diagnostic[]>();
-	const seen = new Set<string>();
-	for (const d of inLang) {
-		if (
-			d.severity === "hint" ||
-			d.file.startsWith("lang/") ||
-			before.has(k(d)) ||
-			!d.card
-		)
-			continue;
-		const key = diagKey(d);
-		if (seen.has(key)) continue;
-		seen.add(key);
-		const list = out.get(d.card) ?? [];
-		list.push(d);
-		out.set(d.card, list);
-	}
-	return out;
-}
 
 export class TranslateUi {
 	/** The texts of the language last asked for. */
@@ -83,14 +60,27 @@ export class TranslateUi {
 	selected = $state<string | null>(null);
 	/** Fit checks by `lang\0set`. */
 	fit = $state.raw(new Map<string, FitCheck>());
-	fitRunning = $state("");
+	/** The language check that runs: cards done and all. */
+	fitRunning = $state.raw<{ done: number; total: number } | null>(null);
+	/** The language check's window, its filters and the row picked. */
+	listOpen = $state(false);
+	/** Languages left out of the check and its list. */
+	listOff = $state.raw(new Set<string>());
+	listKinds = $state.raw(new Set<FindingKind>(KINDS.map((k) => k.id)));
+	listSet = $state("");
+	listAt = $state("");
+	/** The texts of each language, for the list; with the check they belong to. */
+	texts = $state.raw(
+		new Map<string, { check: unknown; result: StringsResult }>(),
+	);
 	/** How the preview shows the card, remembered in this browser. */
 	layout = $state<PreviewLayout>("side");
 	/** Languages left out of the preview's grid. */
 	gridOff = $state.raw(new Set<string>());
 	/** The preview's pictures, kept while other stages are shown. */
 	readonly renders: LangRenders;
-	#stopFit = false;
+	#stopFit: (() => void) | null = null;
+	#textsRun = 0;
 	#gen = 0;
 	#engine: Engine;
 	#project: Project;
@@ -125,8 +115,14 @@ export class TranslateUi {
 		this.cards = new Map();
 		this.gridOff = new Set();
 		this.renders.reset();
-		this.#stopFit = true;
-		this.fitRunning = "";
+		this.stopFit();
+		this.fitRunning = null;
+		this.#run++;
+		this.listOff = new Set();
+		this.listSet = "";
+		this.listAt = "";
+		this.#textsRun++;
+		this.texts = new Map();
 	}
 
 	/** Asks the core for the texts of `lang` once per check of the project. */
@@ -150,11 +146,28 @@ export class TranslateUi {
 	}
 	#lastCheck: unknown = null;
 
-	/** The fit check of a set in a language, if it ran on the files as they are now. */
+	/** The check of a set in a language, if it ran on the files as they are now. */
 	fitOf(lang: string, set: string): FitCheck | undefined {
 		const f = this.fit.get(`${lang}\u0000${set}`);
-		return f && f.files === this.#project.files ? f : undefined;
+		return f && !f.partial && this.#fresh(lang, f.files) ? f : undefined;
 	}
+
+	/** Whether what was found on `files` still holds; the last answers are kept, as every row asks. */
+	#fresh(lang: string, files: Files) {
+		const now = this.#project.files;
+		let known = this.#same.get(files);
+		if (known?.now !== now) {
+			known = { now, langs: new Map() };
+			this.#same.set(files, known);
+		}
+		let same = known.langs.get(lang);
+		if (same === undefined) {
+			same = sameFor(lang, files, now);
+			known.langs.set(lang, same);
+		}
+		return same;
+	}
+	#same = new WeakMap<Files, { now: Files; langs: Map<string, boolean> }>();
 
 	/** Problems the language brings to one card: from a fit check, else from the preview; undefined when not known. */
 	cardFit(lang: string, set: string, card: string): Diagnostic[] | undefined {
@@ -189,35 +202,142 @@ export class TranslateUi {
 	}
 
 	/**
-	 * Evaluates every card of `sets` in `lang` and in the source language
-	 * (without drawing), one set at a time; stoppable between sets.
+	 * Evaluates every card of `sets` in the source language and in `langs`
+	 * (without drawing) on the render workers. What is known for the files as
+	 * they are is not done again, unless nothing else is left. A language
+	 * without a strings file draws the source: like `yoshida check`, only its
+	 * missing strings count.
 	 */
-	async checkFit(lang: string, sets: string[], clock: Clock = renderClock()) {
+	async checkFit(langs: string[], sets: string[]) {
 		if (this.fitRunning) return;
-		this.#stopFit = false;
-		const gen = this.#gen;
-		try {
-			for (let i = 0; i < sets.length; i++) {
-				if (this.#stopFit || gen !== this.#gen) break;
-				const set = sets[i];
-				this.fitRunning = `${i + 1} / ${sets.length}`;
-				const files = this.#project.files;
-				const [inLang, inSource] = await Promise.all([
-					this.#engine.checkCards(set, clock, lang),
-					this.#engine.checkCards(set, clock),
-				]);
-				if (gen !== this.#gen) return;
-				this.fit = new Map(this.fit).set(`${lang}\u0000${set}`, {
-					files,
-					byCard: newProblems(inLang.diagnostics, inSource.diagnostics),
-				});
+		const run = ++this.#run;
+		const files = this.#project.files;
+		const infos = sets.flatMap(
+			(name) => this.#project.sets.find((s) => s.name === name && s.ok) ?? [],
+		);
+		const all = infos.some((s) => langs.some((l) => !this.fitOf(l, s.name)));
+		const todo = infos.map((set) => ({
+			set,
+			langs: langs.filter((l) => !all || !this.fitOf(l, set.name)),
+		}));
+		const drawn = (l: string) => files.has(stringsPath(l));
+		const clock = renderClock();
+		const jobs = todo.flatMap(({ set, langs }): CardRequest[] => {
+			const asked = langs.filter(drawn);
+			return asked.length
+				? set.cards.map((_, card) => ({
+						op: "langs",
+						args: { set: set.name, card, langs: asked, ...clock },
+					}))
+				: [];
+		});
+		let stopped = false;
+		const cards = this.#engine.ahead<LangsResult>(jobs);
+		this.#stopFit = () => {
+			stopped = true;
+			cards.stop();
+		};
+		this.fitRunning = { done: 0, total: jobs.length };
+		const t0 = performance.now();
+		let shown = t0;
+		let done = 0;
+		let failed = "";
+		for (const { set, langs } of todo) {
+			const found = new Map(
+				langs.map((l) => [l, new Map<string, Diagnostic[]>()]),
+			);
+			let at = 0;
+			if (langs.some(drawn))
+				try {
+					for (const card of set.cards) {
+						if (stopped) break;
+						const r = await cards.next();
+						if (run !== this.#run) return;
+						for (const { lang, diagnostics } of r.langs) {
+							const list = diagnostics.filter((d) => d.severity !== "hint");
+							const byCard = found.get(lang);
+							if (list.length && byCard)
+								byCard.set(card.id, [...(byCard.get(card.id) ?? []), ...list]);
+						}
+						at++;
+						done++;
+						// Not for every card: the page has more to do than count.
+						if (performance.now() - shown > 80) {
+							shown = performance.now();
+							this.fitRunning = { done, total: jobs.length };
+						}
+					}
+				} catch (e) {
+					if (run !== this.#run) return;
+					if (!stopped) failed = (e as Error).message ?? String(e);
+				}
+			else at = set.cards.length;
+			const partial = at < set.cards.length;
+			// Nothing seen of it: what was known before stays.
+			if (at || !partial) {
+				const next = new Map(this.fit);
+				for (const [lang, byCard] of found)
+					next.set(`${lang}\u0000${set.name}`, {
+						files,
+						byCard,
+						...(partial && drawn(lang) ? { partial } : {}),
+					});
+				this.fit = next;
 			}
-		} finally {
-			if (gen === this.#gen) this.fitRunning = "";
+			if (stopped || failed) break;
+		}
+		cards.stop();
+		this.#stopFit = null;
+		this.fitRunning = null;
+		const n = `${done.toLocaleString("en")} card${done === 1 ? "" : "s"}`;
+		this.#project.say(
+			failed
+				? `Could not check the languages: ${failed}`
+				: stopped
+					? `Language check stopped after ${n}.`
+					: `Checked ${n} in ${langs.join(", ")}.`,
+		);
+	}
+	#run = 0;
+
+	stopFit() {
+		this.#stopFit?.();
+	}
+
+	/** Asks the core for the texts of each language once per check of the project, for the list. */
+	async loadTexts(langs: string[], check: unknown) {
+		const run = ++this.#textsRun;
+		for (const lang of langs) {
+			if (this.texts.get(lang)?.check === check) continue;
+			try {
+				const result = await this.#engine.strings(lang);
+				if (run !== this.#textsRun) return;
+				this.texts = new Map(this.texts).set(lang, { check, result });
+			} catch {
+				// The Translate stage says why the texts cannot be read.
+				if (run !== this.#textsRun) return;
+			}
 		}
 	}
 
-	stopFit() {
-		this.#stopFit = true;
+	/** The first text of a card, by its key, as far as the language's texts are known. */
+	textOf(lang: string, set: string, card: string | undefined): string | null {
+		const e = this.texts
+			.get(lang)
+			?.result.entries.find(
+				(e) =>
+					e.kind === "card" && e.set === set && e.card === card && e.needed,
+			);
+		return e ? entryKey(e) : null;
+	}
+
+	/** Shows one text in the table, whatever the filters were. */
+	show(key: string | null, status: StatusFilter = "all") {
+		this.status = status;
+		this.query = "";
+		this.same = "";
+		this.set = "";
+		this.designs = true;
+		this.selected = key;
 	}
 }

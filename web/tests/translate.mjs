@@ -8,6 +8,13 @@
 
 import { splitDelimited } from "../src/lib/data/importer.ts";
 import {
+	checkCounts,
+	checkRows,
+	filterChecks,
+	KINDS,
+	sameFor,
+} from "../src/lib/translate/langcheck.ts";
+import {
 	fitIn,
 	inView,
 	langState,
@@ -737,6 +744,138 @@ ok("a column named translation", plan.column === "translation");
 	ok(
 		"a header: ascending, descending, off",
 		up === 1 && down === -1 && nextSort(s, "source") === null,
+	);
+}
+
+// ------------------------------------------------------------ the language check
+{
+	const sets = [
+		{ name: "s", cards: [{ id: "a" }, { id: "b" }] },
+		{ name: "s2", cards: [{ id: "a" }] },
+	];
+	const diag = (code, o = {}) => ({
+		severity: "warning",
+		code,
+		file: "d.design.json",
+		path: "/layers/0",
+		message: `m${code}`,
+		card: "a",
+		...o,
+	});
+	const e = (o) => ({ ...entry({ needed: true, set: "s", index: 0 }), ...o });
+	const entries = [
+		e({}),
+		e({ key: "note", text: "Note" }),
+		e({ key: "cost", needed: false }),
+		e({ card: "b", index: 1 }),
+		e({ card: "b", index: 1, key: "note" }),
+		// The same card file in another set.
+		e({ set: "s2" }),
+		e({ kind: "design", file: "d.design.json", card: null, key: "l.text" }),
+	];
+	const texts = new Map([
+		[
+			"en",
+			{
+				entries,
+				diagnostics: [
+					diag(2002, {
+						file: "lang/en.strings.json",
+						path: "/cards/cards~1c.cards.json/a/note",
+					}),
+					diag(1123, {
+						file: "lang/en.strings.json",
+						path: "/cards/x",
+						card: null,
+					}),
+					diag(1124, { severity: "hint" }),
+				],
+			},
+		],
+		[
+			"fr",
+			{ entries: entries.map((x) => ({ ...x, text: "x" })), diagnostics: [] },
+		],
+	]);
+	const byCard = new Map([
+		["b", [diag(3203), diag(3217), diag(3301, { severity: "error" })]],
+	]);
+	const fit = (lang, set) =>
+		lang === "fr" && set === "s" ? { byCard } : undefined;
+	const rows = checkRows(["en", "fr"], sets, fit, texts);
+	ok(
+		"check list: in the order of the sets and cards, a card's languages together",
+		rows.map((r) => `${r.set}/${r.name}/${r.lang}`).join(" ") ===
+			"/lang/en.strings.json/en s/d.design.json/en s/a/en s/b/en s/b/fr s2/a/en",
+		rows.map((r) => `${r.set}/${r.name}/${r.lang}`).join(" "),
+	);
+	const at = (set, name, lang) =>
+		rows.find((r) => r.set === set && r.name === name && r.lang === lang);
+	ok(
+		"check list: the kinds of the problems",
+		at("s", "b", "fr")
+			.findings.map((f) => f.kind)
+			.join() === "overflow,smaller,other" &&
+			at("s", "b", "fr").findings[2].error,
+	);
+	ok(
+		"check list: missing texts are one finding, with the first one to go to",
+		at("s", "b", "en").missing === 2 &&
+			at("s", "b", "en").findings.length === 1 &&
+			at("s", "b", "en").findings[0].message === "No string for title, note" &&
+			at("s", "b", "en").findings[0].text.endsWith("title"),
+		JSON.stringify(at("s", "b", "en")),
+	);
+	ok(
+		"check list: a string that is too long is its card's, an unused one the file's",
+		at("s", "a", "en").findings.some(
+			(f) => f.code === 2002 && f.text.endsWith("note"),
+		) && at("", "lang/en.strings.json", "en").findings[0].code === 1123,
+	);
+	const all = {
+		langs: new Set(["en", "fr"]),
+		kinds: new Set(KINDS.map((k) => k.id)),
+		set: "",
+	};
+	ok(
+		"check list: no filter keeps all",
+		filterChecks(rows, all).length === rows.length,
+	);
+	const small = filterChecks(rows, { ...all, kinds: new Set(["smaller"]) });
+	ok(
+		"check list: a kind keeps its findings only",
+		small.length === 1 && small[0].findings.length === 1,
+	);
+	ok(
+		"check list: a set",
+		filterChecks(rows, { ...all, set: "s2" }).length === 1,
+	);
+	const c = checkCounts(rows, { ...all, langs: new Set(["fr"]) });
+	ok(
+		"check list: counts are with the other filters",
+		c.langs.get("en") === 5 &&
+			c.langs.get("fr") === 1 &&
+			c.kinds.get("smaller") === 1 &&
+			!c.kinds.has("missing"),
+		JSON.stringify([[...c.langs], [...c.kinds]]),
+	);
+	const x = bytes("x");
+	const f = new Map([
+		["yoshida.json", x],
+		["lang/en.strings.json", x],
+		["lang/fr.strings.json", x],
+	]);
+	const put = (k) => new Map(f).set(k, bytes("y"));
+	const without = new Map(f);
+	without.delete("yoshida.json");
+	ok(
+		"a check holds while only reviews and other languages change",
+		sameFor("en", f, put("qa.json")) &&
+			sameFor("en", f, put("lang/fr.strings.json")) &&
+			!sameFor("en", f, put("lang/en.strings.json")) &&
+			!sameFor("en", f, put("yoshida.json")) &&
+			!sameFor("en", f, put("new.png")) &&
+			!sameFor("en", f, without),
 	);
 }
 
