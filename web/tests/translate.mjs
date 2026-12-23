@@ -262,10 +262,11 @@ const pasted = planPaste(
 	entries,
 );
 ok(
-	"the numbers find their texts",
-	pasted.changes.length === 3 &&
-		pasted.changes[1].text === "Pear!" &&
-		pasted.changes[2].text === 'Say "hi"\ntwo',
+	"the numbers find their texts; a number given twice, differently, is not written",
+	pasted.changes.length === 2 &&
+		pasted.changes[0].text === "Apple" &&
+		pasted.changes[1].text === 'Say "hi"\ntwo' &&
+		pasted.repeated.join() === "2",
 	JSON.stringify(pasted.changes),
 );
 ok(
@@ -378,6 +379,26 @@ ok(
 	languagesOf({
 		languages: { source: "de", targets: ["en", "fr", "en"] },
 	}).targets.join() === "en,fr",
+);
+
+// ------------------------------------------------------------ numbers pasted twice or backwards
+
+let pp = planPaste("1\tApple\n2\tPear\n1\tApple", entries);
+ok(
+	"a number given twice with the same text is written once and reported",
+	pp.changes.length === 2 && pp.repeated.join() === "1",
+	JSON.stringify(pp),
+);
+pp = planPaste("2\tPear\n1\tApple\n3\tSay", entries);
+ok(
+	"numbers that go back are reported",
+	pp.changes.length === 3 && pp.backwards.join() === "1",
+	JSON.stringify(pp),
+);
+pp = planPaste("1\tApple\n2\tPear\n3\tSay", entries);
+ok(
+	"numbers in order: nothing to report",
+	pp.repeated.length === 0 && pp.backwards.length === 0,
 );
 
 // ------------------------------------------------------------ list items by their key

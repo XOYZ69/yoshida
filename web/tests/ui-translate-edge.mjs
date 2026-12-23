@@ -307,6 +307,38 @@ ok(
 );
 await show("all");
 
+// ------------------------------------------------------------ numbers pasted twice or backwards
+
+await p.click("[data-testid=language-fr]");
+await show("missing");
+await p.click("[data-testid=copy-missing]");
+await p.click("[data-testid=paste-translations]");
+await p.fill("[data-testid=transfer-text]", "2\tPoire\n1\tPomme\n2\tPoires");
+ok(
+	"a number given twice is reported",
+	await eventually(
+		async () => (await p.locator("[data-testid=paste-repeated]").count()) === 1,
+	),
+	await p.locator("[data-testid=transfer-summary]").innerText(),
+);
+ok(
+	"numbers that go back are reported",
+	(await p.locator("[data-testid=paste-backwards]").count()) === 1,
+);
+ok(
+	"only the line that is not in doubt is written",
+	/^1 to write/.test(
+		await p.locator("[data-testid=transfer-summary]").innerText(),
+	),
+	await p.locator("[data-testid=transfer-summary]").innerText(),
+);
+await p.keyboard.press("Escape");
+await p
+	.locator("[role=dialog] button:has-text('Cancel')")
+	.click()
+	.catch(() => {});
+await show("all");
+
 // ------------------------------------------------------------ list items written by their key
 
 await openZip(

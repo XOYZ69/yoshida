@@ -430,12 +430,21 @@ export type PastePlan = {
 	skipped: number;
 	/** Lines whose `{…}` holes differ from the source's. */
 	holesChanged: number[];
+	/**
+	 * Numbers given on more than one line. With the same text each time it
+	 * is written once; with different texts it is not written at all, as no
+	 * line can be told to be the right one.
+	 */
+	repeated: number[];
+	/** Numbers lower than the one before: the answer was reordered, or two answers were pasted. */
+	backwards: number[];
 };
 
 /**
  * Reads translations pasted back: one line per text, starting with its
  * number (`1<TAB>`, `1.`, `1:`, `1)`, `[1]`). Lines without a number are
- * skipped; an empty translation is left out.
+ * skipped; an empty translation is left out. Nothing is overwritten: a
+ * number given twice is reported, and written only when its texts agree.
  */
 export function planPaste(text: string, copied: StringEntry[]): PastePlan {
 	const out: PastePlan = {
@@ -443,8 +452,12 @@ export function planPaste(text: string, copied: StringEntry[]): PastePlan {
 		unknown: [],
 		skipped: 0,
 		holesChanged: [],
+		repeated: [],
+		backwards: [],
 	};
 	const at = new Map<number, number>();
+	const conflict = new Set<number>();
+	let prev = 0;
 	for (const line of text.split(/\r?\n/)) {
 		if (!line.trim()) continue;
 		const m = /^\s*\[?(\d+)\]?\s*(?:\t|[.:)|]\s?|\s)(.*)$/.exec(line);
@@ -453,6 +466,8 @@ export function planPaste(text: string, copied: StringEntry[]): PastePlan {
 			continue;
 		}
 		const n = Number(m[1]);
+		if (n < prev && !out.backwards.includes(n)) out.backwards.push(n);
+		prev = n;
 		const e = copied[n - 1];
 		if (!e) {
 			out.unknown.push(n);
@@ -462,14 +477,16 @@ export function planPaste(text: string, copied: StringEntry[]): PastePlan {
 			.trim()
 			.replace(/\\(\\|n)/g, (_, c) => (c === "n" ? "\n" : "\\"));
 		if (!value) continue;
-		const change = { n, entry: e, text: value };
 		const i = at.get(n);
-		if (i !== undefined) out.changes[i] = change;
-		else {
+		if (i === undefined) {
 			at.set(n, out.changes.length);
-			out.changes.push(change);
+			out.changes.push({ n, entry: e, text: value });
+			continue;
 		}
+		if (!out.repeated.includes(n)) out.repeated.push(n);
+		if (out.changes[i].text !== value) conflict.add(n);
 	}
+	out.changes = out.changes.filter((c) => !conflict.has(c.n));
 	for (const c of out.changes)
 		if (holes(c.entry.source).join() !== holes(c.text).join())
 			out.holesChanged.push(c.n);
