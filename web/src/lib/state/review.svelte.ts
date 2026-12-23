@@ -9,7 +9,7 @@ import {
 	contentHash,
 	designFingerprint,
 	openComments,
-	hashText,
+	langPrint,
 	parseQa,
 	QA_FILE,
 	qaKey,
@@ -17,7 +17,6 @@ import {
 	type QaDoc,
 	type QaMark,
 	reconcileQa,
-	stableJson,
 	statusOf,
 	withComment,
 	withCommentEdit,
@@ -93,7 +92,8 @@ export class Review {
 	/**
 	 * The reviews of the cards in each target language: key `<set key>#<lang>`
 	 * (`qaKey`), and a hash that adds the language and the card's strings and
-	 * the design strings of that language, so that a changed translation
+	 * the design strings of that language in the files the set's design
+	 * uses (`langPrint`), so that a changed translation
 	 * makes its approval stale. They are listed apart from `sets`, which the
 	 * stages read by set index, and only given to the reconciliation, which
 	 * then keeps them where they are (their hashes never match a card in
@@ -105,30 +105,26 @@ export class Review {
 		const out: { key: string; lang: string; set: string; cards: { id: string; hash: string; content: string }[] }[] = [];
 		for (const code of l.targets) {
 			const bytes = this.#p.files.get(stringsPath(code));
-			let strings: { cards?: Record<string, Record<string, unknown>>; designs?: unknown } = {};
+			let strings: unknown = null;
 			try {
-				const v = bytes ? JSON.parse(textOf(bytes)) : {};
-				if (v && typeof v === "object" && !Array.isArray(v)) strings = v;
+				strings = bytes ? JSON.parse(textOf(bytes)) : null;
 			} catch {
 				// An unreadable file translates nothing: the core draws the source.
 			}
-			const designs = stableJson(strings.designs ?? null);
 			for (const s of this.#p.sets) {
 				const inputs = designFingerprint(this.#p.files, s.design);
 				const file = s.cards_file ?? s.design;
-				const own = strings.cards && typeof strings.cards === "object" ? strings.cards[file] : undefined;
 				out.push({
 					key: qaKey(s.cards_file ?? s.name, code, l.source),
 					lang: code,
 					set: s.name,
 					cards: s.cards.map((c) => {
-						const mine = own && typeof own === "object" ? (own as Record<string, unknown>)[c.id] : undefined;
-						const print = hashText(`${inputs.print}\0strings:${stableJson(mine ?? null)}\0${designs}`);
-						const lang = { print, usesId: inputs.usesId };
+						const print = langPrint(inputs, strings, file, c.id);
+						const lang = { print, usesId: inputs.usesId, files: inputs.files };
 						return {
 							id: c.id,
 							hash: cardHash(c, lang, code),
-							content: cardHash({ id: "", values: c.values }, { print, usesId: false }, code),
+							content: cardHash({ id: "", values: c.values }, { ...lang, usesId: false }, code),
 						};
 					}),
 				});

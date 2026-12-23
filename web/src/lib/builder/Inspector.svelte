@@ -66,6 +66,7 @@ import Field from "./Field.svelte";
 import GradientEditor from "./GradientEditor.svelte";
 import GridColumns from "./GridColumns.svelte";
 import Scope from "./Scope.svelte";
+import { type Size, sourceRect } from "./picture";
 
 let {
 	doc,
@@ -101,6 +102,7 @@ let {
 	listKeys = {},
 	cardValues = {},
 	barcodeInfo = async () => ({ ok: false, code: 0, message: "", hint: null }) as BarcodeInfo,
+	pictureSize = () => null,
 	focus = null,
 }: {
 	doc: Obj;
@@ -144,6 +146,8 @@ let {
 	cardValues?: Record<string, unknown>;
 	/** What a barcode makes of a text (the engine's barcode call). */
 	barcodeInfo?: (req: BarcodeRequest) => Promise<BarcodeInfo>;
+	/** The size in its own pixels of the picture at a project path; null when it is not known. */
+	pictureSize?: (path: string) => Size | null;
 	/** Scrolls to and highlights a part of the inspector (go to definition). */
 	focus?: { key: string; n: number } | null;
 	onalign: (mode: AlignMode) => void;
@@ -865,17 +869,34 @@ const viewBox = $derived(
 );
 
 /**
- * Sets one side of an image's `source` rectangle (all four are needed); a
- * new one starts at 0, 0 with the box's size when it is a number, else 64.
+ * The picture an image layer draws now: its `src` as written, or the card's
+ * value of a param when `src` is only that (`{art}`).
  */
-function setSource(part: string, v: Json | undefined) {
+function pictureOf(): string {
+	const src = typeof eff?.src === "string" ? eff.src.trim() : "";
+	const m = /^\{\s*([A-Za-z_][\w]*)\s*\}$/.exec(src);
+	if (m) {
+		const v = cardValues[m[1]];
+		return typeof v === "string" ? v : "";
+	}
+	return src.includes("{") ? "" : src;
+}
+
+/**
+ * Sets one side of an image's `source` rectangle; the core needs all four,
+ * so missing ones are filled. `source` is in the picture's own pixels: a
+ * new one is the whole picture (0, 0 and its size), 64 by 64 when the size
+ * of the picture is not known.
+ */
+function setSource(part: "x" | "y" | "w" | "h", v: Json | undefined) {
 	editLayer((l) => {
 		const own = isObj(l.source) ? (l.source as Record<string, Json>) : null;
-		const box = isObj(eff?.box) ? (eff!.box as Record<string, Json>) : {};
-		const size = (k: string) => (typeof box[k] === "number" ? (box[k] as number) : 64);
-		const src: Record<string, Json> = structuredClone(own ?? (isObj(eff?.source) ? (eff!.source as Record<string, Json>) : { x: 0, y: 0, w: size("w"), h: size("h") }));
-		src[part] = v ?? (part === "w" || part === "h" ? size(part) : 0);
-		l.source = src;
+		const base: Record<string, Json> = structuredClone(own ?? (isObj(eff?.source) ? (eff!.source as Record<string, Json>) : {}));
+		delete base[part];
+		const path = pictureOf();
+		const rect = sourceRect(base, path ? pictureSize(path) : null, null);
+		if (v !== undefined) rect[part] = v as number | string;
+		l.source = rect;
 	}, `source.${part}`);
 }
 
@@ -1554,7 +1575,7 @@ let newFunction = $state("");
         <Field label="flip" kind="enum" optional value={ownVal(['flip'])} fallback={String(effVal(['flip']) ?? 'none')} options={['none', 'x', 'y', 'both']} title="Mirror the picture: x left to right, y top to bottom" onchange={(v) => set(['flip'], v)} />
         {#if isObj(eff.source)}
           {#each ['x', 'y', 'w', 'h'] as part}
-            <Field label="source.{part}" kind="number" value={ownVal(['source', part]) ?? effVal(['source', part])} inherited={ownVal(['source', part]) === undefined && effVal(['source', part]) !== undefined} bindings={numberParams} error={errorAt(['source', part])} path={pathOf(['source', part])} title="The part of the picture drawn, in the picture's own pixels (an SVG's width and height units): a cell of a sprite sheet" onchange={(v) => setSource(part, v)} />
+            <Field label="source.{part}" kind="number" value={ownVal(['source', part]) ?? effVal(['source', part])} inherited={ownVal(['source', part]) === undefined && effVal(['source', part]) !== undefined} bindings={numberParams} error={errorAt(['source', part])} path={pathOf(['source', part])} title="The part of the picture drawn, in the picture's own pixels (an SVG's width and height units): a cell of a sprite sheet" onchange={(v) => setSource(part as "x" | "y" | "w" | "h", v)} />
           {/each}
           <div class="field-like">
             <span class="lbl"></span>

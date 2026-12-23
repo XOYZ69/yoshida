@@ -422,15 +422,19 @@ fn resolveSet(arena: std.mem.Allocator, req: *const y.json.Node, proj: *const y.
 /// Translate stage:
 ///   {"languages":{"source":"de","targets":["en"]}|null,"lang":"en"|null,
 ///    "file":"lang/en.strings.json"|null,
-///    "entries":[{"kind":"card"|"design","file","card"|null,"key","source",
-///      "text"|null,"needed","at":{"file","path"},"set","index"}],
+///    "entries":[{"kind":"card"|"design","file","card"|null,"key",
+///      "item_key"|null,"source","text"|null,"needed","at":{"file","path"},
+///      "set","index"}],
 ///    "diagnostics":[...]}
 /// "text" is the string of the strings file (null: none, the source text
 /// is drawn); "needed" is false for texts without letters (numbers,
 /// symbols, only {…}). "set" is the set's name and "index" the card (card
 /// texts) or layer index (design texts). Without "lang" (or with the
 /// source language) every "text" is null. Strings that match no text are
-/// in the diagnostics [1123].
+/// in the diagnostics [1123]. "item_key" is the key a string of a list
+/// item can be written under instead of the index (`steps.<key>.name`):
+/// the item's first text field, null without one or when it is only
+/// digits (it would read as an index).
 fn stringsOp(arena: std.mem.Allocator, w: *std.Io.Writer, proj: *const y.project.Project, code: ?[]const u8, diags: *y.diag.List) !i32 {
     const base = loaded.?.project;
     const entries = try y.lang.collect(arena, &base);
@@ -465,6 +469,8 @@ fn stringsOp(arena: std.mem.Allocator, w: *std.Io.Writer, proj: *const y.project
         if (e.card) |c| try y.json.writeString(w, c) else try w.writeAll("null");
         try w.writeAll(",\"key\":");
         try y.json.writeString(w, e.key);
+        try w.writeAll(",\"item_key\":");
+        if (y.lang.itemKey(e)) |k| try y.json.writeString(w, k) else try w.writeAll("null");
         try w.writeAll(",\"source\":");
         try y.json.writeString(w, e.source);
         try w.writeAll(",\"text\":");

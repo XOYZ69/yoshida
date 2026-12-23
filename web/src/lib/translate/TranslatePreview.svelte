@@ -35,7 +35,8 @@ let {
 	idle: () => boolean;
 	/** Only the language, larger. */
 	only?: boolean;
-	onfit: (fit: Fit, files: Files) => void;
+	/** What the language does to the card, with the card it was rendered for (`set`, `card`, `lang`, `cardId` joined by NUL). */
+	onfit: (fit: Fit, files: Files, key: string) => void;
 } = $props();
 
 let left: HTMLCanvasElement | undefined = $state();
@@ -99,7 +100,7 @@ $effect(() => {
 			pics = { a: toImage(a), b: toImage(b), key };
 			fit = { shrunk: shrunkOf(a, b), problems: problemsOf(a, b) };
 			failed = "";
-			onfit(fit, f);
+			onfit(fit, f, key);
 		} catch (e) {
 			if (my === gen) failed = (e as Error).message;
 		}

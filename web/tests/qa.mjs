@@ -7,6 +7,7 @@ import {
 	contentHash,
 	designFingerprint,
 	hashText,
+	langPrint,
 	needsReview,
 	parseQa,
 	reconcileQa,
@@ -146,6 +147,26 @@ ok("two languages, two hashes", cardHash(card, inputs, "en") !== cardHash(card, 
 ok("same language, same hash", cardHash(card, inputs, "en") === cardHash({ id: "1", values: { n: 2, title: "Hi" } }, inputs, "en"));
 ok("qa key of the source is the set key", qaKey("cards/a.cards.json", "de", "de") === "cards/a.cards.json" && qaKey("cards/a.cards.json") === "cards/a.cards.json");
 ok("qa key of a target", qaKey("cards/a.cards.json", "en", "de") === "cards/a.cards.json#en");
+
+// The print of a card in a language: its strings and the design strings of
+// the files its design uses, not those of other designs.
+{
+	const fs = new Map([
+		["designs/a.design.json", bytes('{"layers":[{"include":"components/r.component.json"}]}')],
+		["components/r.component.json", bytes('{"r":1}')],
+		["designs/b.design.json", bytes('{"name":"B"}')],
+	]);
+	const ins = designFingerprint(fs, "designs/a.design.json");
+	const strings = (designs, cards = { "c.cards.json": { "1": { title: "Hi" } } }) => ({ format: 1, lang: "en", cards, designs });
+	const base = langPrint(ins, strings({ "designs/a.design.json": { "t.text": "A" }, "designs/b.design.json": { "t.text": "B" } }), "c.cards.json", "1");
+	ok("a design string of another design does not count", base === langPrint(ins, strings({ "designs/a.design.json": { "t.text": "A" }, "designs/b.design.json": { "t.text": "B2" } }), "c.cards.json", "1"));
+	ok("nor does another design gaining strings", base === langPrint(ins, strings({ "designs/a.design.json": { "t.text": "A" } }), "c.cards.json", "1"));
+	ok("a design string of its design counts", base !== langPrint(ins, strings({ "designs/a.design.json": { "t.text": "A2" }, "designs/b.design.json": { "t.text": "B" } }), "c.cards.json", "1"));
+	ok("a design string of an included component counts", base !== langPrint(ins, strings({ "designs/a.design.json": { "t.text": "A" }, "designs/b.design.json": { "t.text": "B" }, "components/r.component.json": { "x.text": "R" } }), "c.cards.json", "1"));
+	ok("its card's strings count", base !== langPrint(ins, strings({ "designs/a.design.json": { "t.text": "A" }, "designs/b.design.json": { "t.text": "B" } }, { "c.cards.json": { "1": { title: "Ho" } } }), "c.cards.json", "1"));
+	ok("another card's strings do not", base === langPrint(ins, strings({ "designs/a.design.json": { "t.text": "A" }, "designs/b.design.json": { "t.text": "B" } }, { "c.cards.json": { "1": { title: "Hi" }, "2": { title: "X" } } }), "c.cards.json", "1"));
+	ok("an unreadable strings file is no strings", langPrint(ins, null, "c.cards.json", "1") === langPrint(ins, "x", "c.cards.json", "1"));
+}
 
 if (failed) {
 	console.log(`${failed} FAILED`);

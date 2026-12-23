@@ -108,7 +108,7 @@ The file is brought up to date the next time you record a review. Until then the
 
 ## Reviews per language
 
-In a project with [languages](@/docs/translation.md), a card can be reviewed in each target language on its own, in the Translate stage (the **review** line under the picked text: **Approve**, **Needs changes**, **clear**). Such a review is kept in `qa.json` under the set's key followed by `#` and the language, `cards/drinks.cards.json#en`, so approving a card in English approves nothing in German, and the reviews of the source language stay where they always were. Its hash adds the language, the card's strings and the design strings of that language, so changing a translation makes the approval **Changed since approval**. The Review stage shows the source language only.
+In a project with [languages](@/docs/translation.md), a card can be reviewed in each target language on its own, in the Translate stage (the **review** line under the picked text: **Approve**, **Needs changes**, **clear**). Such a review is kept in `qa.json` under the set's key followed by `#` and the language, `cards/drinks.cards.json#en`, so approving a card in English approves nothing in German, and the reviews of the source language stay where they always were. Its hash adds the language, the card's strings and the design strings of that language for the files the set's design uses (the design and its components), so changing a translation the card shows makes the approval **Changed since approval**, and a string of another design leaves it as it is. The Review stage shows the source language only.
 
 ## Working in a team
 

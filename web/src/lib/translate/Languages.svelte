@@ -105,7 +105,7 @@ function setSource(raw: string) {
 		return;
 	}
 	addError = "";
-	apply(["languages", "source"], code, "source");
+	apply(["languages", "source"], code, `source:${++step}`);
 }
 </script>
 

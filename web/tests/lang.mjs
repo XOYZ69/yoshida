@@ -183,6 +183,39 @@ put(
 	const [, e] = call({ op: "eval", set: "s", card: 0, path: "/layers/0/text", src: "[{lang}]" });
 	ok("no languages: lang is empty", JSON.stringify(e).includes('"[]"'), JSON.stringify(e).slice(0, 300));
 }
+{
+	// List items: each entry names its item's key (its first text field), so
+	// the editor writes a string where the core reads it, never at another
+	// item whose string happens to be the same.
+	put("yoshida.json", manifest({ source: "de", targets: ["en"] }));
+	put(
+		"d.design.json",
+		JSON.stringify({
+			format: 1,
+			name: "d",
+			canvas: { width: 100, height: 40 },
+			params: { steps: { type: "list", item: { name: "text", note: "text" }, default: [] } },
+			layers: [{ id: "t", type: "text", text: "{len(steps)}", at: { x: 0, y: 0 } }],
+		}),
+	);
+	put(
+		"c.cards.json",
+		JSON.stringify({
+			format: 1,
+			cards: [{ id: "a", steps: [{ name: "Rühren", note: "kurz" }, { name: "Schütteln", note: "kurz" }, { name: "7", note: "x" }] }],
+		}),
+	);
+	put(
+		"lang/en.strings.json",
+		JSON.stringify({ format: 1, lang: "en", cards: { "c.cards.json": { a: { "steps.Rühren.name": "Mix", "steps.Schütteln.name": "Mix" } } } }),
+	);
+	const [, r] = call({ op: "strings", lang: "en" });
+	const by = Object.fromEntries(r.entries.map((e) => [e.key, e]));
+	ok("strings: item_key of a list item", by["steps.0.name"]?.item_key === "Rühren" && by["steps.1.note"]?.item_key === "Schütteln", JSON.stringify(r.entries));
+	ok("strings: a string by the item's key", by["steps.1.name"]?.text === "Mix");
+	ok("strings: item_key is null for a design text", by["t.text"]?.item_key === null);
+	ok("strings: a key of digits names no item (it reads as an index)", by["steps.2.note"]?.item_key === null);
+}
 
 if (failed > 0) {
 	console.log(`${failed} failed`);

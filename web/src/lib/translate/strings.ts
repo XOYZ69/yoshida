@@ -131,36 +131,30 @@ export function readStrings(
 
 /** One change of a string: the text, or null to remove the string (the source text is drawn again). */
 export type StringChange = {
-	entry: Pick<StringEntry, "kind" | "file" | "card" | "key" | "text">;
+	entry: Pick<
+		StringEntry,
+		"kind" | "file" | "card" | "key" | "text" | "item_key"
+	>;
 	text: string | null;
-};
-
-/** `steps.0.name` → ["steps", "0", "name"] when it is a list item field by index. */
-const itemKey = (key: string) => {
-	const m = /^([^.]+)\.(\d+)\.(.+)$/.exec(key);
-	return m ? { param: m[1], index: m[2], field: m[3] } : null;
 };
 
 /**
  * Where in `place` (a card's object, or a design file's) a text's string is
- * written: its own key, or for a list item field written by the item's key
- * (`steps.Rühren.name`) that key, when it holds the string the core found.
+ * written, as the core reads it (core/lang.zig, lookupCard): its own key,
+ * else for a list item the key that names the item by its key
+ * (`steps.Rühren.name`, from the core's `item_key`) when the file has it,
+ * else its own key.
  */
 function keyIn(place: JsonObject, e: StringChange["entry"]): string {
 	if (Object.hasOwn(place, e.key)) return e.key;
-	const ik = e.kind === "card" ? itemKey(e.key) : null;
-	if (ik && e.text !== null)
-		for (const k of Object.keys(place)) {
-			const m = /^([^.]+)\.(.+)\.([^.]+)$/.exec(k);
-			if (
-				m &&
-				m[1] === ik.param &&
-				m[3] === ik.field &&
-				!/^\d+$/.test(m[2]) &&
-				place[k] === e.text
-			)
-				return k;
+	if (e.kind === "card" && e.item_key) {
+		const dot = e.key.indexOf(".");
+		const last = e.key.lastIndexOf(".");
+		if (dot > 0 && last > dot) {
+			const k = `${e.key.slice(0, dot)}.${e.item_key}${e.key.slice(last)}`;
+			if (typeof own(place, k) === "string") return k;
 		}
+	}
 	return e.key;
 }
 
@@ -249,7 +243,11 @@ export function withoutPointer(
 
 // ------------------------------------------------------------- languages
 
-/** The project's languages as written in yoshida.json; null without (or when not an object). */
+/**
+ * The project's languages as written in yoshida.json; null without (or when
+ * not an object). A target listed twice is one language (the core reports
+ * the second).
+ */
 export function languagesOf(
 	doc: JsonObject | null,
 ): { source: string; targets: string[] } | null {
@@ -257,7 +255,7 @@ export function languagesOf(
 	if (!isObj(l)) return null;
 	const source = typeof l.source === "string" ? l.source : "";
 	const targets = Array.isArray(l.targets)
-		? l.targets.filter((t): t is string => typeof t === "string")
+		? [...new Set(l.targets.filter((t): t is string => typeof t === "string"))]
 		: [];
 	return { source, targets };
 }
@@ -276,8 +274,22 @@ export function codeProblem(code: string, taken: string[]): string {
 
 export type Delimiter = "," | "\t";
 
-const cell = (s: string, d: Delimiter) =>
-	/["\r\n]/.test(s) || s.includes(d) ? `"${s.replace(/"/g, '""')}"` : s;
+/**
+ * A cell a spreadsheet would read as a formula (`=`, `+`, `-`, `@`, a tab
+ * or a carriage return first) gets a `'` in front, as spreadsheets mark
+ * text; so does one that already starts with `'`s before such a character,
+ * so that `unguard` gives every cell back as it was.
+ */
+const FORMULA = /^'*[=+\-@\t\r]/;
+export const guard = (s: string) => (FORMULA.test(s) ? `'${s}` : s);
+/** A cell as it was before `guard`; a `'` before anything else stays. */
+export const unguard = (s: string) =>
+	s.startsWith("'") && FORMULA.test(s) ? s.slice(1) : s;
+
+const cell = (raw: string, d: Delimiter) => {
+	const s = guard(raw);
+	return /["\r\n]/.test(s) || s.includes(d) ? `"${s.replace(/"/g, '""')}"` : s;
+};
 
 /** Header of the table for translators; the last column is the language. */
 export const TABLE_COLUMNS = ["file", "card", "key", "set", "source"] as const;
@@ -286,6 +298,7 @@ export const TABLE_COLUMNS = ["file", "card", "key", "set", "source"] as const;
  * The texts as a table for a translator or a spreadsheet: where each string
  * goes, the set, the source and the string in `code` (empty when missing).
  * CSV starts with a byte order mark, so spreadsheets read it as UTF-8.
+ * Cells that would read as formulas are guarded (`guard`).
  */
 export function writeTable(
 	entries: StringEntry[],
@@ -319,15 +332,18 @@ export type ImportPlan = {
 	unknown: number[];
 	/** Rows that name a text a later row names too (the last one counts). */
 	repeated: number[];
+	/** Rows whose card id lost its leading zeros (a spreadsheet read `007` as 7), found all the same. */
+	zeros: number;
 	/** Why nothing could be read; "" when the table was read. */
 	error: string;
 };
 
 /**
  * Reads a table written by `writeTable` (or edited in a spreadsheet): rows
- * are matched to texts by file, card and key; the strings come from the
- * column named after the language, else `text`, `translation` or `target`,
- * else the last column.
+ * are matched to texts by file, card and key (a card id of digits also
+ * without its leading zeros), cells without their `guard`; the strings come from the
+ * column named after the language (case ignored), else `text`,
+ * `translation` or `target`; without one the table is refused.
  */
 export function planTable(
 	rows: string[][],
@@ -342,6 +358,7 @@ export function planTable(
 		empty: 0,
 		unknown: [],
 		repeated: [],
+		zeros: 0,
 		error: "",
 	};
 	const head = (rows[0] ?? []).map((h) => h.trim());
@@ -359,25 +376,45 @@ export function planTable(
 		return plan;
 	}
 	let ti = head.indexOf(code);
-	for (const n of ["text", "translation", "target", code.toLowerCase()]) {
+	for (const n of [code.toLowerCase(), "text", "translation", "target"]) {
 		if (ti >= 0) break;
 		ti = col(n);
 	}
-	if (ti < 0) ti = head.length - 1;
-	if ([fi, ci, ki, si].includes(ti)) {
-		plan.error = `No column holds the strings: name one '${code}'.`;
+	// Never another column by its place: a table for another language (its
+	// last column `fr`) would be read into this one.
+	if (ti < 0 || [fi, ci, ki, si].includes(ti)) {
+		plan.error = `No column holds the strings in '${code}': name it '${code}' (as an exported table has it), or 'text', 'translation' or 'target'.`;
 		return plan;
 	}
 	plan.column = head[ti];
+	const keyOf = (file: string, card: string, key: string) =>
+		`${file}\u0000${card}\u0000${key}`;
 	const byKey = new Map(
-		entries.map((e) => [`${e.file}\u0000${e.card ?? ""}\u0000${e.key}`, e]),
+		entries.map((e) => [keyOf(e.file, e.card ?? "", e.key), e]),
 	);
+	// Card ids of digits by their number: a spreadsheet makes `007` 7. Only
+	// an id that no other id of the file and key could be is found so.
+	const noZeros = (s: string) => s.replace(/^0+(?=\d)/, "");
+	const loose = new Map<string, StringEntry | null>();
+	for (const e of entries) {
+		if (e.card === null || !/^\d+$/.test(e.card)) continue;
+		const k = keyOf(e.file, noZeros(e.card), e.key);
+		loose.set(k, loose.has(k) ? null : e);
+	}
 	// The last row of each text counts.
 	const last = new Map<string, { line: number; row: string[] }>();
 	for (let r = 1; r < rows.length; r++) {
-		const row = rows[r];
+		const row = rows[r].map(unguard);
 		const line = opts.lines?.[r] ?? r + 1;
-		const key = `${row[fi] ?? ""}\u0000${ci >= 0 ? (row[ci] ?? "") : ""}\u0000${row[ki] ?? ""}`;
+		const card = ci >= 0 ? (row[ci] ?? "") : "";
+		let key = keyOf(row[fi] ?? "", card, row[ki] ?? "");
+		if (!byKey.has(key) && /^\d+$/.test(card)) {
+			const e = loose.get(keyOf(row[fi] ?? "", noZeros(card), row[ki] ?? ""));
+			if (e) {
+				key = keyOf(e.file, e.card ?? "", e.key);
+				plan.zeros++;
+			}
+		}
 		if (!byKey.has(key)) plan.unknown.push(line);
 		else {
 			if (last.has(key)) plan.repeated.push(last.get(key)!.line);
@@ -431,12 +468,21 @@ export type PastePlan = {
 	skipped: number;
 	/** Lines whose `{…}` holes differ from the source's. */
 	holesChanged: number[];
+	/**
+	 * Numbers given on more than one line. With the same text each time it
+	 * is written once; with different texts it is not written at all, as no
+	 * line can be told to be the right one.
+	 */
+	repeated: number[];
+	/** Numbers lower than the one before: the answer was reordered, or two answers were pasted. */
+	backwards: number[];
 };
 
 /**
  * Reads translations pasted back: one line per text, starting with its
  * number (`1<TAB>`, `1.`, `1:`, `1)`, `[1]`). Lines without a number are
- * skipped; an empty translation is left out.
+ * skipped; an empty translation is left out. Nothing is overwritten: a
+ * number given twice is reported, and written only when its texts agree.
  */
 export function planPaste(text: string, copied: StringEntry[]): PastePlan {
 	const out: PastePlan = {
@@ -444,8 +490,12 @@ export function planPaste(text: string, copied: StringEntry[]): PastePlan {
 		unknown: [],
 		skipped: 0,
 		holesChanged: [],
+		repeated: [],
+		backwards: [],
 	};
 	const at = new Map<number, number>();
+	const conflict = new Set<number>();
+	let prev = 0;
 	for (const line of text.split(/\r?\n/)) {
 		if (!line.trim()) continue;
 		const m = /^\s*\[?(\d+)\]?\s*(?:\t|[.:)|]\s?|\s)(.*)$/.exec(line);
@@ -454,6 +504,8 @@ export function planPaste(text: string, copied: StringEntry[]): PastePlan {
 			continue;
 		}
 		const n = Number(m[1]);
+		if (n < prev && !out.backwards.includes(n)) out.backwards.push(n);
+		prev = n;
 		const e = copied[n - 1];
 		if (!e) {
 			out.unknown.push(n);
@@ -463,14 +515,16 @@ export function planPaste(text: string, copied: StringEntry[]): PastePlan {
 			.trim()
 			.replace(/\\(\\|n)/g, (_, c) => (c === "n" ? "\n" : "\\"));
 		if (!value) continue;
-		const change = { n, entry: e, text: value };
 		const i = at.get(n);
-		if (i !== undefined) out.changes[i] = change;
-		else {
+		if (i === undefined) {
 			at.set(n, out.changes.length);
-			out.changes.push(change);
+			out.changes.push({ n, entry: e, text: value });
+			continue;
 		}
+		if (!out.repeated.includes(n)) out.repeated.push(n);
+		if (out.changes[i].text !== value) conflict.add(n);
 	}
+	out.changes = out.changes.filter((c) => !conflict.has(c.n));
 	for (const c of out.changes)
 		if (holes(c.entry.source).join() !== holes(c.text).join())
 			out.holesChanged.push(c.n);

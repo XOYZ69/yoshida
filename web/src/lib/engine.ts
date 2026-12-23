@@ -192,6 +192,12 @@ export type StringEntry = {
 	file: string;
 	card: string | null;
 	key: string;
+	/**
+	 * A list item's key (its first text field), under which its strings can
+	 * be written instead of the index: `steps.<item_key>.name`. Null for
+	 * other texts and items without a key.
+	 */
+	item_key: string | null;
 	/** The text in the source language (a design text: the template as written). */
 	source: string;
 	/** The string of the strings file; null when it has none. */

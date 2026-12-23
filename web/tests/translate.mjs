@@ -5,6 +5,8 @@
 // translation tool, and the rows with their status, problems and filters.
 //
 //   node --experimental-strip-types tests/translate.mjs
+
+import { splitDelimited } from "../src/lib/data/importer.ts";
 import {
 	filterRows,
 	makeRows,
@@ -17,6 +19,7 @@ import {
 	copyLines,
 	entryPointer,
 	holes,
+	languagesOf,
 	planPaste,
 	planTable,
 	readStrings,
@@ -26,7 +29,6 @@ import {
 	withStrings,
 	writeTable,
 } from "../src/lib/translate/strings.ts";
-import { splitDelimited } from "../src/lib/data/importer.ts";
 
 let failed = 0;
 const ok = (name, cond, extra = "") => {
@@ -40,6 +42,7 @@ const entry = (o) => ({
 	file: "cards/c.cards.json",
 	card: "a",
 	key: "title",
+	item_key: null,
 	source: "Apfel",
 	text: null,
 	needed: true,
@@ -111,7 +114,12 @@ t = withStrings(
 	}),
 	[
 		{
-			entry: entry({ key: "steps.0.name", source: "Rühren", text: "Stir" }),
+			entry: entry({
+				key: "steps.0.name",
+				item_key: "Rühren",
+				source: "Rühren",
+				text: "Stir",
+			}),
 			text: "Mix",
 		},
 	],
@@ -254,10 +262,11 @@ const pasted = planPaste(
 	entries,
 );
 ok(
-	"the numbers find their texts",
-	pasted.changes.length === 3 &&
-		pasted.changes[1].text === "Pear!" &&
-		pasted.changes[2].text === 'Say "hi"\ntwo',
+	"the numbers find their texts; a number given twice, differently, is not written",
+	pasted.changes.length === 2 &&
+		pasted.changes[0].text === "Apple" &&
+		pasted.changes[1].text === 'Say "hi"\ntwo' &&
+		pasted.repeated.join() === "2",
 	JSON.stringify(pasted.changes),
 );
 ok(
@@ -345,6 +354,236 @@ ok(
 		nextMissing(r2, 0) === 2 &&
 		nextMissing(r2, 0, -1) === 2,
 );
+
+// ------------------------------------------------------------ a card id given twice
+
+const twice = makeRows(
+	[entry({ text: "A" }), entry({ index: 1, text: "A" }), entry({ card: "b" })],
+	{ params: new Map(), diagnostics: [], fit: () => undefined },
+	new Map([["card\u0000cards/c.cards.json\u0000a\u0000title", "B"]]),
+);
+ok(
+	"a card id given twice gives rows of their own keys",
+	new Set(twice.map((r) => r.key)).size === 3,
+	JSON.stringify(twice.map((r) => r.key)),
+);
+ok(
+	"both share the place of their string",
+	twice[0].entry.text === "B" && twice[1].entry.text === "B",
+);
+
+// ------------------------------------------------------------ a target listed twice
+
+ok(
+	"a target listed twice is one language",
+	languagesOf({
+		languages: { source: "de", targets: ["en", "fr", "en"] },
+	}).targets.join() === "en,fr",
+);
+
+// ------------------------------------------------------------ numbers pasted twice or backwards
+
+let pp = planPaste("1\tApple\n2\tPear\n1\tApple", entries);
+ok(
+	"a number given twice with the same text is written once and reported",
+	pp.changes.length === 2 && pp.repeated.join() === "1",
+	JSON.stringify(pp),
+);
+pp = planPaste("2\tPear\n1\tApple\n3\tSay", entries);
+ok(
+	"numbers that go back are reported",
+	pp.changes.length === 3 && pp.backwards.join() === "1",
+	JSON.stringify(pp),
+);
+pp = planPaste("1\tApple\n2\tPear\n3\tSay", entries);
+ok(
+	"numbers in order: nothing to report",
+	pp.repeated.length === 0 && pp.backwards.length === 0,
+);
+
+// ------------------------------------------------------------ formula-like cells and ids without their zeros
+
+const risky = [
+	entry({ card: "=1+1", source: "=SUM(A1)", text: "+cmd" }),
+	entry({ card: "b", source: "-5 Punkte", text: "@home" }),
+	entry({ card: "c", source: "'=quoted", text: "'tis" }),
+	entry({ card: "d", source: "\tTab", text: "plain" }),
+];
+for (const d of [",", "\t"]) {
+	const out = writeTable(risky, "en", d);
+	const cells = splitDelimited(out, d).rows.slice(1).flat();
+	ok(
+		`${d === "," ? "CSV" : "TSV"}: no cell starts like a formula`,
+		cells.every((c) => !/^[=+\-@\t\r]/.test(c)),
+		JSON.stringify(cells),
+	);
+	const back = splitDelimited(out, d);
+	const pl = planTable(back.rows, risky, "en", { lines: back.lines });
+	ok(
+		`${d === "," ? "CSV" : "TSV"}: read back as written`,
+		pl.unknown.length === 0 &&
+			pl.changes.length === 0 &&
+			pl.unchanged === 4 &&
+			!pl.changes.some((c) => c.sourceChanged),
+		JSON.stringify(pl),
+	);
+}
+plan = planTable(
+	[
+		["file", "card", "key", "en"],
+		["cards/c.cards.json", "c", "title", "'=x"],
+		["cards/c.cards.json", "b", "title", "'tis"],
+	],
+	risky,
+	"en",
+);
+ok(
+	"a guarded cell is read without its guard, other quotes stay",
+	plan.changes.find((c) => c.entry.card === "c")?.text === "=x" &&
+		plan.changes.find((c) => c.entry.card === "b")?.text === "'tis",
+	JSON.stringify(plan.changes.map((c) => c.text)),
+);
+const zeros = [
+	entry({ card: "007", source: "Bond" }),
+	entry({ card: "0042", source: "Antwort" }),
+	entry({ card: "42", key: "other", source: "Andere" }),
+];
+plan = planTable(
+	[
+		["file", "card", "key", "en"],
+		["cards/c.cards.json", "7", "title", "James"],
+		["cards/c.cards.json", "42", "title", "Answer"],
+	],
+	zeros,
+	"en",
+);
+ok(
+	"card ids that lost their leading zeros in a spreadsheet are found",
+	plan.unknown.length === 0 &&
+		plan.changes.length === 2 &&
+		plan.changes[0].entry.card === "007" &&
+		plan.changes[1].entry.card === "0042" &&
+		plan.zeros === 2,
+	JSON.stringify(plan),
+);
+plan = planTable(
+	[
+		["file", "card", "key", "en"],
+		["cards/c.cards.json", "7", "title", "James"],
+	],
+	[...zeros, entry({ card: "07", source: "Bond 2" })],
+	"en",
+);
+ok(
+	"not when two ids would fit",
+	plan.unknown.length === 1 && plan.changes.length === 0,
+	JSON.stringify(plan),
+);
+
+// ------------------------------------------------------------ list items by their key
+
+const twoMix = bytes({
+	format: 1,
+	lang: "en",
+	cards: {
+		"cards/c.cards.json": {
+			a: { "steps.Rühren.name": "Mix", "steps.Schütteln.name": "Mix" },
+		},
+	},
+});
+d = JSON.parse(
+	withStrings("en", twoMix, [
+		{
+			entry: entry({
+				key: "steps.1.name",
+				item_key: "Schütteln",
+				source: "Schütteln",
+				text: "Mix",
+			}),
+			text: "Shake",
+		},
+	]),
+);
+ok(
+	"a list item's string is written at its own key, not at another item's with the same string",
+	d.cards["cards/c.cards.json"].a["steps.Schütteln.name"] === "Shake" &&
+		d.cards["cards/c.cards.json"].a["steps.Rühren.name"] === "Mix" &&
+		!("steps.1.name" in d.cards["cards/c.cards.json"].a),
+	JSON.stringify(d),
+);
+d = JSON.parse(
+	withStrings("en", twoMix, [
+		{
+			entry: entry({
+				key: "steps.2.name",
+				item_key: null,
+				source: "Mischen",
+				text: null,
+			}),
+			text: "Blend",
+		},
+	]),
+);
+ok(
+	"an item without a key is written by index",
+	d.cards["cards/c.cards.json"].a["steps.2.name"] === "Blend" &&
+		d.cards["cards/c.cards.json"].a["steps.Rühren.name"] === "Mix",
+);
+d = JSON.parse(
+	withStrings("en", twoMix, [
+		{
+			entry: entry({
+				key: "steps.0.name",
+				item_key: "Rühren",
+				source: "Rühren",
+				text: "Mix",
+			}),
+			text: null,
+		},
+	]),
+);
+ok(
+	"removing an item's string by its key",
+	!("steps.Rühren.name" in d.cards["cards/c.cards.json"].a) &&
+		d.cards["cards/c.cards.json"].a["steps.Schütteln.name"] === "Mix",
+);
+
+// ------------------------------------------------------------ a table without the language's column
+
+plan = planTable(
+	[
+		["file", "card", "key", "source", "fr"],
+		["cards/c.cards.json", "b", "title", "Birne, rund", "Poire"],
+	],
+	entries,
+	"en",
+);
+ok(
+	"a table for another language is refused, not read into this one",
+	plan.error !== "" && plan.changes.length === 0 && /en/.test(plan.error),
+	JSON.stringify(plan),
+);
+plan = planTable(
+	[
+		["File", "Card", "Key", "EN"],
+		["cards/c.cards.json", "b", "title", "Pear"],
+	],
+	entries,
+	"en",
+);
+ok(
+	"the language's column, case ignored",
+	plan.column === "EN" && plan.changes[0]?.text === "Pear",
+);
+plan = planTable(
+	[
+		["file", "card", "key", "translation"],
+		["cards/c.cards.json", "b", "title", "Pear"],
+	],
+	entries,
+	"en",
+);
+ok("a column named translation", plan.column === "translation");
 
 console.log(failed ? `\n${failed} check(s) failed` : "\nall passed");
 process.exit(failed ? 1 : 0);

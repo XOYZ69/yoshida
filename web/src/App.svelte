@@ -4,6 +4,7 @@
 	import type { GotoTarget } from "./lib/builder/complete";
 	import Inspector from "./lib/builder/Inspector.svelte";
 	import LayerTree from "./lib/builder/LayerTree.svelte";
+	import { pictureSize } from "./lib/builder/picture";
 	import ParamsPanel from "./lib/builder/ParamsPanel.svelte";
 	import Stage, { type Sprite } from "./lib/builder/Stage.svelte";
 	import { hostWord, isDesktop, rendererWord } from "./lib/desktop.ts";
@@ -5617,6 +5618,10 @@
 						{listKeys}
 						cardValues={inHost ? project.hostCardInfo?.values : currentCard?.values}
 						barcodeInfo={(r) => engine.barcode(r)}
+						pictureSize={(path) => {
+							const bytes = project.files.get(path);
+							return bytes ? pictureSize(bytes) : null;
+						}}
 						focus={inspectorFocus}
 					/>
 					<p class="advanced">
