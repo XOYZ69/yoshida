@@ -557,10 +557,8 @@ fn stringProblem(arena: Allocator, diags: *diag.List, s: *const Strings, n: *con
 }
 
 fn missingHint(arena: Allocator, diags: *diag.List, vfs: project.Vfs, e: *const Entry, code: []const u8) Allocator.Error!void {
-    const msg = if (e.card) |id|
-        try diags.fmt("no '{s}' string for '{s}' of card '{s}': the source text is drawn", .{ code, e.key, id })
-    else
-        try diags.fmt("no '{s}' string for '{s}': the source text is drawn", .{ code, e.key });
+    // The card, if any, is the diagnostic's own `card`.
+    const msg = try diags.fmt("no '{s}' string for '{s}': the source text is drawn", .{ code, e.key });
     const hint = try std.fmt.allocPrint(arena, "add it to {s} under \"{s}\"", .{ try stringsPath(arena, code), e.file });
     var d: diag.Diagnostic = .{ .severity = .hint, .code = 1124, .file = e.at_file, .path = e.at_path, .message = msg, .hint = hint, .card = e.card };
     if (vfs.read(e.at_file)) |text| {

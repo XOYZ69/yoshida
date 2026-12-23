@@ -124,7 +124,7 @@ put(
 	const [, plain] = call({ op: "check" });
 	ok("check: strings files read", codes(plain).includes(1123) && !codes(plain).includes(1124));
 	const [, en] = call({ op: "check", lang: "en" });
-	ok("check lang: hint for card b", en.diagnostics.some((d) => d.code === 1124 && d.card === "b" && d.message.includes("'b'")), JSON.stringify(en.diagnostics));
+	ok("check lang: hint for card b", en.diagnostics.some((d) => d.code === 1124 && d.card === "b" && d.message.includes("'title'")), JSON.stringify(en.diagnostics));
 	const [, fr] = call({ op: "check", lang: "fr" });
 	ok("check fr: no strings file", codes(fr).includes(1123) && codes(fr).filter((c) => c === 1124).length === 3);
 	const [, bad] = call({ op: "check", lang: "xx" });
