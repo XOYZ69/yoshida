@@ -17,6 +17,7 @@ export const icons = {
 	plus: "M8 3v10M3 8h10",
 	pencil: "M10.5 3 13 5.5 6 12.5H3.5V10Z",
 	check: "M3 8.5l3 3 7-7",
+	pin: "M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5",
 	save: "M3 2.5h8l2.5 2.5v8.5h-11zM5.5 2.5v3h4.5v-3M5.5 13.5V9.5h5v4",
 	design: "M2.5 2.5h11v11h-11zM2.5 6h11M6 6v7.5",
 	image:

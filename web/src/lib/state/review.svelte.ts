@@ -34,7 +34,6 @@ export class Review {
 	/** The comment shown highlighted, and the one waiting for a click on the card to be pinned. */
 	active = $state<string | null>(null);
 	pinTarget = $state<string | null>(null);
-	composer = $state<HTMLInputElement>();
 	overviewOpen = $state(false);
 	keysOpen = $state(false);
 	#host: Host;

@@ -41,6 +41,7 @@ type Msg = { id: number } & (
 	| { op: "put"; path: string; data: Uint8Array }
 	| { op: "remove"; path: string }
 	| { op: "check" }
+	| { op: "memory" }
 	| { op: "render"; args: object }
 	| { op: "encode"; args: object; encodings: Encoding[] }
 	| { op: "pdfBegin"; print?: object }
@@ -247,6 +248,9 @@ async function handle(
 		}
 		case "check":
 			return { result: request({ op: "check" }).json };
+		case "memory":
+			// The engine's memory never shrinks: this is the most any request needed.
+			return { result: { bytes: wasm?.memory.buffer.byteLength ?? 0 } };
 		case "render": {
 			const r = await render(msg.args);
 			return { result: { ...r.json, bin: r.bin }, transfer: [r.bin.buffer] };

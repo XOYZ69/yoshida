@@ -202,6 +202,9 @@
 	import "./lib/folder/browser";
 	import { Project } from "./lib/state/project.svelte";
 	import { Review } from "./lib/state/review.svelte";
+	import { THUMB_H, Watch } from "./lib/state/watch.svelte";
+	import { paramsThatChangeLook } from "./lib/watch";
+	import WatchStrip from "./lib/ui/WatchStrip.svelte";
 	import { ProjectSettings } from "./lib/state/settings.svelte";
 	import {
 		createExporter,
@@ -353,6 +356,15 @@
 	// Builder state
 	let mode: "build" | "code" = $state("build");
 	let leftTab: "layers" | "params" | "card" | "files" = $state("layers");
+	/** Beside the canvas: the inspector (layer or design) or the current card. Kept in this browser. */
+	const rightTabKey = "yoshida.rightTab";
+	let rightTab = $state<"inspect" | "card">(
+		loadPref(rightTabKey, { tab: "inspect" as "inspect" | "card" }).tab === "card" ? "card" : "inspect",
+	);
+	function setRightTab(t: "inspect" | "card") {
+		rightTab = t;
+		savePref(rightTabKey, { tab: t });
+	}
 	// Go to definition from an expression field (Ctrl/Cmd+click, F12): which
 	// param, inspector part or layer to bring into view; `n` makes each request new.
 	let paramFocus: { name: string; n: number } | null = $state(null);
@@ -778,6 +790,109 @@
 		}
 		return out;
 	});
+	// The watch strip under the canvas (lib/state/watch): small renders of
+	// telling cards of the set, made only while the editor is idle.
+	/** Keys of the project check's problems: a thumbnail counts only its card's own. */
+	const checkedKeys = $derived(new Set((project.check?.diagnostics ?? []).map(diagnosticKey)));
+	/** The enum and number params the design uses for more than words (a colour, `visible`, a position). */
+	const lookParams = $derived.by(() => {
+		const s = inHost ? project.hostSet : currentSet;
+		const kinds = new Set(["enum", "number", "integer"]);
+		const names = (s?.params ?? []).filter((p) => kinds.has(p.type)).map((p) => p.name);
+		if (!names.length) return new Set<string>();
+		// With the layers of included components, which can use the params too.
+		const d = inHost ? hostDoc : doc && isObj(doc) ? expandIncludes(doc, readText) : null;
+		return paramsThatChangeLook(d, names);
+	});
+	/** The id on the Card tab beside the inspector. */
+	const rightCardId = $derived(
+		inHost ? (project.hostCardInfo?.id ?? "") : editingComponent ? "" : (currentCard?.id ?? ""),
+	);
+	// A jump to an inspector field shows the inspector.
+	$effect(() => {
+		if (inspectorFocus) untrack(() => (rightTab = "inspect"));
+	});
+	const watch = new Watch({
+		project,
+		engine,
+		target: () => {
+			const h = project.hostSet;
+			if (inHost && h)
+				return {
+					set: h,
+					current: project.hostCard,
+					canvasHeight: imageSize?.h ?? 0,
+					pick: (i) => {
+						project.hostCard = i;
+						renderPreview();
+					},
+				};
+			if (editingComponent || !currentSet) return null;
+			return {
+				set: currentSet,
+				current: project.cardIndex,
+				canvasHeight: imageSize?.h ?? 0,
+				pick: (i) => goToCard(project.setName, i),
+			};
+		},
+		shown: () => project.stage === "design" && mode === "build" && !loading,
+		idle: () =>
+			drawing === 0 &&
+			!running &&
+			timer === undefined &&
+			gestureBase === null &&
+			!liveRunning &&
+			!busy &&
+			!switching,
+		looks: () => {
+			const l = lookParams;
+			return (name) => l.has(name);
+		},
+		checked: () => checkedKeys,
+		diagnosticKey,
+	});
+	const watchTarget = $derived(watch.open ? (inHost && project.hostSet ? project.hostSet : editingComponent ? undefined : currentSet) : undefined);
+	$effect(() => watch.syncPins(watchTarget));
+	// Out-of-date thumbnails, or the preview just finished: render later, when idle.
+	$effect(() => {
+		if (watch.wanted.length && watch.live && drawing === 0) untrack(() => watch.poke());
+	});
+	$effect(() => {
+		if (!watch.open) return;
+		void watch.picks;
+		untrack(() => watch.prune());
+	});
+	/** Problems of the watched cards, for the strip's toggle. */
+	const watchProblems = $derived.by(() => {
+		let errors = 0;
+		let warnings = 0;
+		if (!watch.open) return { errors, warnings };
+		for (const p of watch.picks) {
+			const t = watch.thumbs.get(p.id);
+			if (!t) continue;
+			if (t.errors || t.failed) errors++;
+			else if (t.warnings) warnings++;
+		}
+		return { errors, warnings };
+	});
+	const watchNote = $derived.by(() => {
+		if (editingComponent && !inHost)
+			return "A component on its own has no cards to watch. Pick a design that includes it to watch its cards.";
+		const s = inHost ? project.hostSet : currentSet;
+		if (!s) return "No set to watch.";
+		if (!s.cards.length) return "This set has no cards.";
+		if (!s.ok) return "Fix the errors to see the watched cards.";
+		return "";
+	});
+	/** A card's name for a thumbnail's title: its id and first text value. */
+	function watchLabel(i: number) {
+		const s = inHost ? project.hostSet : currentSet;
+		const c = s?.cards[i];
+		if (!c) return "";
+		const t = s?.params.find((p) => p.type === "text" && typeof c.values[p.name] === "string");
+		return t ? `${c.id} ${c.values[t.name]}` : c.id;
+	}
+
 	/** Errors and warnings per file, for the Files tab. Hints do not count. */
 	const fileProblems = $derived.by(() => {
 		const m = new Map<string, { errors: number; warnings: number }>();
@@ -1972,6 +2087,7 @@
 
 	async function refresh() {
 		clearTimeout(timer);
+		timer = undefined;
 		if (running) {
 			again = true;
 			return new Promise<void>((r) => waiting.push(r));
@@ -2106,8 +2222,9 @@
 		const t0 = performance.now();
 		const scale = wantedScale;
 		requestedScale = scale;
+		const target = drawTarget();
 		const r = await engine.render({
-			...drawTarget(),
+			...target,
 			...renderClock(),
 			preview: true,
 			format: "rgba",
@@ -2126,6 +2243,8 @@
 		if (r.width) {
 			const size = showPicture(r, scale);
 			dragSprite = null;
+			// The same card in the watch strip needs no render of its own.
+			if (!target.component_preview) watch.offer(target.set, target.card, r);
 			project.status =
 				(inHost ? `In ${project.hostSet?.design_name}: ` : "") +
 				`${size.w} × ${size.h} px` +
@@ -2418,6 +2537,16 @@
 		project.status = "No card needs review.";
 	}
 
+	/**
+	 * The comment field of the card's review on screen: the Card tab beside
+	 * the inspector first, then the Card data tab (both can be open).
+	 */
+	function visibleComposer(): HTMLInputElement | null {
+		const all = [...(appEl?.querySelectorAll<HTMLInputElement>(".design-stage input.composer") ?? [])];
+		const shown = all.filter((el) => el.offsetParent !== null);
+		return shown.find((el) => el.closest(".right")) ?? shown[0] ?? null;
+	}
+
 	/** The review keys; true when the key was one of them. */
 	function reviewKey(e: KeyboardEvent): boolean {
 		const k = e.key;
@@ -2436,7 +2565,7 @@
 		else if (k === "x") review.mark(null);
 		else if (k === "u") nextToReview();
 		else if (k === "o") review.overviewOpen = !review.overviewOpen;
-		else if (k === "c") queueMicrotask(() => review.composer?.focus());
+		else if (k === "c") queueMicrotask(() => visibleComposer()?.focus());
 		else if (k === "p") {
 			const target =
 				review.active ??
@@ -4502,6 +4631,49 @@
 	{/if}
 {/snippet}
 
+<!-- The current card: the left Card data tab (with the list of cards) and
+     the Card tab beside the inspector show the same form and review. -->
+{#snippet cardPane(list = false)}
+	{#if inHost && project.hostSet}
+		{@const h = project.hostSet}
+		<div class="cards">
+			<div class="cards-head">
+				<span>Card of <b>{h.design_name}</b>
+					<span class="muted">({project.hostCard + 1}/{h.cards.length})</span></span>
+			</div>
+			<p class="muted small">The host's card the component is shown with. Changes go to {h.cards_file ?? "the host's cards"}.</p>
+		</div>
+		<CardForm
+			params={h.params}
+			card={project.hostCardInfo}
+			editable={!!h.cards_file}
+			{imageFiles}
+			upload={uploadImage}
+			onchange={setHostCard}
+		/>
+	{:else if editingComponent && currentSet}
+		{@render componentPreview(editingComponent)}
+	{:else if currentSet}
+		{#if list}
+			{@render cardList()}
+		{:else}
+			<div class="cards">{@render cardTools()}</div>
+		{/if}
+		<CardForm
+			params={currentSet.params}
+			card={currentCard}
+			editable={!!currentSet.cards_file}
+			{imageFiles}
+			upload={uploadImage}
+			onchange={setCard}
+			oncreate={createSampleCards}
+			createPath={sampleCardsPath}
+		/>
+	{:else}
+		<p class="muted pad">No card to show.</p>
+	{/if}
+{/snippet}
+
 {#snippet cardList()}
 	{#if currentSet}
 		<div class="cards">
@@ -4547,6 +4719,13 @@
 					/>
 				</div>
 			{/if}
+			{@render cardTools()}
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet cardTools()}
+	{#if currentSet}
 			{#if currentSet.cards_file}
 				<div class="card-tools">
 					<button
@@ -4633,10 +4812,8 @@
 					onactive={(id) => (review.active = id)}
 					onkeys={() => (review.keysOpen = true)}
 					onoverview={() => (review.overviewOpen = true)}
-					bind:composer={review.composer}
 				/>
 			{/if}
-		</div>
 	{/if}
 {/snippet}
 
@@ -4910,37 +5087,8 @@
 						onrenameitemoption={renameItemOptionEverywhere}
 						focus={paramFocus}
 					/>
-				{:else if inHost && project.hostSet}
-					{@const h = project.hostSet}
-					<div class="cards">
-						<div class="cards-head">
-							<span>Card of <b>{h.design_name}</b>
-								<span class="muted">({project.hostCard + 1}/{h.cards.length})</span></span>
-						</div>
-						<p class="muted small">The host's card the component is shown with. Changes go to {h.cards_file ?? "the host's cards"}.</p>
-					</div>
-					<CardForm
-						params={h.params}
-						card={project.hostCardInfo}
-						editable={!!h.cards_file}
-						{imageFiles}
-						upload={uploadImage}
-						onchange={setHostCard}
-					/>
-				{:else if editingComponent && currentSet}
-					{@render componentPreview(editingComponent)}
-				{:else if currentSet}
-					{@render cardList()}
-					<CardForm
-						params={currentSet.params}
-						card={currentCard}
-						editable={!!currentSet.cards_file}
-						{imageFiles}
-						upload={uploadImage}
-						onchange={setCard}
-						oncreate={createSampleCards}
-						createPath={sampleCardsPath}
-					/>
+				{:else}
+					{@render cardPane(true)}
 				{/if}
 			</aside>
 			<div class="split-l" data-testid="nav-splitter">
@@ -5055,6 +5203,23 @@
 				{/if}
 				<div class="status">
 					<span class="status-text">{busy || project.status}</span>
+					<button
+						class="watch-toggle"
+						class:on={watch.open}
+						onclick={watch.toggle}
+						aria-expanded={watch.open}
+						data-testid="watch-toggle"
+						title={watch.open
+							? "Hide the watched cards (nothing is rendered for them while hidden)"
+							: "Show real cards of the set below the canvas: the current one and the ones that test the design hardest"}
+						><Icon name={watch.open ? "down" : "up"} /> Watch{#if watch.open && watch.picks.length}<span class="muted">&nbsp;{watch.picks.length}</span>{/if}{#if watchProblems.errors}<span
+								class="watch-count failing"
+								title="{watchProblems.errors} watched card(s) with errors">{watchProblems.errors}</span
+							>{/if}{#if watchProblems.warnings}<span
+								class="watch-count"
+								title="{watchProblems.warnings} watched card(s) with warnings">{watchProblems.warnings}</span
+							>{/if}</button
+					>
 					<Select
 						compact
 						caption="Preview"
@@ -5079,6 +5244,20 @@
 						onchange={(v) => setDragPreview(v as DragPreview)}
 					/>
 				</div>
+				{#if watch.open}
+					<WatchStrip
+						picks={watch.picks}
+						thumbs={watch.thumbs}
+						current={inHost ? project.hostCard : project.cardIndex}
+						height={THUMB_H}
+						aspect={imageSize ? imageSize.w / imageSize.h : 0.7}
+						stale={(id, i) => watch.stale(id, i)}
+						label={watchLabel}
+						note={watchNote}
+						onpick={watch.pick}
+						onpin={watch.togglePin}
+					/>
+				{/if}
 			</main>
 
 			<div class="split-r">
@@ -5095,7 +5274,34 @@
 				/>
 			</div>
 			<aside class="right" data-testid="inspector-panel">
-				{#if doc}
+				<div class="tabs tabbar" role="tablist">
+					<button
+						role="tab"
+						aria-selected={rightTab === "inspect"}
+						class:active={rightTab === "inspect"}
+						onclick={() => setRightTab("inspect")}
+						title="The selected layers, or the design when none is selected"
+						>{project.selectedLayers.length > 1
+							? `${project.selectedLayers.length} layers`
+							: project.selectedLayers.length
+								? "Layer"
+								: "Design"}</button
+					>
+					<button
+						role="tab"
+						aria-selected={rightTab === "card"}
+						class:active={rightTab === "card"}
+						onclick={() => setRightTab("card")}
+						data-testid="card-tab"
+						title="The current card's data and review, beside the layers"
+						>Card{#if rightCardId}<span class="tab-id">{rightCardId}</span>{/if}</button
+					>
+				</div>
+				{#if rightTab === "card"}
+					<div class="right-card" data-testid="card-panel">
+						{@render cardPane()}
+					</div>
+				{:else if doc}
 					<Inspector
 						{doc}
 						ids={project.selectedLayers}
@@ -6020,6 +6226,21 @@
 		overflow: auto;
 		min-height: 0;
 	}
+	.right > .tabbar {
+		position: sticky;
+		top: 0;
+		z-index: 3;
+		background: var(--bg);
+	}
+	.tab-id {
+		margin-left: 6px;
+		font-family: var(--mono);
+		font-size: 11px;
+		color: var(--muted);
+		max-width: 12em;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
 	.center {
 		grid-area: center;
 		position: relative;
@@ -6183,6 +6404,46 @@
 		font-size: 12px;
 		color: var(--muted);
 		border-top: 1px solid var(--line);
+	}
+	.watch-toggle {
+		all: unset;
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		height: 22px;
+		padding: 0 7px;
+		border-radius: 4px;
+		cursor: pointer;
+		color: var(--muted);
+		white-space: nowrap;
+	}
+	.watch-toggle:hover {
+		background: var(--hover);
+		color: var(--fg);
+	}
+	.watch-toggle.on {
+		color: var(--fg);
+	}
+	.watch-toggle:focus-visible {
+		outline: 2px solid var(--accent);
+	}
+	.watch-toggle :global(svg) {
+		width: 12px;
+		height: 12px;
+	}
+	.watch-count {
+		min-width: 14px;
+		padding: 0 3px;
+		box-sizing: border-box;
+		border-radius: 7px;
+		font-size: 10px;
+		line-height: 14px;
+		text-align: center;
+		color: var(--on-status);
+		background: var(--warn);
+	}
+	.watch-count.failing {
+		background: var(--err);
 	}
 	.status-text {
 		flex: 1;
