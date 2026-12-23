@@ -87,7 +87,7 @@ await ctx.addInitScript(
 			window.__paint = 0;
 			window.__preview = 0;
 		};
-		for (const type of ["pointerdown", "keydown", "wheel"])
+		for (const type of ["pointerdown", "pointerup", "keydown", "wheel"])
 			addEventListener(
 				type,
 				(e) => {
@@ -384,7 +384,7 @@ if (only.includes("design")) {
 		};
 	});
 	say("drag a layer (ms per frame)", f);
-	await act("drop it", () => p.mouse.up(), { ms: 2500 }).catch(() => {});
+	await act("drop it", () => p.mouse.up(), { ms: 2500 });
 	await blur();
 	await act("undo the drag", () => p.keyboard.press("Control+z"), { ms: 2500 });
 	await act("nudge with an arrow key", () => p.keyboard.press("ArrowRight"), {
