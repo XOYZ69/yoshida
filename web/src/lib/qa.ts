@@ -243,8 +243,33 @@ export function cardHash(
 	// design's print in that language) hashes the language too, so that
 	// approving it in one language does not approve it in another. Without
 	// a language the hash is the one it always was.
-	const values = stableJson(inputs.usesId ? [card.id, card.values] : [card.values]);
-	return hashText(lang ? `${inputs.print}\0lang:${lang}\0${values}` : `${inputs.print}\0${values}`);
+	return memoHash(
+		`${lang ?? ""}\0${inputs.print}\0${inputs.usesId ? card.id : ""}`,
+		card.values,
+		() => {
+			const values = stableJson(inputs.usesId ? [card.id, card.values] : [card.values]);
+			return hashText(
+				lang ? `${inputs.print}\0lang:${lang}\0${values}` : `${inputs.print}\0${values}`,
+			);
+		},
+	);
+}
+
+// The editor hashes every card of the project after each edit (each check
+// brings new card objects), and almost all of them are as they were. A
+// hash is kept by what it was made from, written with JSON.stringify
+// (native and much faster than stableJson and hashText): another key order
+// only misses the memo, it never gives a wrong hash.
+const hashMemo = new Map<string, string>();
+function memoHash(prefix: string, values: unknown, make: () => string): string {
+	const key = `${prefix}\0${JSON.stringify(values)}`;
+	let h = hashMemo.get(key);
+	if (h === undefined) {
+		h = make();
+		if (hashMemo.size >= 50_000) hashMemo.clear();
+		hashMemo.set(key, h);
+	}
+	return h;
 }
 
 /**
@@ -258,7 +283,9 @@ export function qaKey(setKey: string, lang?: string, source?: string): string {
 
 /** The hash of the card without its id: what stays the same when the card is renamed. */
 export function contentHash(card: { values: Record<string, unknown> }, inputs: DesignInputs): string {
-	return hashText(`${inputs.print}\0${stableJson([card.values])}`);
+	return memoHash(`content\0${inputs.print}`, card.values, () =>
+		hashText(`${inputs.print}\0${stableJson([card.values])}`),
+	);
 }
 
 /** One set as the reconciliation sees it: its key in qa.json and its cards with their current hashes. */
