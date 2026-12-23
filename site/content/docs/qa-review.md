@@ -5,7 +5,31 @@ description = "Approve cards, mark the ones that need changes, and see what chan
 
 Card review lets you go through a set card by card and record what you decided. It lives in the editor and keeps its state in [`qa.json`](@/docs/project-layout-and-manifest.md#card-review-qa-json) next to the rest of the project, so a reviewer's work is committed, diffed and shared like any other file. The command line does not read it.
 
-## Reviewing a set
+## The Review stage
+
+The **Review** tab in the top bar (key <kbd>5</kbd>) shows every card of every set as a thumbnail with its status, under a heading per set:
+
+- **Status** on the left filters the cards: all, still to review, unreviewed, changed since approval, needs changes, approved. Each line counts the cards it would show.
+- **Problems** keeps the cards with errors, or with errors or warnings: from the project check, the cards' own thumbnails and, after **Check cards**, every card of the sets shown (text that does not fit, missing images).
+- **Sets** shows one set, or all of them (with a filter when there are many).
+- **Grid**, **Large** and **Diff** at the top switch between the thumbnails, the current card large, and its before and after. **S**, **M**, **L** set the thumbnail size.
+
+Click a thumbnail to make it the current card (the same card as in Design and Data); the panel on the right shows it with the review controls and **Open in Data** / **Open in Design**. Thumbnails are drawn one at a time, only for the cards on screen and only while the editor is otherwise idle, so a project with thousands of cards stays quick.
+
+**Export** on the left exports the current card (PNG), the current set (ZIP, PDF) or opens the export dialog, and says how many cards of the set are approved. The export always holds every card.
+
+With **Next after a mark** ticked, <kbd>A</kbd> and <kbd>N</kbd> go on to the next card the filters keep. There is no "approve all": every approval is a look at one card.
+
+## Before and after
+
+For a card that **changed since approval**, **Show what changed** (or <kbd>D</kbd>) compares the card as approved with the card as it renders now:
+
+- **Side by side**, **Swipe** (drag across the card or use the slider) and **Changed pixels** (the changed pixels in magenta on a dimmed card), with the share of pixels that changed.
+- The card values that changed (old and new value) and whether the design changed.
+
+`qa.json` only stores a hash, not a picture. So the editor keeps a small picture of the card (at most 480 pixels on its longest side) in this browser when you approve it here, in Review, Data or Design. An approval made elsewhere (another browser, a teammate, an older version of the editor) has no picture, and the diff says so; the status still works as before. The pictures stay in this browser only, are never written to the project, and are deleted with the project; old pictures that no review uses any more go after a week.
+
+## Reviewing a set in Design
 
 1. Open the set in the editor, go to the **Card data** tab and pick a card. Every card shows a badge: **Unreviewed**, **Approved**, **Needs changes** or **Changed since review**.
 2. Look at the card, then use the review controls under it:
@@ -44,6 +68,21 @@ These work when the focus is not in a text field. <kbd>?</kbd> shows the list in
 | <kbd>Esc</kbd> | Cancel pinning, close the windows |
 
 A fast pass through a set: <kbd>U</kbd> to the first card, look, <kbd>A</kbd> to approve or <kbd>C</kbd> to comment, <kbd>U</kbd> again.
+
+In the Review stage the same keys work on the current card, plus:
+
+| Keys | Does |
+| --- | --- |
+| <kbd>J</kbd> / <kbd>K</kbd>, <kbd>→</kbd> / <kbd>←</kbd> | Next / previous card the filters keep |
+| <kbd>↓</kbd> / <kbd>↑</kbd> | The card a row below / above in the grid |
+| <kbd>U</kbd> | Next card still to review in the sets shown |
+| <kbd>Enter</kbd> | Large view (again: back to the grid) |
+| <kbd>D</kbd> | Before and after |
+| <kbd>M</kbd> | Next way to compare (side by side, swipe, changed pixels) |
+| <kbd>G</kbd> / <kbd>Esc</kbd> | Back to the grid |
+| <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> | Undo / redo a review |
+
+Pins are placed on the card in Design.
 
 ## Your name
 
