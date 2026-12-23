@@ -247,6 +247,11 @@ await rendered();
 await openZip("todo-test", project);
 await blur();
 await p.keyboard.press("1");
+// The stages other than Design load on first use.
+await p
+	.locator("[data-testid=stage-project]")
+	.waitFor({ timeout: 5000 })
+	.catch(() => {});
 ok(
 	"key 1 shows the Project stage",
 	(await stage()) === "project" &&

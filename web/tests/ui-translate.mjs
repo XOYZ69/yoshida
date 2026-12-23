@@ -209,6 +209,11 @@ await rendered();
 await openZip("tr", project);
 
 await p.keyboard.press("4");
+// The stages other than Design load on first use.
+await p
+	.locator("[data-testid=stage-translate]")
+	.waitFor({ timeout: 5000 })
+	.catch(() => {});
 ok(
 	"key 4 shows Translate",
 	await p.locator("[data-testid=stage-translate]").isVisible(),

@@ -87,6 +87,9 @@ await (await fixture).setFiles({
 	mimeType: "application/zip",
 	buffer: await packFixture("editor-test"),
 });
+await p.waitForFunction(
+	() => document.querySelector(".pname")?.textContent === "editor-test",
+);
 await rendered();
 ok(
 	"opens the test project",

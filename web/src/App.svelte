@@ -328,7 +328,7 @@
 	const loadEditor = () => import("./lib/Editor.svelte");
 
 	// The stages other than Design and the search window are loaded on first
-	// use (and in the background once the editor is idle), so the code the
+	// use (and in the background once the engine has started), so the code the
 	// editor needs to start stays small.
 	type Comp<T extends { default: unknown }> = T["default"];
 	let DataStage = $state<Comp<typeof import("./lib/data/DataStage.svelte")>>();
@@ -1121,18 +1121,6 @@
 	$effect(() => {
 		if (searchUi.open) loadPart("search");
 	});
-	onMount(() => {
-		// The other stages in the background, after the first card is drawn.
-		const later = (fn: () => void) =>
-			"requestIdleCallback" in window
-				? requestIdleCallback(fn, { timeout: 4000 })
-				: setTimeout(fn, 1500);
-		const t = setTimeout(
-			() => later(() => Object.keys(lazyParts).forEach(loadPart)),
-			2500,
-		);
-		return () => clearTimeout(t);
-	});
 	onMount(async () => {
 		try {
 			await engine.init();
@@ -1140,6 +1128,9 @@
 			fatal = `Could not load yoshida.wasm: ${(e as Error).message}`;
 			return;
 		}
+		// The other stages in the background, while the first project loads,
+		// so a stage switch right after the start does not wait for them.
+		setTimeout(() => Object.keys(lazyParts).forEach(loadPart), 0);
 		channel = engine.channel;
 		examples = await listExamples();
 		try {
