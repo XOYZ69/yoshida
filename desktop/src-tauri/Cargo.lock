@@ -4990,6 +4990,7 @@ dependencies = [
 name = "yoshida-desktop"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "percent-encoding",
  "serde",
  "serde_json",

@@ -455,6 +455,28 @@ fn free_port() -> Option<u16> {
         .map(|a| a.port())
 }
 
+/// Has the kernel end the server when the app dies without its exit event (a
+/// crash, `kill`, out of memory). A server left behind would keep the port,
+/// and the next start would be on another one, without the projects.
+#[cfg(target_os = "linux")]
+fn end_with_app(server: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    let app = std::process::id();
+    // SAFETY: only async-signal-safe calls between fork and exec.
+    unsafe {
+        server.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // The app may have died before the call.
+            if libc::getppid() as u32 != app {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            Ok(())
+        });
+    }
+}
+
 /// Starts yoshida-server (bundled next to the app) on 127.0.0.1 with the
 /// bundled editor, then points the window at it. Without the sidecar the
 /// window keeps the editor from the bundle and renders in the webview.
@@ -471,7 +493,10 @@ fn start_server(app: &tauri::App) -> Option<Child> {
         return None;
     }
     let port = free_port()?;
-    let child = Command::new(exe)
+    let mut server = Command::new(exe);
+    #[cfg(target_os = "linux")]
+    end_with_app(&mut server);
+    let child = server
         .args([
             "--host",
             "127.0.0.1",
