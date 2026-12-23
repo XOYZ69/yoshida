@@ -297,6 +297,11 @@
 	import ReviewStage from "./lib/review/ReviewStage.svelte";
 	import { ReviewStageUi } from "./lib/review/state.svelte";
 	import { forgetPictures } from "./lib/review/approved";
+	import SearchWindow from "./lib/search/SearchWindow.svelte";
+	import { SearchUi } from "./lib/search/state.svelte";
+	import type { ReplacePlan, Spot as MatchSpot } from "./lib/search/find";
+	import { Backups, restoreBrowserData } from "./lib/backup/state.svelte";
+	import { readBrowserData } from "./lib/backup/archive";
 	import type { Go as ProjectGo } from "./lib/projectstage/go";
 	import { cardText, hasBom, setCardValueById } from "./lib/data/cardsfile";
 	import { DataUi } from "./lib/data/state.svelte";
@@ -757,6 +762,19 @@
 	const dataUi = new DataUi();
 	/** The Project stage's section, filters, card checks and render times. */
 	const projectUi = new ProjectStageUi({ project, engine });
+	/** The search window's query and choices (Ctrl+Shift+F). */
+	const searchUi = new SearchUi();
+	/** Backups, and the snapshots kept before bulk changes. */
+	const backups = new Backups({
+		project,
+		write: async (changes) => {
+			history.recordMany(changes.map((c) => snap(c.path)));
+			await writeFiles(changes);
+		},
+		blocked: () => folderBlocked(),
+		listChanged: () => autosave.list(),
+		openSaved: (id) => openSaved(id),
+	});
 	const review = new Review({
 		project,
 		write: (next) => writeQaDoc(next),
@@ -1214,15 +1232,20 @@
 
 	async function openProjectFileFrom(file: File) {
 		try {
-			const { name, files: f } = filesFromZip(
-				new Uint8Array(await file.arrayBuffer()),
-			);
+			const bytes = new Uint8Array(await file.arrayBuffer());
+			// A backup of every project (Project › Backup): each comes back as a new project.
+			if (await backups.restoreMany(bytes)) return;
+			const { name, files: f, editor } = filesFromZip(bytes);
 			if (!f.size) throw new Error("the project file is empty");
+			const id = newProjectId();
+			// A backup's pictures of approved cards and pins, before the project shows.
+			const extra = readBrowserData(editor);
+			if (extra) await restoreBrowserData(id, extra);
 			await openProject(
 				name ?? file.name.replace(projectFileRe, ""),
 				f,
 				null,
-				newProjectId(),
+				id,
 			);
 		} catch (e) {
 			project.status = `Could not open ${file.name}: ${(e as Error).message}`;
@@ -1296,6 +1319,7 @@
 		await deleteProject(meta.id);
 		Watch.forget(meta.id);
 		void forgetPictures(meta.id);
+		Backups.forget(meta.id);
 		await autosave.list();
 		if (meta.id === project.id) {
 			await closeProject();
@@ -1310,12 +1334,14 @@
 	 */
 	function resetState(scope: "project" | "files") {
 		history.reset();
+		backups.reset();
 		if (scope === "files") {
 			if (filesSelected && !project.files.has(filesSelected))
 				filesSelected = null;
 			return;
 		}
 		exporter.reset();
+		searchUi.reset();
 		review.reset();
 		review.overviewOpen = false;
 		review.keysOpen = false;
@@ -1462,6 +1488,13 @@
 				detail: ".yoshida, with images and fonts",
 				disabled: !open,
 				action: exportProject,
+			},
+			{
+				label: "Backup and snapshots…",
+				icon: "download",
+				detail: "with reviews; restore an earlier state",
+				disabled: !open,
+				action: () => runCommand("snapshots"),
 			},
 			{
 				label: "Project settings…",
@@ -2106,6 +2139,8 @@
 			project.edit(next);
 		},
 		replaceFiles: async (f) => {
+			// What the editor had goes away: kept as a snapshot first.
+			if (project.files.size) await backups.take("before reloading from the linked folder");
 			project.files = f;
 			resetState("files");
 			await engine.setFiles(f);
@@ -2482,6 +2517,10 @@
 		{ id: "open", label: "Open project…", keywords: "project menu saved new" },
 		{ id: "export", label: "Export…", keywords: "png zip pdf svg download" },
 		{ id: "export-project", label: "Export project file", keywords: "save backup yoshida" },
+		{ id: "search", label: "Search and replace in project", detail: "Ctrl+Shift+F", keywords: "find replace all files grep" },
+		{ id: "backup", label: "Download backup", keywords: "backup archive save yoshida zip" },
+		{ id: "backup-all", label: "Back up all projects", keywords: "backup archive every saved projects zip" },
+		{ id: "snapshots", label: "Snapshots and restore", keywords: "backup restore history undo project" },
 		{ id: "functions", label: "Function reference", keywords: "help expressions f1" },
 		{ id: "privacy", label: "Privacy and usage statistics", keywords: "telemetry" },
 	];
@@ -2570,10 +2609,118 @@
 		}
 		else if (id === "functions") openFunctions();
 		else if (id === "privacy") openPrivacy();
+		else if (id === "search") {
+			if (project.files.size) searchUi.show();
+			else project.status = "Open a project first.";
+		} else if (id === "backup") {
+			if (project.files.size) void backups.downloadProject();
+			else project.status = "Open a project first.";
+		} else if (id === "backup-all") void backups.downloadAll();
+		else if (id === "snapshots") {
+			projectUi.setSection("backup");
+			setStage("project");
+		}
 	}
 
-	/** Ctrl/Cmd+K, before any field (CodeMirror included) sees it. */
+	/** Why the project's files must not be replaced in bulk now, or "". */
+	function folderBlocked(): string {
+		const n = sync.notice;
+		if (!n || n.kind === "error" || n.kind === "permission") return "";
+		return `the linked folder '${sync.link?.name ?? ""}' changed outside the editor. Reload from it or keep the project's version (the notice in the top bar) first, so nothing written there is lost.`;
+	}
+
+	/** Writes a search's replacements: a snapshot, then one undo step. */
+	async function replaceInProject(plan: ReplacePlan, what: string): Promise<string> {
+		const blocked = folderBlocked();
+		if (blocked) return `Nothing replaced: ${blocked}`;
+		if (!plan.changes.length) return "Nothing to replace.";
+		track("feature", "search.replace");
+		const kept = await backups.take(`before ${what}`);
+		const changes = plan.changes.map((c) => ({ path: c.path, data: c.data }));
+		history.recordMany(changes.map((c) => snap(c.path)));
+		await writeFiles(changes);
+		const files = plan.changes.length;
+		const parts = [
+			`Replaced ${plan.count} match${plan.count === 1 ? "" : "es"} in ${files} file${files === 1 ? "" : "s"}.`,
+			plan.refused.length
+				? `Left as ${plan.refused.length === 1 ? "it is" : "they are"}: ${plan.refused.map((r) => `${r.path} (${r.why})`).join("; ")}.`
+				: "",
+			plan.changes.some((c) => c.warning)
+				? `Not readable before: ${plan.changes.filter((c) => c.warning).map((c) => c.path).join(", ")}.`
+				: "",
+			`Undo (Ctrl+Z) takes it back${kept ? ` (no snapshot kept: ${kept})` : "; a snapshot is in Project › Backup"}.`,
+		];
+		const msg = parts.filter(Boolean).join(" ");
+		project.status = msg;
+		return msg;
+	}
+
+	/** Shows where a search match is: the card in Data, the layer in Design, else the line in the JSON view. */
+	async function goSpot(s: MatchSpot) {
+		if (!project.files.has(s.path)) return;
+		if (s.kind === "card") {
+			const set =
+				(currentSet?.cards_file === s.path ? currentSet : undefined) ??
+				sets.find((x) => x.cards_file === s.path);
+			if (set && s.index < set.cards.length) {
+				setStage("data");
+				goToCard(set.name, s.index);
+				project.status = `Card ${set.cards[s.index]?.id ?? s.index + 1} of ${set.name}${s.key ? `, ${s.key}` : ""}.`;
+				return;
+			}
+		} else if (s.kind === "layer" || s.kind === "params") {
+			const isComponent = /\.component\.json$/i.test(s.path);
+			const set = isComponent
+				? undefined
+				: ((currentSet?.design === s.path ? currentSet : undefined) ?? sets.find((x) => x.design === s.path));
+			if (set || isComponent) {
+				setStage("design");
+				if (isComponent) {
+					if (project.setName !== `component:${s.path}`) await openComponent(s.path);
+				} else if (set && set.name !== project.setName) goToCard(set.name, null);
+				if (mode !== "build") switchMode("build");
+				await tick();
+				if (s.kind === "params") {
+					leftTab = "params";
+					project.status = s.param ? `Param ${s.param}.` : "The design's params.";
+					return;
+				}
+				const d = doc;
+				const id = d ? layerAtPointer(d, s.pointer) : null;
+				if (id) {
+					project.selectedLayers = [id];
+					leftTab = "layers";
+					layerReveal = { id, n: ++gotoCount };
+					project.status = `Layer ${id}${s.field ? `, field ${s.field}` : ""} (line ${s.line}).`;
+					return;
+				}
+			}
+		}
+		setStage("design");
+		mode = "code";
+		selected = s.path;
+		sidePanel = "files";
+		jump = { line: s.line, col: s.col, nonce: Math.random() };
+	}
+
+	/** Ctrl/Cmd+K and Ctrl/Cmd+Shift+F, before any field (CodeMirror included) sees them. */
 	function onKeyCapture(e: KeyboardEvent) {
+		if (
+			(e.ctrlKey || e.metaKey) &&
+			e.shiftKey &&
+			!e.altKey &&
+			e.code === "KeyF" &&
+			// An expression field formats its expression with this key.
+			!(e.target as HTMLElement | null)?.closest?.(".expr") &&
+			!overlayOpen() &&
+			project.files.size
+		) {
+			e.preventDefault();
+			e.stopPropagation();
+			jumpOpen = false;
+			searchUi.show();
+			return;
+		}
 		if (
 			!(e.ctrlKey || e.metaKey) ||
 			e.altKey ||
@@ -5628,6 +5775,7 @@
 				{stale}
 				createCards={createSampleCards}
 				createPath={sampleCardsPath}
+				snapshot={(why) => void backups.take(why)}
 			/>
 		{:else if project.stage === "project"}
 			<ProjectStage
@@ -5642,6 +5790,8 @@
 				undo={() => history.undo()}
 				redo={() => history.redo()}
 				go={projectGo}
+				{backups}
+				saved={autosave.projects}
 			/>
 		{:else if project.stage === "review"}
 			<ReviewStage
@@ -5665,6 +5815,15 @@
 			/>
 		{/if}
 	</div>
+	{#if searchUi.open && project.files.size}
+		<SearchWindow
+			ui={searchUi}
+			files={project.files}
+			go={goSpot}
+			apply={replaceInProject}
+			linked={sync.link?.name ?? null}
+		/>
+	{/if}
 	{#if jumpOpen}
 		<JumpPalette
 			items={jumpList}
