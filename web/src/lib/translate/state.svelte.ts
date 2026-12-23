@@ -9,6 +9,7 @@ import type { Project } from "../state/project.svelte";
 import { loadPref, savePref } from "../ui/drag";
 import { PREVIEW_LAYOUTS, type PreviewLayout } from "./previewgrid";
 import { LangRenders } from "./renders.svelte";
+import type { Sort } from "./rows";
 
 const KEY = "yoshida.translate";
 
@@ -19,6 +20,7 @@ export type StatusFilter =
 	| "todo"
 	| "done"
 	| "problems"
+	| "repeated"
 	| "unused";
 
 /** Problems a language brings to a set's cards: by card id, those the source does not have. */
@@ -69,6 +71,10 @@ export class TranslateUi {
 	set = $state("");
 	status = $state<StatusFilter>("all");
 	query = $state("");
+	/** Only the texts with this source text; "" for all. */
+	same = $state("");
+	/** The column the table is sorted by; null for the project's order. */
+	sort = $state.raw<Sort | null>(null);
 	/** Texts of design layers in the table too. */
 	designs = $state(true);
 	/** Texts without letters (numbers, only `{…}`) in the table too. */
@@ -111,6 +117,8 @@ export class TranslateUi {
 		this.set = "";
 		this.status = "all";
 		this.query = "";
+		this.same = "";
+		this.sort = null;
 		this.selected = null;
 		this.#lastCheck = null;
 		this.fit = new Map();

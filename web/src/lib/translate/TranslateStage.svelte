@@ -2,13 +2,15 @@
 // The Translate stage: the project's languages (yoshida.json), every text a
 // strings file can translate beside its string in the shown language (the
 // core's `strings` op), filters by set and status, editing with the
-// keyboard, the card in both languages with what the language does to it,
+// keyboard, sorting, one translation for identical texts, the card in both
+// languages with what the language does to it,
 // a table for translators (CSV/TSV out and in), copy and paste for a
 // translation tool, export in the language and the review of a card in it.
 // Strings are written to lang/<code>.strings.json through the editor's
 // write path, one undo step each; a strings file the core cannot read is
 // never rewritten.
 
+import { untrack } from "svelte";
 import type { StringEntry } from "../engine";
 import { download, MANIFEST, textOf } from "../project";
 import type { Go } from "../projectstage/go";
@@ -26,8 +28,10 @@ import Languages from "./Languages.svelte";
 import {
 	filterRows,
 	makeRows,
+	nextSort,
 	progress as progressOf,
 	type Row,
+	sortOrder,
 	statusCounts,
 } from "./rows";
 import StringsTable from "./StringsTable.svelte";
@@ -35,6 +39,8 @@ import type { StatusFilter, TranslateUi } from "./state.svelte";
 import {
 	copyLines,
 	entryKey,
+	fillIdentical,
+	identicalPlan,
 	languagesOf,
 	readStrings,
 	type StringChange,
@@ -164,13 +170,62 @@ const filter = $derived({
 	query: ui.query,
 	designs: ui.designs,
 	free: ui.free,
+	same: ui.same,
 });
-const shown = $derived(ui.status === "unused" ? [] : filterRows(rows, filter));
+// The order is taken when a header is clicked and kept while strings are
+// written: a row never jumps away from under its editor. It is taken again
+// for another language or other texts.
+const rowKeys = $derived(rows.map((r) => r.key).join("\u0001"));
+const by = $derived(ui.sort ?? (ui.status === "repeated" ? "group" : null));
+const order = $derived.by(() => {
+	void rowKeys;
+	void lang;
+	const sort = by;
+	return sort ? untrack(() => sortOrder(rows, sort)) : null;
+});
+const shown = $derived.by(() => {
+	if (ui.status === "unused") return [];
+	const list = filterRows(rows, filter);
+	if (order)
+		list.sort((a, b) => (order.get(a.key) ?? 0) - (order.get(b.key) ?? 0));
+	return list;
+});
 const tallies = $derived(statusCounts(rows, filter));
 const unused = $derived(fileDiags.filter((d) => d.code === 1123));
 const progress = $derived(new Map(lang ? [[lang, progressOf(rows)]] : []));
 const setNames = $derived([...new Set(rows.map((r) => r.entry.set))]);
 const sel = $derived(rows.find((r) => r.key === ui.selected) ?? null);
+
+// ------------------------------------------------------------ identical texts
+
+const allTexts = $derived(rows.map((r) => r.entry));
+const twins = $derived(
+	sel && sel.count > 1
+		? identicalPlan(allTexts, sel.entry, sel.entry.text)
+		: null,
+);
+const fill = $derived(fillIdentical(allTexts));
+/** The row whose "overwrite different strings" question is open, by key and string. */
+let asking = $state("");
+const askKey = $derived(sel ? `${lang}\u0000${sel.key}\u0000${sel.entry.text}` : "");
+
+/**
+ * The selected string into the identical texts without one, and with
+ * `overwrite` into those with another one: one undo step.
+ */
+function applyIdentical(overwrite: boolean) {
+	const text = sel?.entry.text;
+	if (!twins || text === null || text === undefined) return;
+	const list = overwrite ? [...twins.missing, ...twins.differing] : twins.missing;
+	asking = "";
+	writeMany(
+		lang,
+		list.map((entry) => ({ entry, text })),
+		`the ${lang} string of ${list.length} identical text(s)`,
+	);
+}
+const placeOf = (e: StringEntry) =>
+	`${e.kind === "card" ? (e.card ?? "") : e.file.replace(/^designs\/|\.design\.json$/g, "")} ${e.key}`;
 
 function select(key: string) {
 	ui.selected = key;
@@ -245,7 +300,22 @@ function writeStrings(
 	}
 }
 
-function writeOne(r: Row, value: string | null) {
+function writeOne(r: Row, value: string | null, identical = false) {
+	if (identical && value !== null) {
+		const { missing } = identicalPlan(allTexts, r.entry, value);
+		if (missing.length) {
+			const changes = missing.map((entry) => ({ entry, text: value }));
+			if (value !== r.entry.text)
+				changes.unshift({ entry: r.entry, text: value });
+			writeMany(
+				lang,
+				changes,
+				`the ${lang} string of ${changes.length} identical text(s)`,
+			);
+			return;
+		}
+		if (value === r.entry.text) return;
+	}
 	writeStrings(
 		lang,
 		[{ entry: r.entry, text: value }],
@@ -303,10 +373,13 @@ let transfer = $state<"table" | "paste" | null>(null);
  * numbers pasted back find them and go into that language's strings, also
  * after another language is shown.
  */
-let copied = $state.raw<{ lang: string; entries: StringEntry[] }>({
-	lang: "",
-	entries: [],
-});
+let copied = $state.raw<{
+	lang: string;
+	/** One text per source text: the numbered lines. */
+	entries: StringEntry[];
+	/** Every missing text copied for, identical ones included. */
+	all: StringEntry[];
+}>({ lang: "", entries: [], all: [] });
 const pasteInto = $derived(
 	langs?.targets.includes(copied.lang) ? copied.lang : "",
 );
@@ -319,12 +392,46 @@ const missing = $derived(
 	shown.filter((r) => r.status === "missing").map((r) => r.entry),
 );
 
+/** The missing texts, identical ones once. */
+const distinct = $derived([
+	...new Map(missing.map((e) => [e.source, e])).values(),
+]);
+
+/** The other texts copied with `e` that still have no string. */
+function copiedTwins(e: StringEntry): StringEntry[] {
+	const doc = readStrings(
+		pasteInto,
+		project.files.get(stringsPath(pasteInto)),
+	).doc;
+	return copied.all.filter(
+		(x) =>
+			x.source === e.source &&
+			entryKey(x) !== entryKey(e) &&
+			stringIn(doc, x) === null,
+	);
+}
+
+function paste(
+	changes: { entry: StringEntry; text: string | null }[],
+	what: string,
+) {
+	const more = changes.flatMap((c) =>
+		copiedTwins(c.entry).map((entry) => ({ entry, text: c.text })),
+	);
+	writeMany(
+		pasteInto,
+		[...changes, ...more],
+		more.length ? `${what} and ${more.length} identical text(s)` : what,
+	);
+}
+
 async function copyMissing() {
-	copied = { lang, entries: missing };
+	copied = { lang, entries: distinct, all: missing };
+	const same = missing.length - distinct.length;
 	try {
-		await navigator.clipboard.writeText(copyLines(missing));
+		await navigator.clipboard.writeText(copyLines(distinct));
 		project.say(
-			`Copied ${missing.length} text(s) as numbered lines: translate them, then paste the result back.`,
+			`Copied ${distinct.length} text(s) as numbered lines${same ? ` (${same} identical ones once)` : ""}: translate them, then paste the result back.`,
 		);
 	} catch {
 		project.say("Copying was not allowed; use Export table instead.");
@@ -377,6 +484,7 @@ const FILTERS: { id: StatusFilter; label: string }[] = [
 	{ id: "todo", label: "Missing or = source" },
 	{ id: "done", label: "Translated" },
 	{ id: "problems", label: "Problems" },
+	{ id: "repeated", label: "Repeated source" },
 	{ id: "unused", label: "Unused strings" },
 ];
 const countOf = (id: StatusFilter) =>
@@ -420,6 +528,9 @@ const detailsH = new Panel("translate.details", {
     <div class="bar">
       <span class="pair mono" title="Source and shown language">{langs.source} → {lang}</span>
       <input class="search" type="search" placeholder="Filter texts…" bind:value={ui.query} aria-label="Filter texts" data-testid="translate-filter" />
+      {#if ui.same}
+        <button class="same" onclick={() => (ui.same = '')} title="Only the texts with this source text. Click to show all." data-testid="same-clear"><span>= {ui.same}</span> ✕</button>
+      {/if}
       <span class="sum">{shown.length} of {tallies.all} text(s)</span>
       <span class="spacer"></span>
       <span class="grp" aria-label="Table for translators">
@@ -445,11 +556,17 @@ const detailsH = new Panel("translate.details", {
             <li><button class:on={ui.status === f.id} onclick={() => (ui.status = f.id)} data-testid="translate-show-{f.id}"><span class="lbl">{f.label}</span><span class="num">{countOf(f.id)}</span></button></li>
           {/each}
         </ul>
+        {#if fill.changes.length}
+          <div class="tool">
+            <button disabled={!!locked} onclick={() => writeMany(lang, fill.changes, `${fill.changes.length} string(s) from identical texts`)} title="Every text without a string gets the one its identical source texts have, in all sets. Nothing is overwritten." data-testid="fill-identical">Fill {fill.changes.length} from identical</button>
+            {#if fill.conflicts}<p class="help">{fill.conflicts} source text(s) have different strings: pick one in Repeated source.</p>{/if}
+          </div>
+        {/if}
         <label class="chk"><input type="checkbox" bind:checked={ui.designs} /> design texts</label>
         <label class="chk" title="Numbers, symbols and texts that are only {'{…}'} need no string; a string for them still works"><input type="checkbox" bind:checked={ui.free} /> texts without letters</label>
         <h3>Translation tool</h3>
         <div class="tool">
-          <button onclick={copyMissing} disabled={!missing.length} title="The missing texts shown, as numbered lines on the clipboard" data-testid="copy-missing">Copy {missing.length} missing</button>
+          <button onclick={copyMissing} disabled={!missing.length} title="The missing texts shown, as numbered lines on the clipboard" data-testid="copy-missing">Copy {distinct.length} missing</button>
           <button onclick={() => (transfer = 'paste')} disabled={!pasteInto || !copied.entries.length || !!pasteLocked} title={pasteInto ? `Paste the translated lines back into ${pasteInto}` : "Paste the translated lines back"} data-testid="paste-translations">Paste back…</button>
           <p class="help">Give the copied lines to any translation tool or assistant and paste its answer back. Nothing is sent from here.</p>
         </div>
@@ -489,7 +606,7 @@ const detailsH = new Panel("translate.details", {
         {:else if !shown.length}
           <p class="none">No text fits the filter.</p>
         {:else}
-          <StringsTable rows={shown} {lang} source={langs.source} selected={ui.selected} {locked} onselect={select} onwrite={writeOne} />
+          <StringsTable rows={shown} {lang} source={langs.source} selected={ui.selected} {locked} sort={ui.sort} grouped={by === 'group' || ui.sort?.col === 'source'} onselect={select} onwrite={writeOne} onsort={(col) => (ui.sort = nextSort(ui.sort, col))} />
         {/if}
       </div>
 
@@ -516,6 +633,36 @@ const detailsH = new Panel("translate.details", {
                   <button class="link" disabled={!!locked || e.text === null} onclick={() => writeOne(r, null)} data-testid="details-remove">remove</button>
                 </span>
               </dd>
+              {#if twins}
+                <dt>identical</dt>
+                <dd data-testid="details-identical">
+                  {r.count} places have this source text{#if ui.same !== e.source}{" "}<button class="link" onclick={() => (ui.same = e.source)} data-testid="identical-show">show</button>{/if}<br />
+                  <span class="sub">others: {[twins.missing.length && `${twins.missing.length} missing`, twins.equal.length && `${twins.equal.length} the same`, twins.differing.length && `${twins.differing.length} ${e.text === null ? 'translated' : 'different'}`].filter(Boolean).join(', ')}</span>
+                  {#if e.text !== null && (twins.missing.length || twins.differing.length)}
+                    <span class="mini">
+                      {#if twins.missing.length}
+                        <button disabled={!!locked} onclick={() => applyIdentical(false)} title="Write this string into the identical texts without one (Ctrl+Enter)" data-testid="apply-missing">Fill {twins.missing.length} missing</button>
+                      {/if}
+                      {#if twins.differing.length}
+                        <button disabled={!!locked} aria-expanded={asking === askKey} onclick={() => (asking = asking === askKey ? '' : askKey)} data-testid="apply-all">Overwrite…</button>
+                      {/if}
+                    </span>
+                    {#if asking === askKey && twins.differing.length}
+                      <div class="ask" role="group" aria-label="Overwrite different strings" data-testid="overwrite-ask">
+                        These strings are replaced by “{e.text}”:
+                        <ul>
+                          {#each twins.differing.slice(0, 20) as d}<li><span class="mono">{placeOf(d)}</span>: {d.text}</li>{/each}
+                          {#if twins.differing.length > 20}<li>and {twins.differing.length - 20} more</li>{/if}
+                        </ul>
+                        <span class="mini">
+                          <button disabled={!!locked} onclick={() => applyIdentical(true)} data-testid="overwrite-yes">Overwrite {twins.differing.length}{twins.missing.length ? ` and fill ${twins.missing.length}` : ''}</button>
+                          <button onclick={() => (asking = '')}>Cancel</button>
+                        </span>
+                      </div>
+                    {/if}
+                  {/if}
+                </dd>
+              {/if}
               <dt>length</dt><dd>{textLength(e.text ?? '')}{r.max !== null ? ` of max_length ${r.max}` : ''} (source {textLength(e.source)})</dd>
               <dt>on the card</dt>
               <dd data-testid="details-fit">
@@ -551,14 +698,14 @@ const detailsH = new Panel("translate.details", {
     </div>
     <div class="status" data-testid="translate-status">
       {#if lang}{progress.get(lang)?.done ?? 0} of {progress.get(lang)?.total ?? 0} texts have a string in {lang}{/if}
-      <span class="keys"><kbd>Enter</kbd> edit · <kbd>Del</kbd> remove · <kbd>Alt ↓</kbd> next missing</span>
+      <span class="keys"><kbd>Enter</kbd> edit · <kbd>Del</kbd> remove · <kbd>Ctrl Enter</kbd> fill identical · <kbd>Alt ↓</kbd> next missing</span>
     </div>
   {/if}
 </section>
 
 {#if transfer && lang}
   {#if transfer === 'paste'}
-    <TransferWindow mode="paste" lang={pasteInto} entries={[]} copied={copied.entries} onapply={(c, what) => writeMany(pasteInto, c, what)} onclose={() => (transfer = null)} />
+    <TransferWindow mode="paste" lang={pasteInto} entries={[]} copied={copied.entries} twins={(e) => copiedTwins(e).length} onapply={paste} onclose={() => (transfer = null)} />
   {:else}
     <TransferWindow mode="table" {lang} entries={rows.map((r) => r.entry)} copied={[]} onapply={(c, what) => writeMany(lang, c, what)} onclose={() => (transfer = null)} />
   {/if}
@@ -613,6 +760,21 @@ const detailsH = new Panel("translate.details", {
     width: 220px;
     height: 24px;
     font-size: 12px;
+  }
+  .same {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+    height: 22px;
+    max-width: 180px;
+    min-width: 0;
+    padding: 0 6px;
+    font-size: 12px;
+  }
+  .same span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .sum {
     font-size: 12px;
@@ -775,6 +937,21 @@ const detailsH = new Panel("translate.details", {
   }
   .mini button {
     font-size: 12px;
+  }
+  .sub {
+    color: var(--muted);
+    margin-right: 6px;
+  }
+  .ask {
+    margin-top: 4px;
+    border-left: 3px solid var(--warn-text);
+    padding: 2px 8px;
+  }
+  .ask ul {
+    margin: 4px 0;
+    padding-left: 14px;
+    max-height: 120px;
+    overflow: auto;
   }
   .rev {
     display: flex;

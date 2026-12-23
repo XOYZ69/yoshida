@@ -19,14 +19,18 @@ import {
 	filterRows,
 	makeRows,
 	nextMissing,
+	nextSort,
 	progress,
+	sortOrder,
 	statusCounts,
 } from "../src/lib/translate/rows.ts";
 import {
 	codeProblem,
 	copyLines,
 	entryPointer,
+	fillIdentical,
 	holes,
+	identicalPlan,
 	languagesOf,
 	planPaste,
 	planTable,
@@ -668,6 +672,71 @@ ok("a column named translation", plan.column === "translation");
 		"no strings file: all missing",
 		langState(texts, { doc: null, error: "", exists: false }).missing.length ===
 			3,
+	);
+}
+
+// ------------------------------------------------------------ identical texts and sorting
+
+{
+	const list = [
+		entry({ card: "a", text: "Apple" }),
+		entry({ card: "b" }),
+		entry({ card: "c", text: "Pome" }),
+		entry({ card: "d", text: "Apple" }),
+		entry({ card: "b" }), // the same place again (a card id given twice)
+		entry({ card: "e", source: "Birne", text: "Pear" }),
+		entry({ card: "f", source: "Birne" }),
+	];
+	const plan = identicalPlan(list, list[0], "Apple");
+	const ids = (l) => l.map((e) => e.card).join();
+	ok(
+		"identical: missing, different and equal others, each place once",
+		ids(plan.missing) === "b" &&
+			ids(plan.differing) === "c" &&
+			ids(plan.equal) === "d",
+		JSON.stringify([ids(plan.missing), ids(plan.differing), ids(plan.equal)]),
+	);
+	const fill = fillIdentical(list);
+	ok(
+		"fill: only where the strings agree, nothing overwritten",
+		fill.changes.length === 1 &&
+			fill.changes[0].entry.card === "f" &&
+			fill.changes[0].text === "Pear" &&
+			fill.conflicts === 1,
+		JSON.stringify(fill),
+	);
+
+	const rows = makeRows(list, {
+		params: new Map(),
+		diagnostics: [],
+		fit: () => undefined,
+	});
+	ok("rows count the places of a source text", rows[0].count === 4);
+	const order = (sort) => {
+		const at = sortOrder(rows, sort);
+		return [...rows]
+			.sort((a, b) => at.get(a.key) - at.get(b.key))
+			.map((r) => r.entry.card)
+			.join("");
+	};
+	ok(
+		"by string: missing last in both directions",
+		order({ col: "target", dir: 1 }) === "adecbbf" &&
+			order({ col: "target", dir: -1 }) === "ceadbbf",
+		`${order({ col: "target", dir: 1 })} ${order({ col: "target", dir: -1 })}`,
+	);
+	ok(
+		"grouped: identical sources together",
+		order("group") === "abcdbef",
+		order("group"),
+	);
+	let s = nextSort(null, "source");
+	const up = s?.dir;
+	s = nextSort(s, "source");
+	const down = s?.dir;
+	ok(
+		"a header: ascending, descending, off",
+		up === 1 && down === -1 && nextSort(s, "source") === null,
 	);
 }
 

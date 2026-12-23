@@ -4,10 +4,12 @@
 // Keys: Up/Down (Page, Home, End) move, Enter or F2 or typing edits, Enter
 // in the editor writes and goes to the next row, Tab too, Esc cancels,
 // Delete removes the string (the source is drawn again), Alt+Down / Alt+Up
-// go to the next / previous text without a string.
+// go to the next / previous text without a string, Ctrl+Enter writes into
+// the identical texts without a string too. A header sorts by its column
+// (ascending, descending, off); ×N says the source text is there N times.
 import { tick } from "svelte";
-import type { Row } from "./rows";
-import { nextMissing } from "./rows";
+import type { Row, Sort, SortColumn } from "./rows";
+import { fieldOf, nextMissing, whereOf } from "./rows";
 import { textLength } from "./strings";
 
 const ROW = 24;
@@ -19,8 +21,11 @@ let {
 	source,
 	selected,
 	locked,
+	sort,
+	grouped,
 	onselect,
 	onwrite,
+	onsort,
 }: {
 	rows: Row[];
 	lang: string;
@@ -28,9 +33,13 @@ let {
 	selected: string | null;
 	/** Why strings cannot be written (an unreadable strings file); "" when they can. */
 	locked: string;
+	sort: Sort | null;
+	/** Identical source texts are together: a line marks each group. */
+	grouped: boolean;
 	onselect: (key: string) => void;
-	/** Writes a string (null removes it). */
-	onwrite: (row: Row, text: string | null) => void;
+	/** Writes a string (null removes it); `identical`: into the identical texts without one too. */
+	onwrite: (row: Row, text: string | null, identical?: boolean) => void;
+	onsort: (col: SortColumn) => void;
 } = $props();
 
 let box: HTMLDivElement | undefined = $state();
@@ -87,7 +96,7 @@ async function edit(r: Row, start?: string) {
 	if (start === undefined) input?.select();
 }
 
-async function commit(move: number) {
+async function commit(move: number, identical = false) {
 	const key = editing;
 	const at = rows.findIndex((x) => x.key === key);
 	// A row that left the rows (its editor lost the focus as it went) is
@@ -97,16 +106,20 @@ async function commit(move: number) {
 	// The row to go to, by key and before the write: the write can take the
 	// written row out of the rows (a Missing or Problems filter), and then a
 	// position would skip one.
+	// With the identical texts filled too, those are passed over.
 	const goal =
 		move && r
-			? rows[Math.max(0, Math.min(rows.length - 1, at + move))]
+			? ((identical &&
+					rows.find((x, i) => i > at && x.entry.source !== r.entry.source)) ||
+				rows[Math.max(0, Math.min(rows.length - 1, at + move))])
 			: undefined;
 	editing = null;
 	editRow = null;
 	if (r) {
 		// An empty editor removes the string: the source text is drawn again.
 		const next = draft === "" ? null : draft;
-		if (next !== r.entry.text) onwrite(r, next);
+		if (identical && next !== null) onwrite(r, next, true);
+		else if (next !== r.entry.text) onwrite(r, next);
 	}
 	box?.focus();
 	if (goal && goal.key !== r?.key) {
@@ -133,6 +146,8 @@ function onkey(e: KeyboardEvent) {
 			e.key === "ArrowDown" ? 1 : -1,
 		);
 		if (i !== null) pick(i);
+	} else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+		if (r && r.entry.text !== null && !locked) onwrite(r, r.entry.text, true);
 	} else if (e.key === "ArrowDown") pick(cur + 1);
 	else if (e.key === "ArrowUp") pick(cur < 0 ? 0 : cur - 1);
 	else if (e.key === "PageDown") pick(cur + page);
@@ -150,7 +165,7 @@ function onkey(e: KeyboardEvent) {
 }
 
 function onEditKey(e: KeyboardEvent) {
-	if (e.key === "Enter" && !e.shiftKey) commit(1);
+	if (e.key === "Enter" && !e.shiftKey) commit(1, e.ctrlKey || e.metaKey);
 	else if (e.key === "Tab") commit(e.shiftKey ? -1 : 1);
 	else if (e.key === "Escape") cancel();
 	else {
@@ -180,12 +195,14 @@ function bar(r: Row) {
 	};
 }
 
-/** Where a text is, in a few words: the card's id, or the design layer's. */
-const whereOf = (r: Row) =>
-	r.entry.kind === "card"
-		? (r.entry.card ?? "")
-		: r.entry.key.replace(/\.text$/, "");
-const fieldOf = (r: Row) => (r.entry.kind === "card" ? r.entry.key : "text");
+const COLUMNS: { col: SortColumn; label: () => string }[] = [
+	{ col: "where", label: () => "where" },
+	{ col: "field", label: () => "field" },
+	{ col: "source", label: () => `${source} · source` },
+	{ col: "target", label: () => lang },
+	{ col: "length", label: () => "length" },
+	{ col: "status", label: () => "status" },
+];
 
 // The edited row left the rows (a filter, new texts from the core) while
 // its editor kept the focus: its draft is written, not dropped; not in
@@ -220,12 +237,14 @@ $effect(() => {
 >
   <div class="inner" style:height="{HEAD + rows.length * ROW}px">
     <div class="row head" role="row" aria-rowindex={1}>
-      <span role="columnheader">where</span>
-      <span role="columnheader">field</span>
-      <span role="columnheader">{source} · source</span>
-      <span role="columnheader">{lang}</span>
-      <span role="columnheader">length</span>
-      <span role="columnheader">status</span>
+      {#each COLUMNS as c (c.col)}
+        {@const dir = sort?.col === c.col ? sort.dir : 0}
+        <span role="columnheader" aria-sort={dir === 1 ? 'ascending' : dir === -1 ? 'descending' : 'none'}>
+          <button class:on={dir} onclick={() => onsort(c.col)} title={dir === 0 ? 'Sort ascending' : dir === 1 ? 'Sort descending' : "Back to the project's order"} data-testid="sort-{c.col}">
+            <span>{c.label()}</span>{#if dir}<i aria-hidden="true">{dir === 1 ? '▲' : '▼'}</i>{/if}
+          </button>
+        </span>
+      {/each}
     </div>
     {#each shown as { r, i } (r.key)}
       {@const b = bar(r)}
@@ -234,6 +253,7 @@ $effect(() => {
         class="row"
         class:cur={r.key === selected}
         class:design={r.entry.kind === 'design'}
+        class:group={grouped && i > 0 && rows[i - 1].entry.source !== r.entry.source}
         role="row"
         aria-rowindex={i + 2}
         aria-selected={r.key === selected}
@@ -246,7 +266,12 @@ $effect(() => {
       >
         <span class="mono where" role="gridcell" title="{r.entry.file}{r.entry.card !== null ? ` › ${r.entry.card}` : ''}">{whereOf(r)}</span>
         <span class="mono field" role="gridcell" title={r.entry.key}>{fieldOf(r)}</span>
-        <span class="src" role="gridcell" title={r.entry.source}>{r.entry.source}</span>
+        <span class="src" role="gridcell" title={r.entry.source}>
+          <span class="txt">{r.entry.source}</span>
+          {#if r.count > 1}
+            <span class="dup" title="This source text is in {r.count} places" data-testid="dup-badge">×{r.count}</span>
+          {/if}
+        </span>
         {#if editing === r.key}
           <span class="tgt editing" role="gridcell">
             <textarea
@@ -294,7 +319,7 @@ $effect(() => {
   }
   .inner {
     position: relative;
-    min-width: 640px;
+    min-width: 620px;
   }
   .row {
     position: absolute;
@@ -347,10 +372,67 @@ $effect(() => {
   .design .where {
     color: var(--component);
   }
-  .src,
+  .src {
+    gap: 4px;
+  }
+  .txt {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dup {
+    flex: none;
+    padding: 0 5px;
+    border-radius: 8px;
+    background: var(--hover);
+    color: var(--muted);
+    font-size: 10.5px;
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
   .tgt {
     display: block !important;
     line-height: 23px;
+  }
+  .row.group {
+    border-top: 1px solid var(--muted);
+  }
+  .head > span {
+    padding: 0 !important;
+  }
+  .head button {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+  }
+  .head button > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .head button:hover {
+    background: var(--hover);
+  }
+  .head button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .head button.on {
+    color: var(--fg);
+  }
+  .head i {
+    font-style: normal;
+    font-size: 8px;
   }
   .tgt.none {
     color: var(--muted);

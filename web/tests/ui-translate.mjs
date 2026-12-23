@@ -726,6 +726,200 @@ ok(
 );
 await shot("translate-big");
 
+// ------------------------------------------------------------ sorting and identical texts
+
+const dup = {
+	format: 1,
+	cards: [
+		{ id: "a", title: "Wasser", sku: "1" },
+		{ id: "b", title: "Birne", sku: "2" },
+		{ id: "c", title: "Wasser", sku: "3" },
+		{ id: "d", title: "Wasser", sku: "4" },
+		{ id: "e", title: "Wasser", sku: "5" },
+		{ id: "f", title: "Birne", sku: "6" },
+	],
+};
+await openZip("tr-dup", {
+	...project,
+	"cards/drinks.cards.json": dup,
+	"lang/en.strings.json": {
+		format: 1,
+		lang: "en",
+		cards: { "cards/drinks.cards.json": { d: { title: "Agua" } } },
+	},
+});
+await p.keyboard.press("4");
+await eventually(async () => (await rows().count()) === 7);
+const column = () =>
+	p.locator("[data-testid=strings-row] .where").allInnerTexts();
+const order = async () => (await column()).join(",");
+const plain = await order();
+const sortBy = (c) => p.click(`[data-testid=sort-${c}]`);
+const sorted = (c) =>
+	p
+		.locator(`[role=columnheader]:has([data-testid=sort-${c}])`)
+		.getAttribute("aria-sort");
+await sortBy("source");
+ok("sorted by source", (await order()).startsWith("b,f,"), await order());
+ok("the header says so", (await sorted("source")) === "ascending");
+await sortBy("source");
+ok("descending", (await order()).endsWith(",b,f"), await order());
+ok("and says so", (await sorted("source")) === "descending");
+await p.focus("[data-testid=sort-source]");
+await p.keyboard.press("Enter");
+ok("the third press: the project's order", (await order()) === plain);
+ok("no column sorted", (await sorted("source")) === "none");
+for (const c of ["where", "field", "length", "status", "target"])
+	await sortBy(c);
+ok(
+	"by string: the written one first",
+	(await order()).startsWith("d,"),
+	await order(),
+);
+
+// A row being edited stays where it is, also after writing.
+const before = await order();
+await row("b", "title").click();
+await p.keyboard.type("Zzz");
+ok("typing moves nothing", (await order()) === before);
+await p.keyboard.press("Enter");
+await storedJson(
+	"lang/en.strings.json",
+	(v) => v?.cards?.["cards/drinks.cards.json"]?.b?.title === "Zzz",
+);
+await p.waitForTimeout(600);
+ok("writing moves nothing", (await order()) === before, await order());
+await p.keyboard.press("Control+z");
+await storedJson(
+	"lang/en.strings.json",
+	(v) => v && !v.cards?.["cards/drinks.cards.json"]?.b,
+);
+await sortBy("target");
+await sortBy("target");
+
+// The same source in many places.
+ok(
+	"a row says how often its source is there",
+	(await row("a", "title").locator("[data-testid=dup-badge]").innerText()) ===
+		"\u00d74",
+);
+ok(
+	"repeated texts are counted",
+	(await showCount("repeated")) === 6,
+	String(await showCount("repeated")),
+);
+await show("repeated");
+ok("grouped by source", (await order()) === "a,c,d,e,b,f", await order());
+await show("all");
+await row("a", "title").click();
+await p.click("[data-testid=identical-show]");
+ok("show filters to the source", (await rows().count()) === 4);
+await p.click("[data-testid=same-clear]");
+ok("and the filter is cleared", (await rows().count()) === 7);
+
+const titles = (v) =>
+	["a", "c", "d", "e"]
+		.map((id) => v?.cards?.["cards/drinks.cards.json"]?.[id]?.title ?? "-")
+		.join();
+await row("a", "title").click();
+await p.keyboard.type("Water");
+await p.keyboard.press("Control+Enter");
+strings = await storedJson(
+	"lang/en.strings.json",
+	(v) => titles(v) === "Water,Water,Agua,Water",
+);
+ok(
+	"Ctrl+Enter fills the missing identical ones only",
+	titles(strings) === "Water,Water,Agua,Water",
+	titles(strings),
+);
+await p.keyboard.press("Control+z");
+strings = await storedJson(
+	"lang/en.strings.json",
+	(v) => titles(v) === "-,-,Agua,-",
+);
+ok("as one undo step", titles(strings) === "-,-,Agua,-", titles(strings));
+await p.keyboard.press("Control+y");
+await storedJson(
+	"lang/en.strings.json",
+	(v) => titles(v) === "Water,Water,Agua,Water",
+);
+
+await row("a", "title").click();
+await p.click("[data-testid=apply-all]");
+ok(
+	"overwriting asks and shows what goes",
+	/Agua/.test(await p.locator("[data-testid=overwrite-ask]").innerText()),
+);
+ok(
+	"nothing written yet",
+	titles(JSON.parse(await stored("lang/en.strings.json"))) ===
+		"Water,Water,Agua,Water",
+);
+await shot("translate-identical");
+await p.emulateMedia({ colorScheme: "dark" });
+await shot("translate-identical-dark");
+await p.emulateMedia({ colorScheme: "light" });
+await p.click("[data-testid=overwrite-yes]");
+strings = await storedJson(
+	"lang/en.strings.json",
+	(v) => titles(v) === "Water,Water,Water,Water",
+);
+ok(
+	"then overwrites",
+	titles(strings) === "Water,Water,Water,Water",
+	titles(strings),
+);
+
+// Fill from identical, and copying each text once.
+await row("b", "title").click();
+await p.keyboard.type("Pear");
+await p.keyboard.press("Enter");
+await p.click("[data-testid=fill-identical]");
+strings = await storedJson(
+	"lang/en.strings.json",
+	(v) => v?.cards?.["cards/drinks.cards.json"]?.f?.title === "Pear",
+);
+ok(
+	"Fill from identical",
+	strings?.cards?.["cards/drinks.cards.json"]?.f?.title === "Pear",
+);
+await p.keyboard.press("Control+z");
+await p.keyboard.press("Control+z");
+await storedJson(
+	"lang/en.strings.json",
+	(v) => v && !v.cards?.["cards/drinks.cards.json"]?.b,
+);
+await eventually(async () => (await showCount("missing")) === 3);
+await p.click("[data-testid=copy-missing]");
+const once = await p.evaluate(() => navigator.clipboard.readText());
+ok(
+	"identical texts are copied once",
+	(once.match(/Birne/g) ?? []).length === 1,
+	JSON.stringify(once),
+);
+await p.click("[data-testid=paste-translations]");
+await p.fill(
+	"[data-testid=transfer-text]",
+	once.replace("Birne", "Pear").replace("ST\u00c4RKE", "STRENGTH"),
+);
+ok(
+	"the paste says it writes the identical one",
+	/1 identical/.test(
+		await p.locator("[data-testid=transfer-summary]").innerText(),
+	),
+);
+await p.click("[data-testid=transfer-apply]");
+strings = await storedJson(
+	"lang/en.strings.json",
+	(v) => v?.cards?.["cards/drinks.cards.json"]?.f?.title === "Pear",
+);
+ok(
+	"pasted into every identical text",
+	strings?.cards?.["cards/drinks.cards.json"]?.b?.title === "Pear" &&
+		strings?.cards?.["cards/drinks.cards.json"]?.f?.title === "Pear",
+);
+
 ok("no page errors", errors.length === 0, errors.join("\n"));
 await b.close();
 console.log(failed ? `\n${failed} check(s) failed` : "\nall checks passed");

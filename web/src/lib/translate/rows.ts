@@ -24,6 +24,8 @@ export type Row = {
 	problems: string[];
 	/** max_length of the param, for the length bar; null without. */
 	max: number | null;
+	/** How many texts of the project have this source text, itself included. */
+	count: number;
 };
 
 /** What the rows need to know about problems. */
@@ -59,6 +61,13 @@ export function makeRows(
 		list.push(d.message);
 		byPtr.set(d.path, list);
 	}
+	const places = new Set<string>();
+	const counts = new Map<string, number>();
+	for (const e of entries) {
+		if (places.has(entryKey(e))) continue;
+		places.add(entryKey(e));
+		counts.set(e.source, (counts.get(e.source) ?? 0) + 1);
+	}
 	const seen = new Map<string, number>();
 	return entries.map((raw) => {
 		const place = entryKey(raw);
@@ -85,7 +94,8 @@ export function makeRows(
 				if (fit?.length) problems.push(...fit.map((d) => d.message));
 			}
 		}
-		return { key, entry, status: statusOf(entry), problems, max };
+		const count = counts.get(entry.source) ?? 1;
+		return { key, entry, status: statusOf(entry), problems, max, count };
 	});
 }
 
@@ -96,6 +106,8 @@ export type Filter = {
 	designs: boolean;
 	/** Texts without letters too (they need no string). */
 	free: boolean;
+	/** Only texts with exactly this source text; "" or absent for all. */
+	same?: string;
 };
 
 /** Whether a row's status and problems fit the status filter. */
@@ -111,6 +123,8 @@ export function statusMatches(f: StatusFilter, r: Row): boolean {
 			return r.status === "done" || r.status === "same";
 		case "problems":
 			return r.problems.length > 0;
+		case "repeated":
+			return r.count > 1;
 		default:
 			return false;
 	}
@@ -132,6 +146,7 @@ export function filterRows(rows: Row[], f: Filter): Row[] {
 			(f.designs || r.entry.kind !== "design") &&
 			(f.free || r.status !== "free") &&
 			(!f.set || r.entry.set === f.set) &&
+			(!f.same || r.entry.source === f.same) &&
 			statusMatches(f.status, r) &&
 			queryMatches(f.query, r),
 	);
@@ -147,6 +162,7 @@ export function statusCounts(
 			(f.designs || r.entry.kind !== "design") &&
 			(f.free || r.status !== "free") &&
 			(!f.set || r.entry.set === f.set) &&
+			(!f.same || r.entry.source === f.same) &&
 			queryMatches(f.query, r),
 	);
 	const n = (s: StatusFilter) => base.filter((r) => statusMatches(s, r)).length;
@@ -156,7 +172,80 @@ export function statusCounts(
 		todo: n("todo"),
 		done: n("done"),
 		problems: n("problems"),
+		repeated: n("repeated"),
 	};
+}
+
+// ------------------------------------------------------------ order
+
+export type SortColumn =
+	| "where"
+	| "field"
+	| "source"
+	| "target"
+	| "length"
+	| "status";
+export type Sort = { col: SortColumn; dir: 1 | -1 };
+
+/** A header clicked: ascending, descending, then the project's order again. */
+export function nextSort(sort: Sort | null, col: SortColumn): Sort | null {
+	if (sort?.col !== col) return { col, dir: 1 };
+	return sort.dir === 1 ? { col, dir: -1 } : null;
+}
+
+/** Where a text is, in a few words: the card's id, or the design layer's. */
+export const whereOf = (r: Row) =>
+	r.entry.kind === "card"
+		? (r.entry.card ?? "")
+		: r.entry.key.replace(/\.text$/, "");
+export const fieldOf = (r: Row) =>
+	r.entry.kind === "card" ? r.entry.key : "text";
+
+/** What needs work first. */
+const statusRank = (r: Row) =>
+	r.problems.length ? 0 : { missing: 1, same: 2, done: 3, free: 4 }[r.status];
+
+const collator = new Intl.Collator(undefined, { numeric: true });
+
+/**
+ * Each row's place (by its key) in the table sorted by a column, or with
+ * "group" with identical source texts together, in the order each first
+ * appears. Equal values keep the project's order; texts without a string
+ * come last by `target`, in both directions.
+ */
+export function sortOrder(
+	rows: Row[],
+	sort: Sort | "group",
+): Map<string, number> {
+	let compare: (a: Row, b: Row) => number;
+	if (sort === "group") {
+		const first = new Map<string, number>();
+		for (const [i, r] of rows.entries())
+			if (!first.has(r.entry.source)) first.set(r.entry.source, i);
+		compare = (a, b) =>
+			(first.get(a.entry.source) ?? 0) - (first.get(b.entry.source) ?? 0);
+	} else {
+		const { col, dir } = sort;
+		const text = (of: (r: Row) => string) => (a: Row, b: Row) =>
+			dir * collator.compare(of(a), of(b));
+		const num = (of: (r: Row) => number) => (a: Row, b: Row) =>
+			dir * (of(a) - of(b));
+		if (col === "where") compare = text(whereOf);
+		else if (col === "field") compare = text(fieldOf);
+		else if (col === "source") compare = text((r) => r.entry.source);
+		else if (col === "length")
+			compare = num((r) => textLength(r.entry.text ?? ""));
+		else if (col === "status") compare = num(statusRank);
+		else
+			compare = (a, b) => {
+				const x = a.entry.text;
+				const y = b.entry.text;
+				if (x === null || y === null)
+					return Number(x === null) - Number(y === null);
+				return dir * collator.compare(x, y);
+			};
+	}
+	return new Map([...rows].sort(compare).map((r, i) => [r.key, i]));
 }
 
 /** Texts that need a string, and how many have one: the progress of a language. */

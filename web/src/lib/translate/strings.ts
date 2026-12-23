@@ -269,6 +269,68 @@ export function withoutPointer(
 	return next;
 }
 
+// ------------------------------------------------------------- identical texts
+
+/**
+ * The other texts whose source text is exactly `entry`'s (other places of a
+ * string: each has its own string in the file), by what writing `value`
+ * into them would do: fill a missing string, overwrite a different one, or
+ * nothing.
+ */
+export function identicalPlan(
+	entries: StringEntry[],
+	entry: StringEntry,
+	value: string | null,
+): { missing: StringEntry[]; differing: StringEntry[]; equal: StringEntry[] } {
+	const out = {
+		missing: [] as StringEntry[],
+		differing: [] as StringEntry[],
+		equal: [] as StringEntry[],
+	};
+	const seen = new Set([entryKey(entry)]);
+	for (const e of entries) {
+		if (e.source !== entry.source || seen.has(entryKey(e))) continue;
+		seen.add(entryKey(e));
+		if (e.text === null) out.missing.push(e);
+		else if (e.text === value) out.equal.push(e);
+		else out.differing.push(e);
+	}
+	return out;
+}
+
+/**
+ * The missing strings that follow from identical texts: for each source
+ * text whose strings all agree, that string for every text without one.
+ * `conflicts` counts the source texts left alone because their strings
+ * differ.
+ */
+export function fillIdentical(entries: StringEntry[]): {
+	changes: { entry: StringEntry; text: string }[];
+	conflicts: number;
+} {
+	const groups = new Map<string, StringEntry[]>();
+	const seen = new Set<string>();
+	for (const e of entries) {
+		if (seen.has(entryKey(e))) continue;
+		seen.add(entryKey(e));
+		const g = groups.get(e.source);
+		if (g) g.push(e);
+		else groups.set(e.source, [e]);
+	}
+	const changes: { entry: StringEntry; text: string }[] = [];
+	let conflicts = 0;
+	for (const g of groups.values()) {
+		const missing = g.filter((e) => e.text === null);
+		if (!missing.length) continue;
+		const texts = new Set(g.flatMap((e) => (e.text === null ? [] : [e.text])));
+		if (texts.size > 1) conflicts++;
+		else
+			for (const text of texts)
+				for (const entry of missing) changes.push({ entry, text });
+	}
+	return { changes, conflicts };
+}
+
 // ------------------------------------------------------------- languages
 
 /**

@@ -13,6 +13,7 @@ let {
 	lang,
 	entries,
 	copied,
+	twins,
 	onapply,
 	onclose,
 }: {
@@ -22,6 +23,8 @@ let {
 	entries: StringEntry[];
 	/** The texts copied for a translation tool, in their numbered order. */
 	copied: StringEntry[];
+	/** How many identical texts get a pasted line too. */
+	twins?: (e: StringEntry) => number;
 	onapply: (changes: { entry: StringEntry; text: string | null }[], what: string) => void;
 	onclose: () => void;
 } = $props();
@@ -37,7 +40,8 @@ const table = $derived.by<ImportPlan | null>(() => {
 	return planTable(rows, entries, lang, { clear, lines });
 });
 const paste = $derived.by<PastePlan | null>(() => (mode === "paste" && raw.trim() ? planPaste(raw, copied) : null));
-const count = $derived(table ? table.changes.length : paste ? paste.changes.length : 0);
+const also = $derived(paste && twins ? paste.changes.reduce((n, c) => n + twins(c.entry), 0) : 0);
+const count = $derived(table ? table.changes.length : paste ? paste.changes.length + also : 0);
 
 async function pick(e: Event & { currentTarget: HTMLInputElement }) {
 	const f = e.currentTarget.files?.[0];
@@ -76,7 +80,7 @@ const list = (ns: number[]) => (ns.length > 8 ? `${ns.slice(0, 8).join(", ")} �
       {:else if table}
         <b>{table.changes.length}</b> to write (column <code>{table.column}</code>), {table.unchanged} unchanged, {table.empty} empty{#if table.unknown.length}, <span class="bad">{table.unknown.length} row(s) name no text of the project (row {list(table.unknown)})</span>{/if}{#if table.repeated.length}, {table.repeated.length} repeated (the last row counts){/if}{#if table.zeros}, <span class="warnt" data-testid="table-zeros">{table.zeros} card id(s) found without their leading zeros (as a spreadsheet writes 007 as 7)</span>{/if}{#if table.changes.some((c) => c.sourceChanged)}, <span class="warnt">{table.changes.filter((c) => c.sourceChanged).length} whose source text changed since the export</span>{/if}.
       {:else if paste}
-        <b>{paste.changes.length}</b> to write{#if paste.unknown.length}, <span class="bad">{paste.unknown.length} number(s) not copied ({list(paste.unknown)})</span>{/if}{#if paste.skipped}, {paste.skipped} line(s) without a number skipped{/if}{#if paste.repeated.length}, <span class="warnt" data-testid="paste-repeated">{paste.repeated.length} number(s) given more than once ({list(paste.repeated)}): written only where the lines agree</span>{/if}{#if paste.backwards.length}, <span class="warnt" data-testid="paste-backwards">the numbers go back at {list(paste.backwards)}: check that the answer was pasted once and in order</span>{/if}{#if paste.holesChanged.length}, <span class="warnt">{paste.holesChanged.length} whose {'{…}'} differ from the source (text {list(paste.holesChanged)})</span>{/if}.
+        <b>{paste.changes.length}</b> to write{#if also}, and into {also} identical text(s){/if}{#if paste.unknown.length}, <span class="bad">{paste.unknown.length} number(s) not copied ({list(paste.unknown)})</span>{/if}{#if paste.skipped}, {paste.skipped} line(s) without a number skipped{/if}{#if paste.repeated.length}, <span class="warnt" data-testid="paste-repeated">{paste.repeated.length} number(s) given more than once ({list(paste.repeated)}): written only where the lines agree</span>{/if}{#if paste.backwards.length}, <span class="warnt" data-testid="paste-backwards">the numbers go back at {list(paste.backwards)}: check that the answer was pasted once and in order</span>{/if}{#if paste.holesChanged.length}, <span class="warnt">{paste.holesChanged.length} whose {'{…}'} differ from the source (text {list(paste.holesChanged)})</span>{/if}.
       {:else}
         Nothing read yet.
       {/if}
