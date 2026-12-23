@@ -91,6 +91,21 @@ The name `lang` is the language the card is drawn in, as text: the target with `
 
 A param, constant, function argument or loop name called `lang` takes its place in that design, as for [`pi`](@/docs/expressions-names-and-references.md).
 
+## In the editor
+
+The **Translate** stage (key 4) does all of this in the browser:
+
+- **Languages.** Without `languages` it offers to set them up (the source and a first target); then targets are added and removed in the left column and the source can be changed. Each change is one undo step in `yoshida.json`; other keys of `languages` stay. A `yoshida.json` that cannot be rewritten as it is (not JSON, a key given twice) is shown and not changed, as in the Project stage. Removing a target keeps its strings file.
+- **The table.** Every text a strings file can translate, beside its string in the shown language, with its length (against the param's `max_length`) and its status: missing (the source is drawn), translated, `= source`, or problems. Filter by set, by status (missing, missing or `= source`, translated, problems, unused strings) and by words; texts without letters and design texts can be hidden. Up and Down move, Enter, F2 or typing edits, Enter or Tab writes and goes on, Esc cancels, Delete removes the string, Alt+Down goes to the next missing text, Ctrl+Z and Ctrl+Y undo and redo. Each string is written to `lang/<code>.strings.json` (made with the first one) as one undo step; everything else in the file stays. A strings file the core cannot read is shown with the reason and never rewritten; **Open in JSON** fixes it.
+- **On the card.** The picked text's card, drawn in the source and in the language side by side, and what the language does to it: text that shrank (with the sizes) and problems the source does not have, such as text that does not fit its `max_width` or is longer than `max_length`. **Check fit** evaluates every card of the set (or of all sets) in both languages and puts what the language brings into the table.
+- **Unused strings** lists the strings that match no text [1123], each with **Remove**.
+- **For translators.** **CSV** and **TSV** export the texts shown (`file`, `card`, `key`, `set`, `source` and a column named after the language); **Import…** reads such a table back (a file or cells pasted from a spreadsheet), matched by file, card and key, shows what would change and writes it as one undo step. Empty cells leave a string alone unless you ask them to remove it.
+- **Translation tool.** **Copy N missing** puts the missing texts shown on the clipboard as numbered lines; give them to any translation tool or assistant and paste its answer into **Paste back…**. Lines are matched by their numbers. The editor sends nothing anywhere and has no translation service built in.
+- **Export** PNG of the current card, or ZIP and PDF of its set, in the shown language (file names end in `-<code>`; the ZIP holds `<code>/<set>/`).
+- **Review** a card in the language: see [Reviews per language](@/docs/qa-review.md#reviews-per-language).
+
+The language shown is part of the address: `#/translate/<set>/<card>?lang=en`.
+
 ## On the command line
 
 ```sh

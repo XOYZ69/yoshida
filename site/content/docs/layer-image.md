@@ -87,6 +87,7 @@ Fonts installed on the computer are never used, so a card looks the same everywh
 - A rectangle with nothing of the picture in it draws nothing and is warning 3216.
 - `flip` mirrors what is drawn (the rectangle, or the whole picture); `radius`, `clip` and `tint` apply afterwards and do not move.
 - In SVG and vector PDF output a part of a picture, or a mirrored one, is embedded as pixels at the `--scale` resolution.
+- In the editor's inspector, **Part of the picture…** adds a `source` (at 0, 0 with the box's size) whose four sides take numbers or expressions; **Whole picture** removes it. `flip` is a choice there too.
 
 ## `src` is a template
 

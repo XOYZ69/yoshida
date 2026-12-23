@@ -106,6 +106,10 @@ A review follows the card, not its name. If you rename a card id, move a card to
 
 The file is brought up to date the next time you record a review. Until then the old entry just sits in `qa.json`.
 
+## Reviews per language
+
+In a project with [languages](@/docs/translation.md), a card can be reviewed in each target language on its own, in the Translate stage (the **review** line under the picked text: **Approve**, **Needs changes**, **clear**). Such a review is kept in `qa.json` under the set's key followed by `#` and the language, `cards/drinks.cards.json#en`, so approving a card in English approves nothing in German, and the reviews of the source language stay where they always were. Its hash adds the language, the card's strings and the design strings of that language, so changing a translation makes the approval **Changed since approval**. The Review stage shows the source language only.
+
 ## Working in a team
 
 - Commit `qa.json` with the cards. A reviewer's approvals then show up in the diff of the pull request.
