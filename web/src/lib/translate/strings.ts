@@ -274,8 +274,22 @@ export function codeProblem(code: string, taken: string[]): string {
 
 export type Delimiter = "," | "\t";
 
-const cell = (s: string, d: Delimiter) =>
-	/["\r\n]/.test(s) || s.includes(d) ? `"${s.replace(/"/g, '""')}"` : s;
+/**
+ * A cell a spreadsheet would read as a formula (`=`, `+`, `-`, `@`, a tab
+ * or a carriage return first) gets a `'` in front, as spreadsheets mark
+ * text; so does one that already starts with `'`s before such a character,
+ * so that `unguard` gives every cell back as it was.
+ */
+const FORMULA = /^'*[=+\-@\t\r]/;
+export const guard = (s: string) => (FORMULA.test(s) ? `'${s}` : s);
+/** A cell as it was before `guard`; a `'` before anything else stays. */
+export const unguard = (s: string) =>
+	s.startsWith("'") && FORMULA.test(s) ? s.slice(1) : s;
+
+const cell = (raw: string, d: Delimiter) => {
+	const s = guard(raw);
+	return /["\r\n]/.test(s) || s.includes(d) ? `"${s.replace(/"/g, '""')}"` : s;
+};
 
 /** Header of the table for translators; the last column is the language. */
 export const TABLE_COLUMNS = ["file", "card", "key", "set", "source"] as const;
@@ -284,6 +298,7 @@ export const TABLE_COLUMNS = ["file", "card", "key", "set", "source"] as const;
  * The texts as a table for a translator or a spreadsheet: where each string
  * goes, the set, the source and the string in `code` (empty when missing).
  * CSV starts with a byte order mark, so spreadsheets read it as UTF-8.
+ * Cells that would read as formulas are guarded (`guard`).
  */
 export function writeTable(
 	entries: StringEntry[],
@@ -317,13 +332,16 @@ export type ImportPlan = {
 	unknown: number[];
 	/** Rows that name a text a later row names too (the last one counts). */
 	repeated: number[];
+	/** Rows whose card id lost its leading zeros (a spreadsheet read `007` as 7), found all the same. */
+	zeros: number;
 	/** Why nothing could be read; "" when the table was read. */
 	error: string;
 };
 
 /**
  * Reads a table written by `writeTable` (or edited in a spreadsheet): rows
- * are matched to texts by file, card and key; the strings come from the
+ * are matched to texts by file, card and key (a card id of digits also
+ * without its leading zeros), cells without their `guard`; the strings come from the
  * column named after the language (case ignored), else `text`,
  * `translation` or `target`; without one the table is refused.
  */
@@ -340,6 +358,7 @@ export function planTable(
 		empty: 0,
 		unknown: [],
 		repeated: [],
+		zeros: 0,
 		error: "",
 	};
 	const head = (rows[0] ?? []).map((h) => h.trim());
@@ -368,15 +387,34 @@ export function planTable(
 		return plan;
 	}
 	plan.column = head[ti];
+	const keyOf = (file: string, card: string, key: string) =>
+		`${file}\u0000${card}\u0000${key}`;
 	const byKey = new Map(
-		entries.map((e) => [`${e.file}\u0000${e.card ?? ""}\u0000${e.key}`, e]),
+		entries.map((e) => [keyOf(e.file, e.card ?? "", e.key), e]),
 	);
+	// Card ids of digits by their number: a spreadsheet makes `007` 7. Only
+	// an id that no other id of the file and key could be is found so.
+	const noZeros = (s: string) => s.replace(/^0+(?=\d)/, "");
+	const loose = new Map<string, StringEntry | null>();
+	for (const e of entries) {
+		if (e.card === null || !/^\d+$/.test(e.card)) continue;
+		const k = keyOf(e.file, noZeros(e.card), e.key);
+		loose.set(k, loose.has(k) ? null : e);
+	}
 	// The last row of each text counts.
 	const last = new Map<string, { line: number; row: string[] }>();
 	for (let r = 1; r < rows.length; r++) {
-		const row = rows[r];
+		const row = rows[r].map(unguard);
 		const line = opts.lines?.[r] ?? r + 1;
-		const key = `${row[fi] ?? ""}\u0000${ci >= 0 ? (row[ci] ?? "") : ""}\u0000${row[ki] ?? ""}`;
+		const card = ci >= 0 ? (row[ci] ?? "") : "";
+		let key = keyOf(row[fi] ?? "", card, row[ki] ?? "");
+		if (!byKey.has(key) && /^\d+$/.test(card)) {
+			const e = loose.get(keyOf(row[fi] ?? "", noZeros(card), row[ki] ?? ""));
+			if (e) {
+				key = keyOf(e.file, e.card ?? "", e.key);
+				plan.zeros++;
+			}
+		}
 		if (!byKey.has(key)) plan.unknown.push(line);
 		else {
 			if (last.has(key)) plan.repeated.push(last.get(key)!.line);

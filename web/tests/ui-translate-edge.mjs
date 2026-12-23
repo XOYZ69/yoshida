@@ -339,6 +339,51 @@ await p
 	.catch(() => {});
 await show("all");
 
+// ------------------------------------------------------------ formula-like cells, ids without their zeros
+
+await openZip(
+	"edge-csv",
+	make([
+		{ id: "007", title: "=Bond" },
+		{ id: "b", title: "-5 Punkte" },
+	]),
+);
+await p.keyboard.press("4");
+await eventually(async () => (await rows().count()) > 0);
+const csvOut = await download(() => p.click("[data-testid=export-csv]"));
+ok(
+	"CSV: formula-like cells are guarded",
+	/,'=Bond,/.test(csvOut.text) && /,'-5 Punkte,/.test(csvOut.text),
+	csvOut.text,
+);
+await p.click("[data-testid=import-table]");
+await p.fill(
+	"[data-testid=transfer-text]",
+	[
+		"file,card,key,set,source,en",
+		"cards/drinks.cards.json,7,title,drinks,'=Bond,'=James",
+		"cards/drinks.cards.json,b,title,drinks,'-5 Punkte,-5 points",
+	].join("\n"),
+);
+ok(
+	"an id without its zeros is found and said so",
+	await eventually(
+		async () => (await p.locator("[data-testid=table-zeros]").count()) === 1,
+	),
+	await p.locator("[data-testid=transfer-summary]").innerText(),
+);
+await p.click("[data-testid=transfer-apply]");
+strings = await storedJson(
+	"lang/en.strings.json",
+	(v) => v?.cards?.["cards/drinks.cards.json"]?.["007"],
+);
+ok(
+	"the strings are read without their guard",
+	strings?.cards?.["cards/drinks.cards.json"]?.["007"]?.title === "=James" &&
+		strings?.cards?.["cards/drinks.cards.json"]?.b?.title === "-5 points",
+	JSON.stringify(strings),
+);
+
 // ------------------------------------------------------------ list items written by their key
 
 await openZip(

@@ -401,6 +401,85 @@ ok(
 	pp.repeated.length === 0 && pp.backwards.length === 0,
 );
 
+// ------------------------------------------------------------ formula-like cells and ids without their zeros
+
+const risky = [
+	entry({ card: "=1+1", source: "=SUM(A1)", text: "+cmd" }),
+	entry({ card: "b", source: "-5 Punkte", text: "@home" }),
+	entry({ card: "c", source: "'=quoted", text: "'tis" }),
+	entry({ card: "d", source: "\tTab", text: "plain" }),
+];
+for (const d of [",", "\t"]) {
+	const out = writeTable(risky, "en", d);
+	const cells = splitDelimited(out, d).rows.slice(1).flat();
+	ok(
+		`${d === "," ? "CSV" : "TSV"}: no cell starts like a formula`,
+		cells.every((c) => !/^[=+\-@\t\r]/.test(c)),
+		JSON.stringify(cells),
+	);
+	const back = splitDelimited(out, d);
+	const pl = planTable(back.rows, risky, "en", { lines: back.lines });
+	ok(
+		`${d === "," ? "CSV" : "TSV"}: read back as written`,
+		pl.unknown.length === 0 &&
+			pl.changes.length === 0 &&
+			pl.unchanged === 4 &&
+			!pl.changes.some((c) => c.sourceChanged),
+		JSON.stringify(pl),
+	);
+}
+plan = planTable(
+	[
+		["file", "card", "key", "en"],
+		["cards/c.cards.json", "c", "title", "'=x"],
+		["cards/c.cards.json", "b", "title", "'tis"],
+	],
+	risky,
+	"en",
+);
+ok(
+	"a guarded cell is read without its guard, other quotes stay",
+	plan.changes.find((c) => c.entry.card === "c")?.text === "=x" &&
+		plan.changes.find((c) => c.entry.card === "b")?.text === "'tis",
+	JSON.stringify(plan.changes.map((c) => c.text)),
+);
+const zeros = [
+	entry({ card: "007", source: "Bond" }),
+	entry({ card: "0042", source: "Antwort" }),
+	entry({ card: "42", key: "other", source: "Andere" }),
+];
+plan = planTable(
+	[
+		["file", "card", "key", "en"],
+		["cards/c.cards.json", "7", "title", "James"],
+		["cards/c.cards.json", "42", "title", "Answer"],
+	],
+	zeros,
+	"en",
+);
+ok(
+	"card ids that lost their leading zeros in a spreadsheet are found",
+	plan.unknown.length === 0 &&
+		plan.changes.length === 2 &&
+		plan.changes[0].entry.card === "007" &&
+		plan.changes[1].entry.card === "0042" &&
+		plan.zeros === 2,
+	JSON.stringify(plan),
+);
+plan = planTable(
+	[
+		["file", "card", "key", "en"],
+		["cards/c.cards.json", "7", "title", "James"],
+	],
+	[...zeros, entry({ card: "07", source: "Bond 2" })],
+	"en",
+);
+ok(
+	"not when two ids would fit",
+	plan.unknown.length === 1 && plan.changes.length === 0,
+	JSON.stringify(plan),
+);
+
 // ------------------------------------------------------------ list items by their key
 
 const twoMix = bytes({
