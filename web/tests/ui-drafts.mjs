@@ -420,6 +420,32 @@ try {
 		}),
 		JSON.stringify(await strings()),
 	);
+	await row("a", "title").click();
+	await p.keyboard.type("Apple");
+	await p.keyboard.press("Enter");
+	ok(
+		"the same words typed by hand are no draft",
+		await eventually(async () =>
+			/^Apple$/.test(
+				(await row("a", "title").locator(".tgt").innerText()).trim(),
+			),
+		),
+	);
+	await p.keyboard.press("Escape");
+	await p.keyboard.press("Control+z");
+	await p.waitForTimeout(300);
+	await openFile("drafts.yoshida", zip("drafts", files));
+	await translate();
+	await button.click();
+	ok(
+		"a second run does not ask again",
+		await eventually(async () => (await draftOf("a", "title").count()) === 1),
+	);
+	await p.waitForTimeout(900);
+	await row("b", "title").click();
+	await p.keyboard.press("Alt+Enter");
+	await p.keyboard.press("Control+z");
+	await eventually(async () => (await draftOf("a", "title").count()) === 0);
 	await p.keyboard.press("Control+y");
 	ok(
 		"and a redo brings it back, still marked",

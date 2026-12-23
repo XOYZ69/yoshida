@@ -327,8 +327,10 @@ function writeOne(r: Row, value: string | null, identical = false) {
 		if (missing.length) {
 			const changes = missing.map((entry) => ({ entry, text: value }));
 			if (value === r.entry.text) copyMarks(changes);
-			if (value !== r.entry.text)
+			else {
 				changes.unshift({ entry: r.entry, text: value });
+				ownWords(changes);
+			}
 			writeMany(
 				lang,
 				changes,
@@ -338,6 +340,7 @@ function writeOne(r: Row, value: string | null, identical = false) {
 		}
 		if (value === r.entry.text) return;
 	}
+	ownWords([{ entry: r.entry, text: value }]);
 	writeStrings(
 		lang,
 		[{ entry: r.entry, text: value }],
@@ -452,6 +455,7 @@ function paste(
 	const more = changes.flatMap((c) =>
 		copiedTwins(c.entry).map((entry) => ({ entry, text: c.text })),
 	);
+	ownWords([...changes, ...more], pasteInto);
 	writeMany(
 		pasteInto,
 		[...changes, ...more],
@@ -492,20 +496,34 @@ function setupDrafts() {
 	);
 }
 
-/** A draft written into identical texts is a draft there too. */
+/** A draft written into identical texts is a draft there too, and a person's string is none. */
 function copyMarks(changes: { entry: StringEntry; text: string }[]) {
 	const drafts = new Set(
 		rows
 			.filter((r) => r.draft)
 			.map((r) => `${r.entry.source}\u0000${r.entry.text}`),
 	);
-	const same = changes.filter((c) =>
-		drafts.has(`${c.entry.source}\u0000${c.text}`),
-	);
+	const isDraft = (c: { entry: StringEntry; text: string }) =>
+		drafts.has(`${c.entry.source}\u0000${c.text}`);
+	ownWords(changes.filter((c) => !isDraft(c)));
+	const same = changes.filter(isDraft);
 	if (same.length)
 		ui.drafts.mark(
 			lang,
 			same.map((c) => ({ entry: c.entry, draft: c.text })),
+		);
+}
+
+/** What a person writes is no draft, also when it is the text drafted (and undone) before. */
+function ownWords(
+	changes: { entry: StringEntry; text: string | null }[],
+	code = lang,
+) {
+	const same = changes.filter((c) => ui.drafts.is(code, c.entry, c.text));
+	if (same.length)
+		ui.drafts.mark(
+			code,
+			same.map((c) => ({ entry: c.entry, draft: null })),
 		);
 }
 
@@ -588,13 +606,17 @@ async function draftMissing() {
 			onprogress: (done, total) => run.count(done, total),
 		});
 		if (gone || epoch !== ui.epoch) {
+			run.cancel();
 			project.say("Drafting was stopped: nothing was written.");
 			return;
 		}
 		const doc = readStrings(code, project.files.get(stringsPath(code))).doc;
+		const sources = new Map(allTexts.map((e) => [entryKey(e), e.source]));
 		const changes = places.flatMap((entry) => {
 			const text = got.drafts.get(entry.source);
-			return text !== undefined && stringIn(doc, entry) === null
+			return text !== undefined &&
+				stringIn(doc, entry) === null &&
+				sources.get(entryKey(entry)) === entry.source
 				? [{ entry, text }]
 				: [];
 		});
@@ -620,7 +642,9 @@ async function draftMissing() {
 			return;
 		}
 		const said = [
-			`${n} draft(s) written into ${stringsPath(code)}: accept or edit them.`,
+			n
+				? `${n} draft(s) written into ${stringsPath(code)}: accept or edit them.`
+				: "No draft was written.",
 			got.flagged.length && `${got.flagged.length} text(s) not drafted.`,
 			!kept &&
 				"The browser's storage is full: after a reload they are no longer marked as drafts.",
@@ -934,7 +958,7 @@ const detailsH = new Panel("translate.details", {
   {#if transfer === 'paste'}
     <TransferWindow mode="paste" lang={pasteInto} entries={[]} copied={copied.entries} twins={(e) => copiedTwins(e).length} onapply={paste} onclose={() => (transfer = null)} />
   {:else}
-    <TransferWindow mode="table" {lang} entries={rows.map((r) => r.entry)} copied={[]} onapply={(c, what) => writeMany(lang, c, what)} onclose={() => (transfer = null)} />
+    <TransferWindow mode="table" {lang} entries={rows.map((r) => r.entry)} copied={[]} onapply={(c, what) => { ownWords(c); writeMany(lang, c, what); }} onclose={() => (transfer = null)} />
   {/if}
 {/if}
 
