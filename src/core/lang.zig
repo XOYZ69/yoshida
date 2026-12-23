@@ -520,8 +520,10 @@ fn lookupCard(s: *const Strings, e: *const Entry) ?*const Node {
     const idn = fnode.get(e.card.?) orelse return null;
     if (idn.data != .object) return null;
     if (idn.get(e.key)) |n| return if (n.data == .string) n else null;
-    // A list item by its key: `param.<key>.field`.
+    // A list item by its key: `param.<key>.field`. A key of digits only
+    // would read as an index (of another item): it is no key.
     const key = e.item_key orelse return null;
+    if (isIndex(key)) return null;
     const dot = std.mem.indexOfScalar(u8, e.key, '.') orelse return null;
     const last = std.mem.lastIndexOfScalar(u8, e.key, '.') orelse return null;
     for (idn.data.object) |*f| {
@@ -531,6 +533,13 @@ fn lookupCard(s: *const Strings, e: *const Entry) ?*const Node {
         if (std.mem.eql(u8, k[dot + 1 .. dot + 1 + key.len], key) and f.value.data == .string) return &f.value;
     }
     return null;
+}
+
+/// True for a text of digits only, which a key names as an index.
+fn isIndex(k: []const u8) bool {
+    if (k.len == 0) return false;
+    for (k) |ch| if (!std.ascii.isDigit(ch)) return false;
+    return true;
 }
 
 fn lookupDesign(s: *const Strings, e: *const Entry) ?*const Node {
@@ -772,6 +781,30 @@ test "apply: card texts by field, list index and key; design texts; translate fa
     try std.testing.expectEqual(@as(usize, 4), unused);
     // Card b's title is its default "Ding"; card c's "42" needs none.
     try std.testing.expectEqual(@as(usize, 1), missing);
+}
+
+test "apply: a list item key made of digits is no key, the number is an index" {
+    const gpa = std.testing.allocator;
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var fs = project.MemFs.init(gpa);
+    defer fs.deinit();
+    try testProject(gpa, &fs,
+        \\{ "format": 1, "lang": "en", "cards": { "c.cards.json": { "a": { "steps.1.name": "Two" } } } }
+    );
+    try fs.put("c.cards.json",
+        \\{ "format": 1, "design": "d.design.json", "cards": [
+        \\  { "id": "a", "steps": [{ "name": "1" }, { "name": "Zwei" }] }
+        \\] }
+    );
+    var diags = diag.List.init(a);
+    const base = try project.load(a, fs.vfs(), &diags);
+    const en = try apply(a, &diags, fs.vfs(), &base, "en", .{});
+    const steps = en.sets[0].cards[0].values[2].?.list;
+    // "steps.1.name" is the second item, not also the first (whose key is "1").
+    try std.testing.expectEqualStrings("1", steps[0][0].text);
+    try std.testing.expectEqualStrings("Two", steps[1][0].text);
 }
 
 test "apply: the source language, a missing strings file, unknown languages, no languages" {

@@ -57,7 +57,7 @@ The file is plain JSON so that other tools can write it: a translation service, 
 Cards are keyed by the file their values are written in: the `*.cards.json` or `*.csv` file of the set. A set without card data has one card, `preview`, keyed by its design file. Then comes the card `id`, then the field:
 
 - A **text param** by its name: `"cocktail_name": "Bird of Paradise"`. A card that leaves the param out shows its `default`, and the string translates that default for this card.
-- A **text field of a list item** by `param.<index>.field`, the index counted from 0: `"steps.0.name": "Shake"`. Instead of the index, the item's key works too: `"steps.Rühren.name": "Stir"`. The key is the item's first text field, as written in the source language. The index wins when both are given.
+- A **text field of a list item** by `param.<index>.field`, the index counted from 0: `"steps.0.name": "Shake"`. Instead of the index, the item's key works too: `"steps.Rühren.name": "Stir"`. The key is the item's first text field, as written in the source language. The index wins when both are given, and a key made only of digits is read as an index, never as a key.
 
 Only text is translated. Numbers, colors, bools, images and enum params (and enum fields of list items) are the same in every language. To switch an enum option per language, use [`lang`](#lang-in-expressions).
 
