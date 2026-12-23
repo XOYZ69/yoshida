@@ -1,7 +1,13 @@
 // The user settings in use, shared by the whole editor, and the settings
 // window's state. Another tab's change applies here too.
 
-import { budgetFor, coresFor, memoryFor, rendererThreads } from "../budget";
+import {
+	budgetFor,
+	coresFor,
+	isWebKit,
+	memoryFor,
+	rendererThreads,
+} from "../budget";
 import type { SetInfo } from "../engine";
 import { labelOfSet } from "../sets";
 import {
@@ -95,7 +101,11 @@ export const computer = $state({ cores: navigator.hardwareConcurrency || 1 });
 
 /** The cores and the memory (MB) the settings come to here. */
 export const rendering = () => ({
-	cores: coresFor(prefs.get("cores"), computer.cores),
+	cores: coresFor(
+		prefs.get("cores"),
+		computer.cores,
+		isWebKit(navigator.userAgent),
+	),
 	memory: memoryFor(
 		prefs.get("memory"),
 		(navigator as { deviceMemory?: number }).deviceMemory,

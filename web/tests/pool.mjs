@@ -5,6 +5,7 @@
 import {
 	budgetFor,
 	coresFor,
+	isWebKit,
 	likelyFiles,
 	memoryFor,
 	rendererThreads,
@@ -24,6 +25,20 @@ const MB = 2 ** 20;
 
 eq("Auto leaves a core", coresFor(0, 4), 3);
 eq("Auto stops at 8", coresFor(0, 32), 8);
+eq(
+	"Auto stops at 4 in WebKit, a choice does not",
+	[coresFor(0, 16, true), coresFor(0, 3, true), coresFor(8, 16, true)],
+	[4, 2, 8],
+);
+eq(
+	"WebKit by its user agent",
+	[
+		"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+		"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
+		"Mozilla/5.0 (X11; Linux x86_64; rv:142.0) Gecko/20100101 Firefox/142.0",
+	].map(isWebKit),
+	[true, false, false],
+);
 eq("one core is one", [coresFor(0, 1), coresFor(0, 2)], [1, 1]);
 eq("a choice", coresFor(6, 16), 6);
 eq("at most what there is", coresFor(12, 8), 8);

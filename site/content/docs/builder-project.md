@@ -52,7 +52,7 @@ The **Project** tab has the same fields as this section. The **User** tab is you
 | **Review** | [Your name](@/docs/qa-review.md#your-name) |
 | **Panels and windows** | **Reset layout** |
 | **Draft translations** | The service for [draft translations](@/docs/translation.md#drafts-from-a-service): whether Translate offers them (off by default), its address, the model and an API key |
-| **Performance** | **Cores**: how many cards are drawn at a time (Review, Translate, the card browser, card checks and exports). **Auto** is one fewer than the computer reports, at most 8; with 1 they take turns with the preview. **Memory**: **Auto** (1 to 2 GB), 512 MB, 1, 2, 4 or 8 GB, a target and not a hard limit for the cards drawn at a time and the pictures kept; large cards then draw fewer at a time. In the [desktop app](@/docs/desktop-app.md) both also limit the threads of exports |
+| **Performance** | **Cores**: how many cards are drawn at a time (Review, Translate, the card browser, card checks and exports). **Auto** is one fewer than the computer reports, at most 8 (4 in Safari and in the desktop app on Linux and macOS, where more are often slower); with 1 they take turns with the preview. **Memory**: **Auto** (1 to 2 GB), 512 MB, 1, 2, 4 or 8 GB, a target and not a hard limit for the cards drawn at a time and the pictures kept; large cards then draw fewer at a time. In the [desktop app](@/docs/desktop-app.md) both also limit the threads of exports |
 | **Privacy** | **Privacy and usage statistics…** |
 
 Each change is one undo step and keys the editor does not know stay as written. A `yoshida.json` that cannot be read as a JSON object, or that a rewrite would change, is shown read-only with **Open in JSON**.

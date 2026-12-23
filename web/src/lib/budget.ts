@@ -9,15 +9,24 @@ export const MEMORY_CHOICES = [0, 512, 1024, 2048, 4096, 8192] as const;
 
 /** Auto leaves the page a core and stops where more workers gain little. */
 const AUTO_CORES = 8;
+/**
+ * In WebKit (Safari, the desktop app on Linux and macOS) Auto stops earlier:
+ * with about 8 engines in one page a worker often falls back to slow code,
+ * and one card then takes ten times as long as the rest together.
+ */
+const AUTO_CORES_WEBKIT = 4;
+/** Whether this is WebKit; Chromium names it in its user agent too. */
+export const isWebKit = (userAgent: string) =>
+	/AppleWebKit\//.test(userAgent) && !/Chrome\//.test(userAgent);
 /** The least a render worker takes: the engine, the designs and the fonts. */
 const WORKER_MB = 64;
 
 /** The cores to render on: the choice, at most what the computer has; 0 is Auto. */
-export function coresFor(choice: number, available: number) {
+export function coresFor(choice: number, available: number, webkit = false) {
 	const n = Math.max(1, Math.floor(available) || 1);
 	return choice > 0
 		? Math.min(choice, n)
-		: Math.max(1, Math.min(AUTO_CORES, n - 1));
+		: Math.max(1, Math.min(webkit ? AUTO_CORES_WEBKIT : AUTO_CORES, n - 1));
 }
 
 /**
