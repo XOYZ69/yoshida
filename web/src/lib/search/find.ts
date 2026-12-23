@@ -219,7 +219,10 @@ export function matchesIn(
 	re.lastIndex = 0;
 	for (let m = re.exec(text); m; m = re.exec(text)) {
 		if (m[0] === "") {
-			re.lastIndex++;
+			// Past the whole character: in u mode a step into the middle of a
+			// surrogate pair goes back to its start, and the same empty match.
+			const c = text.codePointAt(re.lastIndex) ?? 0;
+			re.lastIndex += re.unicode && c > 0xffff ? 2 : 1;
 			continue;
 		}
 		starts ??= lineStarts(text);

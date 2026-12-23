@@ -7,6 +7,8 @@
 // and where a match leads (card, layer and field, params, line).
 //
 //   node --experimental-strip-types tests/search.mjs
+
+import { spawnSync } from "node:child_process";
 import {
 	checkChange,
 	coreJsonError,
@@ -349,20 +351,33 @@ ok("compile: bad regex", "error" in compile(q({ text: "(", regex: true })));
 	eq("strings: readable", fileProblem("lang/en.strings.json", strings), null);
 	eq(
 		"strings: a text changes",
-		checkChange("lang/en.strings.json", strings, strings.replace("Apple", "Pear")),
+		checkChange(
+			"lang/en.strings.json",
+			strings,
+			strings.replace("Apple", "Pear"),
+		),
 		{ ok: true },
 	);
 	ok(
 		"strings: refused when lang no longer names the file",
-		!checkChange("lang/en.strings.json", strings, strings.replace('"en"', '"de"')).ok,
+		!checkChange(
+			"lang/en.strings.json",
+			strings,
+			strings.replace('"en"', '"de"'),
+		).ok,
 	);
 	ok(
 		"strings: refused when a field is renamed",
-		!checkChange("lang/en.strings.json", strings, strings.replace('"designs"', '"design"')).ok,
+		!checkChange(
+			"lang/en.strings.json",
+			strings,
+			strings.replace('"designs"', '"design"'),
+		).ok,
 	);
 	ok(
 		"strings: refused when a text is no text",
-		!checkChange("lang/en.strings.json", strings, strings.replace('"Hi"', "1")).ok,
+		!checkChange("lang/en.strings.json", strings, strings.replace('"Hi"', "1"))
+			.ok,
 	);
 	eq(
 		"strings: another file named like one is plain JSON",
@@ -440,5 +455,31 @@ ok("compile: bad regex", "error" in compile(q({ text: "(", regex: true })));
 	eq("spot: other file", spotAt("yoshida.json", "{}", 0, 1, 1).kind, "line");
 }
 
+// ------------------------------------------------------------ review fixes
+{
+	// An empty match before a character outside the BMP (an emoji is two
+	// UTF-16 units) must step past the whole character, not into it: in u
+	// mode the search would go back to the same place for ever. Run in a
+	// child so a hang fails the test instead of the run.
+	const code = `
+		import { compile, matchesIn, searchFiles } from "./src/lib/search/find.ts";
+		const q = (o) => ({ text: "", replace: "", regex: true, caseSensitive: false, wholeWord: false, kinds: [], ...o });
+		const a = matchesIn("😀x\\n😀", compile(q({ text: "^" })).re, q({ text: "^" }));
+		const b = matchesIn("😀x😀x", compile(q({ text: "x*" })).re, q({ text: "x*" })).map((m) => m.start);
+		const c = searchFiles(new Map([["a.md", new TextEncoder().encode("😀 😀")]]), q({ text: "(?:)" })).total;
+		console.log(JSON.stringify([a.length, b, c]));
+	`;
+	const r = spawnSync(
+		process.execPath,
+		["--experimental-strip-types", "--input-type=module", "-e", code],
+		{ timeout: 5000, encoding: "utf8" },
+	);
+	eq(
+		"empty match before an emoji: no endless loop",
+		r.error?.code ??
+			(r.stdout.trim().split("\n").at(-1) || r.stderr.slice(0, 300)),
+		JSON.stringify([0, [2, 5], 0]),
+	);
+}
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 process.exit(failed ? 1 : 0);
