@@ -386,6 +386,8 @@ export function projectTodo(input: TodoInput): ProjectTodo {
 	}
 
 	const designs = new Map<string, DesignTodo>();
+	// Missing files by path, so a file several sets name counts once.
+	const missingOf = new Map<string, Set<string>>();
 	for (const s of sets) {
 		let dt = designs.get(s.design);
 		if (!dt) {
@@ -408,6 +410,7 @@ export function projectTodo(input: TodoInput): ProjectTodo {
 				emptyCount: 0,
 			};
 			designs.set(s.design, dt);
+			missingOf.set(s.design, new Set(missing.map((m) => m.path)));
 		}
 		const check = checks.get(s.name) ?? null;
 		let problems = ofSet.get(s.name) ?? [];
@@ -442,7 +445,9 @@ export function projectTodo(input: TodoInput): ProjectTodo {
 		addCounts(dt.counts, st.counts);
 		addQa(dt.qa, st.qa);
 		dt.cards += st.cards;
-		dt.missingCount += st.missing.length;
+		const seen = missingOf.get(s.design)!;
+		for (const m of st.missing) seen.add(m.path);
+		dt.missingCount = seen.size;
 		dt.emptyCount += st.empty.reduce((a, e) => a + e.cards, 0);
 	}
 
@@ -458,11 +463,13 @@ export function projectTodo(input: TodoInput): ProjectTodo {
 		missingCount: 0,
 		emptyCount: 0,
 	};
+	const allMissing = new Set<string>();
 	for (const d of out.designs) {
 		addCounts(out.counts, d.counts);
 		addQa(out.qa, d.qa);
 		out.cards += d.cards;
-		out.missingCount += d.missingCount;
+		for (const p of missingOf.get(d.design) ?? []) allMissing.add(p);
+		out.missingCount = allMissing.size;
 		out.emptyCount += d.emptyCount;
 	}
 	return out;

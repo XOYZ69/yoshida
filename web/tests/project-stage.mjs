@@ -557,6 +557,29 @@ eq(
 	["x.component.json"],
 );
 
+// A file several sets name is one missing file.
+const twoSets = ["p", "q"].map((name) => ({
+	...sets[0],
+	name,
+	cards_file: `cards/${name}.cards.json`,
+	params: [P("art", "image", { default: "" })],
+	cards: [{ id: "1", values: { art: "art/gone.png" } }],
+}));
+const shared = projectTodo({
+	sets: twoSets,
+	diagnostics: [],
+	checks: new Map(),
+	statuses: (s) => s.cards.map(() => "unreviewed"),
+	has: () => false,
+	paths: () => [],
+	read: () => undefined,
+});
+eq(
+	"a missing file named by two sets counts once",
+	[shared.designs[0].missingCount, shared.missingCount],
+	[1, 1],
+);
+
 // 100 sets of 20 cards with 40 params stay quick.
 const big = Array.from({ length: 100 }, (_, si) => ({
 	...sets[0],
