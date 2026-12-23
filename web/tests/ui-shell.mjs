@@ -156,8 +156,8 @@ for (const [key, name] of [
 	await shot(name);
 }
 
-await p.click("[data-testid=stage-review] button:has-text('Back to Design')");
-ok("Back to Design", (await stage()) === "design");
+await p.click("[data-testid=stage-tabs] [data-stage=design]");
+ok("back to Design", (await stage()) === "design");
 
 // Back and forward step through the stages.
 await p.goBack();

@@ -1,0 +1,715 @@
+// The Review stage: every card of every set as a thumbnail with its status,
+// the status, set and problem filters, keyboard review (approve, needs
+// changes, comment, next), the large view, export from there, and the
+// before/after of a card changed since its approval (with a picture kept at
+// approval in this browser, and the honest message when there is none).
+// Then 100 sets with 2,000 cards: thumbnails only for the cards in view and
+// a bounded number kept. Screenshots at 1280x720 go to SHOTS (default
+// ../design-mockups/shell).
+//
+//   node tests/ui-review-stage.mjs [http://localhost:4173/]
+import { mkdirSync } from "node:fs";
+import { zipSync } from "fflate";
+import { chromium } from "playwright";
+
+const base =
+	process.argv[2] ?? process.env.BASE_URL ?? "http://localhost:4173/";
+const shots = process.env.SHOTS ?? "../design-mockups/shell";
+mkdirSync(shots, { recursive: true });
+
+const b = await chromium.launch();
+const ctx = await b.newContext({ viewport: { width: 1280, height: 720 } });
+await ctx.addInitScript(() => {
+	if (!localStorage.getItem("yoshida.telemetry"))
+		localStorage.setItem(
+			"yoshida.telemetry",
+			JSON.stringify({ level: "off", notice: 1 }),
+		);
+	localStorage.removeItem("yoshida.review-stage");
+});
+await ctx.route("**/api/capabilities", (r) =>
+	r.fulfill({ status: 404, body: "" }),
+);
+const p = await ctx.newPage();
+const errors = [];
+let failed = 0;
+p.on("pageerror", (e) => errors.push(e.message));
+const ok = (name, cond, extra = "") => {
+	if (!cond) failed++;
+	console.log(`${cond ? "PASS" : "FAIL"} ${name} ${extra}`);
+};
+const rendered = () =>
+	p.waitForFunction(
+		() =>
+			/rendered in/.test(document.querySelector(".status")?.textContent ?? ""),
+		null,
+		{ timeout: 30000 },
+	);
+const hash = () => p.evaluate(() => decodeURIComponent(location.hash));
+const shot = (name) => p.screenshot({ path: `${shots}/${name}.png` });
+const until = (fn, arg, timeout = 8000) =>
+	p.waitForFunction(fn, arg, { timeout }).then(
+		() => true,
+		() => false,
+	);
+/** Polls an async check until it holds (or the time is up). */
+const eventually = async (fn, timeout = 8000) => {
+	const t0 = Date.now();
+	while (Date.now() - t0 < timeout) {
+		if (await fn()) return true;
+		await p.waitForTimeout(150);
+	}
+	return false;
+};
+const blur = () => p.evaluate(() => document.activeElement?.blur());
+
+/** A file as saved in this browser. */
+const stored = (path) =>
+	p.evaluate(async (path) => {
+		const db = await new Promise((res, rej) => {
+			const r = indexedDB.open("yoshida");
+			r.onsuccess = () => res(r.result);
+			r.onerror = () => rej(r.error);
+		});
+		const tx = db.transaction(["meta", "files"], "readonly");
+		const get = (req) =>
+			new Promise((r) => (req.onsuccess = () => r(req.result)));
+		const metas = await get(tx.objectStore("meta").getAll());
+		if (!metas.length) return null;
+		metas.sort((a, b) => b.updated - a.updated);
+		const files = await get(tx.objectStore("files").get(metas[0].id));
+		const d = files?.get(path);
+		db.close();
+		return d ? new TextDecoder().decode(d) : null;
+	}, path);
+/** How many approval pictures this browser keeps. */
+const pictures = () =>
+	p.evaluate(async () => {
+		const db = await new Promise((res, rej) => {
+			const r = indexedDB.open("yoshida-approved");
+			r.onsuccess = () => res(r.result);
+			r.onerror = () => rej(r.error);
+		});
+		if (!db.objectStoreNames.contains("pictures")) return 0;
+		const n = await new Promise((r) => {
+			const q = db.transaction("pictures").objectStore("pictures").count();
+			q.onsuccess = () => r(q.result);
+		});
+		db.close();
+		return n;
+	});
+
+const enc = (o) =>
+	o instanceof Uint8Array
+		? o
+		: new TextEncoder().encode(
+				typeof o === "string" ? o : JSON.stringify(o, null, 2),
+			);
+async function openZip(name, files) {
+	await p.click(".project-btn");
+	const chooser = p.waitForEvent("filechooser");
+	await p
+		.locator('.menu [role=menuitem]:has-text("Open project file")')
+		.click();
+	const zip = {};
+	for (const [k, v] of Object.entries(files)) zip[`${name}/${k}`] = enc(v);
+	await (await chooser).setFiles({
+		name: `${name}.yoshida`,
+		mimeType: "application/zip",
+		buffer: Buffer.from(zipSync(zip)),
+	});
+	await rendered();
+	await p.waitForTimeout(400);
+}
+
+const thumb = (set, id) =>
+	p.locator(`[data-testid=review-thumb][data-set="${set}"][data-id="${id}"]`);
+const thumbs = () => p.locator("[data-testid=review-thumb]");
+const statusOf = (set, id) => thumb(set, id).getAttribute("data-status");
+const count = async (id) =>
+	Number(
+		(
+			await p.locator(`[data-testid=review-status-${id}] .num`).innerText()
+		).replace(/,/g, "") || 0,
+	);
+const current = () => p.locator("[data-testid=review-current]").innerText();
+
+// ------------------------------------------------------------ a small project
+
+await p.goto(base);
+await rendered();
+
+const hero = {
+	format: 1,
+	name: "Hero",
+	canvas: { width: 300, height: 420, background: "#FFFFFF" },
+	params: {
+		name: { type: "text", default: "" },
+		color: { type: "color", default: "#3366CC" },
+		art: { type: "image", default: "" },
+	},
+	layers: [
+		{
+			id: "band",
+			type: "rect",
+			box: { x: 0, y: 0, w: 300, h: 120 },
+			fill: "color",
+		},
+		{
+			id: "title",
+			type: "text",
+			text: "{name}",
+			at: { x: 20, y: 200 },
+			size: 30,
+		},
+		{
+			id: "pic",
+			type: "image",
+			src: "{art}",
+			box: { x: 20, y: 260, w: 100, h: 100 },
+			visible: "art != ''",
+		},
+	],
+};
+const svg =
+	'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#c33"/></svg>';
+const small = {
+	"yoshida.json": {
+		format: 1,
+		name: "Review test",
+		sets: [
+			{
+				name: "heroes",
+				design: "designs/hero.design.json",
+				cards: "cards/heroes.cards.json",
+			},
+			{
+				name: "villains",
+				design: "designs/hero.design.json",
+				cards: "cards/villains.cards.json",
+			},
+		],
+	},
+	"designs/hero.design.json": hero,
+	"art/1.svg": svg,
+	"cards/heroes.cards.json": {
+		format: 1,
+		design: "designs/hero.design.json",
+		cards: [
+			{ id: "h1", name: "Ann", art: "art/1.svg" },
+			{ id: "h2", name: "Bo" },
+			{ id: "h3", name: "Cy", art: "art/missing.svg" },
+		],
+	},
+	"cards/villains.cards.json": {
+		format: 1,
+		design: "designs/hero.design.json",
+		cards: [
+			{ id: "v1", name: "Dax", color: "#AA2222" },
+			{ id: "v2", name: "Eve", color: "#22AA22" },
+		],
+	},
+	// An approval made elsewhere: this browser has no picture of it.
+	"qa.json": {
+		format: 2,
+		cards: {
+			"cards/villains.cards.json": {
+				v1: { status: "approved", hash: "00000000000000", by: "kai" },
+			},
+		},
+	},
+};
+await openZip("review-test", small);
+await p.keyboard.press("5");
+await p.locator("[data-testid=stage-review]").waitFor();
+ok(
+	"key 5 opens the Review stage",
+	await p.locator("[data-testid=stage-review]").isVisible(),
+);
+ok(
+	"every card is a thumbnail",
+	(await thumbs().count()) === 5,
+	`${await thumbs().count()}`,
+);
+ok(
+	"thumbnails are drawn",
+	await until(
+		() =>
+			document.querySelectorAll(
+				"[data-testid=review-thumb][data-rendered=true]",
+			).length === 5,
+		null,
+		15000,
+	),
+	`${await p.locator("[data-testid=review-thumb][data-rendered=true]").count()}`,
+);
+ok(
+	"a heading per set when all sets are shown",
+	(await p.locator("[data-testid=review-grid-head]").count()) === 2,
+);
+ok(
+	"status counts",
+	(await count("all")) === 5 &&
+		(await count("unreviewed")) === 4 &&
+		(await count("stale")) === 1 &&
+		(await count("review")) === 5,
+	`${await count("all")} ${await count("unreviewed")} ${await count("stale")}`,
+);
+ok(
+	"an approval of other content is stale",
+	(await statusOf("villains", "v1")) === "stale",
+);
+await shot("review");
+
+// Picking a card makes it the place.
+await thumb("heroes", "h2").click();
+ok("clicking a thumbnail picks the card", (await current()) === "h2");
+ok(
+	"the address follows",
+	/^#\/review\/heroes\/h2/.test(await hash()),
+	await hash(),
+);
+await blur();
+
+// ------------------------------------------------------------ keyboard review
+
+await p.keyboard.press("a");
+ok(
+	"A approves",
+	await until(
+		() =>
+			document.querySelector('[data-testid=review-thumb][data-id="h2"]')
+				?.dataset.status === "approved",
+	),
+);
+ok(
+	"qa.json records it",
+	await eventually(
+		async () =>
+			JSON.parse((await stored("qa.json")) ?? "{}").cards?.[
+				"cards/heroes.cards.json"
+			]?.h2?.status === "approved",
+	),
+);
+ok(
+	"a picture of the approved card is kept in this browser",
+	(await until(
+		() =>
+			!/keeping/.test(
+				document.querySelector("[data-testid=review-summary]")?.textContent ??
+					"",
+			),
+		null,
+		10000,
+	)) && (await pictures()) >= 1,
+	`${await pictures()}`,
+);
+await p.keyboard.press("j");
+ok("J goes to the next card", (await current()) === "h3");
+await p.keyboard.press("k");
+await p.keyboard.press("k");
+ok("K goes back", (await current()) === "h1");
+await p.keyboard.press("n");
+ok(
+	"N marks needs changes",
+	await until(
+		() =>
+			document.querySelector('[data-testid=review-thumb][data-id="h1"]')
+				?.dataset.status === "needs-changes",
+	),
+);
+await p.keyboard.press("c");
+ok(
+	"C focuses the comment field",
+	await p.evaluate(() =>
+		document.activeElement?.classList.contains("composer"),
+	),
+);
+await p.keyboard.type("Title too small");
+await p.keyboard.press("Enter");
+ok(
+	"the comment is saved",
+	await until(
+		() =>
+			!!document.querySelector(
+				'[data-testid=review-thumb][data-id="h1"] .chip.open',
+			),
+	),
+);
+await blur();
+await p.keyboard.press("x");
+ok(
+	"X clears the mark, the open comment still asks for changes",
+	(await statusOf("heroes", "h1")) === "needs-changes",
+);
+
+// The status filter and stepping through what it keeps.
+await p.click("[data-testid=review-status-unreviewed]");
+ok(
+	"filter by status",
+	(await thumbs().count()) === 2,
+	`${await thumbs().count()}`,
+);
+await p.click("[data-testid=review-status-review]");
+ok(
+	"still to review",
+	(await thumbs().count()) === 4,
+	`${await thumbs().count()}`,
+);
+await thumb("heroes", "h3").click();
+await blur();
+await p.keyboard.press("u");
+ok(
+	"U goes to the next card still to review",
+	(await current()) === "v1",
+	await current(),
+);
+await p.click("[data-testid=review-status-all]");
+
+// Next after a mark.
+await p.click("[data-testid=review-advance]");
+await thumb("heroes", "h3").click();
+await blur();
+await p.keyboard.press("a");
+ok(
+	"A with next after a mark approves and moves on",
+	(await until(
+		() =>
+			document.querySelector("[data-testid=review-current]")?.textContent ===
+			"v1",
+	)) && (await statusOf("heroes", "h3")) === "approved",
+	await current(),
+);
+await p.click("[data-testid=review-advance]");
+await until(
+	() =>
+		!/keeping/.test(
+			document.querySelector("[data-testid=review-summary]")?.textContent ?? "",
+		),
+	null,
+	10000,
+);
+
+// The set filter.
+await p.click('[data-testid=review-set][data-set="villains"]');
+ok(
+	"filter by set",
+	(await thumbs().count()) === 2 &&
+		(await p.locator("[data-testid=review-grid-head]").count()) === 0,
+);
+await p.click("[data-testid=review-set-all]");
+
+// The large view.
+await thumb("heroes", "h2").click();
+await blur();
+await p.keyboard.press("Enter");
+ok(
+	"Enter shows the card large",
+	await p.locator("[data-testid=review-large] canvas").isVisible(),
+);
+await p.keyboard.press("Escape");
+ok(
+	"Esc goes back to the grid",
+	await p.locator("[data-testid=review-grid]").isVisible(),
+);
+
+// ------------------------------------------------------------ problems
+
+await p.click("[data-testid=review-check]");
+// A missing image is a warning in the editor (an error in `yoshida render`).
+ok(
+	"checking the cards finds the card with a missing image",
+	await until(
+		() =>
+			Number(
+				document.querySelector("[data-testid=review-problems-warnings] .num")
+					?.textContent,
+			) >= 1,
+		null,
+		15000,
+	),
+);
+await p.click("[data-testid=review-problems-warnings]");
+const withProblems = await thumbs().evaluateAll((els) =>
+	els.map((e) => e.dataset.id),
+);
+ok("filter by problems", withProblems.join() === "h3", withProblems.join());
+await p.click("[data-testid=review-problems-all]");
+
+// ------------------------------------------------------------ before and after
+
+// h2 was approved here; change it in Data, then look again.
+await p.keyboard.press("Alt+3");
+await p.locator("[data-testid=data-grid]").waitFor();
+const col = await p.evaluate(() =>
+	[
+		...document.querySelectorAll("[data-testid=data-grid] [role=columnheader]"),
+	].findIndex(
+		(h) => h.querySelector("[data-testid]")?.dataset.testid === "sort-color",
+	),
+);
+await p
+	.locator(`[data-testid=data-grid] [data-r="1"][data-c="${col}"]`)
+	.click();
+await p.keyboard.type("#FF9900");
+await p.locator("[data-testid=cell-editor]").waitFor();
+await p.keyboard.press("Enter");
+await p.waitForTimeout(400);
+await p.keyboard.press("Alt+5");
+await p.locator("[data-testid=stage-review]").waitFor();
+ok(
+	"an edited approved card shows as changed",
+	await until(
+		() =>
+			document.querySelector('[data-testid=review-thumb][data-id="h2"]')
+				?.dataset.status === "stale",
+	),
+	await statusOf("heroes", "h2"),
+);
+ok(
+	"its thumbnail is drawn again",
+	await until(
+		() =>
+			document.querySelector('[data-testid=review-thumb][data-id="h2"]')
+				?.dataset.rendered === "true",
+		null,
+		10000,
+	),
+);
+await thumb("heroes", "h2").click();
+ok(
+	"the card says why",
+	/changed/i.test(await p.locator("[data-testid=review-why]").innerText()),
+);
+await p.click("[data-testid=review-show-diff]");
+ok(
+	"the diff compares with the kept picture",
+	await until(
+		() =>
+			document.querySelector("[data-testid=review-diff]")?.dataset.state ===
+			"ready",
+		null,
+		15000,
+	),
+	await p.locator("[data-testid=review-diff]").getAttribute("data-state"),
+);
+ok(
+	"side by side",
+	(await p.locator("[data-testid=review-diff-before]").isVisible()) &&
+		(await p.locator("[data-testid=review-diff-after]").isVisible()),
+);
+const summary = await p
+	.locator("[data-testid=review-diff-summary]")
+	.innerText();
+ok("it counts the changed pixels", /pixels changed/.test(summary), summary);
+const whyText = await p.locator("[data-testid=review-diff-why]").innerText();
+ok(
+	"it names the changed value",
+	/color/.test(whyText) && /#FF9900/i.test(whyText),
+	whyText,
+);
+await shot("review-diff");
+await p.click("[data-testid=review-diff-swipe]");
+await p.locator("[data-testid=review-swipe]").fill("0.3");
+ok("swipe", await p.locator("[data-testid=review-swipe]").isVisible());
+await shot("review-swipe");
+await p.click("[data-testid=review-diff-pixels]");
+ok(
+	"changed pixels",
+	await p.locator("[data-testid=review-diff-mask]").isVisible(),
+);
+await shot("review-pixels");
+
+// An approval made elsewhere has no picture: the diff says so.
+await blur();
+await p.keyboard.press("g");
+await thumb("villains", "v1").click();
+await blur();
+await p.keyboard.press("d");
+ok(
+	"no picture of an approval made elsewhere",
+	(await until(
+		() =>
+			document.querySelector("[data-testid=review-diff]")?.dataset.state ===
+			"none",
+	)) &&
+		/No picture of the approved card in this browser/.test(
+			await p.locator("[data-testid=review-diff-none]").innerText(),
+		),
+);
+ok(
+	"nothing approved in bulk: v1 is still changed since approval",
+	(await p.evaluate(
+		() => document.querySelector("[data-testid=review-current]")?.textContent,
+	)) === "v1",
+);
+await p.keyboard.press("Escape");
+ok(
+	"and the stale approval is kept",
+	(await statusOf("villains", "v1")) === "stale",
+);
+
+// ------------------------------------------------------------ export
+
+await p.click("[data-testid=review-export-more]");
+const dialog = '[role=dialog][aria-labelledby="export-title"]';
+ok(
+	"Export… opens the export dialog",
+	await until((d) => !!document.querySelector(d), dialog),
+);
+await p.keyboard.press("Escape");
+await until((d) => !document.querySelector(d), dialog);
+ok(
+	"the export note counts approvals",
+	/approved/.test(
+		await p.locator("[data-testid=review-export-note]").innerText(),
+	),
+);
+
+// ------------------------------------------------------------ dark theme
+
+await p.emulateMedia({ colorScheme: "dark" });
+await p.keyboard.press("g");
+await p.waitForTimeout(400);
+await shot("review-dark");
+await p.emulateMedia({ colorScheme: "light" });
+
+// ------------------------------------------------------------ 100 sets with 2,000 cards
+
+const big = { "yoshida.json": { format: 1, name: "Big", sets: [] } };
+for (let d = 0; d < 25; d++)
+	big[`designs/d${d}.design.json`] = {
+		format: 1,
+		name: `Design ${d}`,
+		canvas: { width: 100, height: 140, background: "#FFFFFF" },
+		params: {
+			p1: { type: "text", default: "" },
+			c: { type: "color", default: "#88AACC" },
+		},
+		layers: [
+			{
+				id: "b",
+				type: "rect",
+				box: { x: 0, y: 0, w: 100, h: 40 },
+				fill: "c",
+			},
+			{ id: "t", type: "text", text: "{p1}", at: { x: 5, y: 70 } },
+		],
+	};
+for (let s = 0; s < 100; s++) {
+	const cards = [];
+	for (let c = 0; c < 20; c++)
+		cards.push({ id: `c${s}-${c}`, p1: `card ${s}.${c}` });
+	big[`cards/s${s}.cards.json`] = {
+		format: 1,
+		design: `designs/d${s % 25}.design.json`,
+		cards,
+	};
+	big["yoshida.json"].sets.push({
+		name: `s${s}`,
+		design: `designs/d${s % 25}.design.json`,
+		cards: `cards/s${s}.cards.json`,
+	});
+}
+await openZip("big-review", big);
+let t0 = Date.now();
+await p.keyboard.press("5");
+await p.locator("[data-testid=review-thumb]").first().waitFor();
+const openMs = Date.now() - t0;
+ok(
+	"100 sets and 2,000 cards: the stage opens quickly",
+	openMs < 2000,
+	`${openMs} ms`,
+);
+ok(
+	"the counts cover every card",
+	(await count("all")) === 2000,
+	`${await count("all")}`,
+);
+const inDom = await thumbs().count();
+ok(
+	"only the cards in view are on the page",
+	inDom > 0 && inDom < 120,
+	`${inDom}`,
+);
+ok(
+	"the cards in view are drawn",
+	await until(
+		() => {
+			const els = [...document.querySelectorAll("[data-testid=review-thumb]")];
+			const g = document
+				.querySelector("[data-testid=review-grid]")
+				.getBoundingClientRect();
+			const seen = els.filter((e) => {
+				const r = e.getBoundingClientRect();
+				return r.top >= g.top && r.bottom <= g.bottom;
+			});
+			return (
+				seen.length > 0 && seen.every((e) => e.dataset.rendered === "true")
+			);
+		},
+		null,
+		20000,
+	),
+);
+await shot("review-big");
+// Scroll through everything fast: only what stays in view is drawn, and
+// the kept thumbnails stay bounded.
+const grid = p.locator("[data-testid=review-grid]");
+t0 = Date.now();
+for (let i = 0; i < 40; i++) {
+	await grid.evaluate((el, i) => {
+		el.scrollTop = (el.scrollHeight * i) / 40;
+	}, i);
+	await p.waitForTimeout(25);
+}
+const scrollMs = Date.now() - t0;
+ok("scrolling 2,000 cards stays smooth", scrollMs < 4000, `${scrollMs} ms`);
+await grid.evaluate((el) => {
+	el.scrollTop = el.scrollHeight;
+});
+ok(
+	"the last set's cards are drawn after scrolling to the end",
+	await until(
+		() =>
+			[
+				...document.querySelectorAll(
+					'[data-testid=review-thumb][data-set="s99"]',
+				),
+			].some((e) => e.dataset.rendered === "true"),
+		null,
+		20000,
+	),
+);
+const kept = Number(await grid.getAttribute("data-kept"));
+ok(
+	"cards scrolled past quickly were not all drawn",
+	kept < 400,
+	`${kept} kept`,
+);
+t0 = Date.now();
+await p.click("[data-testid=review-set-filter]");
+await p.keyboard.type("s42");
+await p.click('[data-testid=review-set][data-set="s42"]');
+await thumb("s42", "c42-0").waitFor();
+ok(
+	"filtering to one set of 100",
+	Date.now() - t0 < 1500,
+	`${Date.now() - t0} ms`,
+);
+await p.click("[data-testid=review-status-unreviewed]");
+await blur();
+t0 = Date.now();
+for (let i = 0; i < 10; i++) await p.keyboard.press("j");
+ok(
+	"stepping through cards with J",
+	Date.now() - t0 < 3000 && (await current()) === "c42-10",
+	`${Date.now() - t0} ms ${await current()}`,
+);
+
+ok("no page errors", errors.length === 0, errors.join(" | "));
+await b.close();
+if (failed) {
+	console.log(`${failed} failed`);
+	process.exit(1);
+}
