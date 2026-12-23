@@ -456,6 +456,49 @@ ok(
 	await p.locator("[data-testid=lang-review]").innerText(),
 );
 
+// ------------------------------------------------------------ the fit of the card shown
+
+await openZip(
+	"edge-fit",
+	make(
+		[
+			{ id: "a", title: "Apfel" },
+			{ id: "b", title: "Birne" },
+		],
+		enStrings({ a: { title: "Apple apple apple apple apple apple" }, b: { title: "Pear" } }),
+	),
+);
+await p.keyboard.press("4");
+await eventually(async () => (await rows().count()) > 0);
+await row("a", "title").click();
+const fitText = () => p.locator("[data-testid=details-fit]").innerText();
+ok(
+	"the fit of the card: its text shrank",
+	await eventually(async () => /t: \d+ → \d+ px/.test(await fitText()), 15000),
+	await fitText(),
+);
+const seenFits = await p.evaluate(async () => {
+	const out = [];
+	const el = () => document.querySelector("[data-testid=details-fit]");
+	const rowB = [...document.querySelectorAll("[data-testid=strings-row]")].find(
+		(r) => r.querySelector(".where")?.textContent === "b",
+	);
+	rowB.click();
+	const t0 = performance.now();
+	while (performance.now() - t0 < 3000) {
+		await new Promise((r) => requestAnimationFrame(r));
+		out.push(el()?.textContent ?? "");
+		if (/fits as in/.test(out[out.length - 1])) break;
+	}
+	return out;
+});
+ok(
+	"another card never shows the fit of the one before",
+	seenFits.every((t) => !/t: \d+ → \d+ px/.test(t)) &&
+		/fits as in/.test(seenFits[seenFits.length - 1]),
+	JSON.stringify(seenFits.slice(0, 3)),
+);
+
 // ------------------------------------------------------------ list items written by their key
 
 await openZip(

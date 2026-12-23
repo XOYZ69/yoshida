@@ -147,10 +147,14 @@ const target = $derived.by(() => {
 });
 const targetCard = $derived(target ? project.sets.find((s) => s.name === target.set)?.cards[target.card] : undefined);
 
-let fit = $state.raw<Fit | null>(null);
-function onfit(f: Fit, files: typeof project.files) {
-	fit = f;
-	if (target && targetCard) ui.keepCard(lang, target.set, targetCard.id, files, f.problems);
+/** The card the preview draws, as TranslatePreview keys its renders. */
+const targetKey = $derived(target ? [target.set, target.card, lang, targetCard?.id ?? ""].join("\u0000") : "");
+let fitOf = $state.raw<{ key: string; fit: Fit } | null>(null);
+/** What the language does to the card shown; null until it is rendered (never the card before's). */
+const fit = $derived(fitOf && fitOf.key === targetKey ? fitOf.fit : null);
+function onfit(f: Fit, files: typeof project.files, key: string) {
+	fitOf = { key, fit: f };
+	if (key === targetKey && target && targetCard) ui.keepCard(lang, target.set, targetCard.id, files, f.problems);
 }
 
 // ------------------------------------------------------------ writing
