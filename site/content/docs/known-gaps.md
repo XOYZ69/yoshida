@@ -74,8 +74,8 @@ These are candidates for a later 1.x or 2 format. See [Limits and Versioning](@/
 - **WebP** from the export dialog uses the browser's encoder: a browser that cannot write WebP gets it only through a yoshida server or the CLI. The dialog checks and says so. (The desktop app on Linux can, with WebKitGTK 2.54.)
 - **Import** fills a set that has a card file only, does not remember column mappings, and does not import rows as items of a card's list.
 - The **watch strip** shows cards, but there is no "fit across the watched cards", and no check of a whole set in the background while you design.
-- **Translation** in the editor: there are no pins and no before and after per language, and the Design canvas always shows the source language.
-- **Review:** pins are placed in Design only, there is no sheet view and the grid does not mark what changed in the thumbnails; the before/after needs an approval made in this browser, and is for the source language only, as are comment pins.
+- **Translation** in the editor: the Design canvas always shows the source language.
+- **Review:** there is no sheet view and the grid does not mark what changed in the thumbnails; the before/after needs an approval made in this browser. The overview of all comments (<kbd>O</kbd> in Design) lists the source language only.
 - **Backups** of a project linked to a folder can be saved inside that folder, where they become files of the project.
 - **Search** does not look into SVG files.
 - **Snapshots** are not part of a backup file, and opening a backup makes a new project instead of restoring into the open one.

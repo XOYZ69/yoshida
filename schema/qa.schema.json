@@ -14,7 +14,7 @@
     },
     "cards": {
       "type": "object",
-      "description": "Reviews by card file path, then by card id. A card without an entry is unreviewed.",
+      "description": "Reviews by card file path (the set's name for a set without one), then by card id. A target language has its own reviews, comments and pins under the same key followed by # and the language (cards/drinks.cards.json#de); the key without one is the source language. A card without an entry is unreviewed.",
       "additionalProperties": {
         "type": "object",
         "additionalProperties": {

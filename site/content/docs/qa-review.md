@@ -33,7 +33,9 @@ The **Large** view shows the card in all languages side by side, each with **App
 <img class="only-light" src="../images/editor-review-languages-light.png" alt="The large view of the Review stage: the card in English and German side by side, each with its own review" width="1500" height="950">
 <img class="only-dark" src="../images/editor-review-languages-dark.png" alt="The large view of the Review stage: the card in English and German side by side, each with its own review" width="1500" height="950">
 
-A few things belong to the source language only: **Diff** (before and after), comment pins, and the badge in the toolbar's Card picker. The problems of **Check cards** are the source's too; the thumbnails add what drawing them in the chosen language finds. The chosen language is not kept over a reload.
+[Before and after](#before-and-after) and [comment pins](#comments-and-pins) are per language too. The **Card** picker in the Design toolbar follows the chosen language: its badges and **Needs review** filter are that language's, and it names the language beside the badge. The card drawn in Design, its review controls there and their keys stay those of the source.
+
+The problems of **Check cards** are the source's too; the thumbnails add what drawing them in the chosen language finds. The chosen language is not kept over a reload.
 
 ## Before and after
 
@@ -41,8 +43,9 @@ For a card that **changed since approval**, **Show what changed** (or <kbd>D</kb
 
 - **Side by side**, **Swipe** (drag across the card or use the slider) and **Changed pixels** (the changed pixels in magenta on a dimmed card), with the share of pixels that changed. <kbd>M</kbd> goes from one to the next.
 - The card values that changed (old and new value) and whether the design changed.
+- In a target language, also the translations that changed: the card's and those of the design's texts. The picture and the comparison are of the card in that language.
 
-`qa.json` only stores a hash, not a picture. So the editor keeps a small picture of the card (at most 480 pixels on its longest side) in this browser when you approve it here, in Review, Data or Design. An approval made elsewhere (another browser, a teammate, an older version of the editor) has no picture, and the diff says so; the status still works as before. A card marked **Needs changes** after it changed is compared with its last approved picture. The pictures stay in this browser only, are never written to the project, and are deleted with the project; a picture that no review has used for a week goes (while `qa.json` cannot be read, none goes). When the browser cannot keep the pictures (its storage is full or not available), the status bar says so once.
+`qa.json` only stores a hash, not a picture. So the editor keeps a small picture of the card (at most 480 pixels on its longest side) in this browser when you approve it here, in Review, Data, Design or Translate. Each language has its own picture. An approval made elsewhere (another browser, a teammate, an older version of the editor) has no picture, and the diff says so; the status still works as before. A card marked **Needs changes** after it changed is compared with its last approved picture. The pictures stay in this browser only, are never written to the project, and are deleted with the project; a picture that no review has used for a week goes (while `qa.json` cannot be read, none goes). When the browser cannot keep the pictures (its storage is full or not available), the status bar says so once.
 
 ## Reviewing a set in Design
 
@@ -58,7 +61,7 @@ Reviews are saved like any other edit, so they take part in undo and in saving t
 
 ## Comments and pins
 
-Each comment has a text, an optional pin, and **Resolve** / **Reopen**. Press **Pin** (or <kbd>P</kbd>) on a comment and click the card to put a numbered bubble on the spot it is about; **Move** places it again. Click a bubble to highlight its comment. The bubbles only exist in the editor: they are never part of a render or an export.
+Each comment has a text, an optional pin, and **Resolve** / **Reopen**. Press **Pin** (or <kbd>P</kbd>) on a comment and click the card to put a numbered bubble on the spot it is about; **Move** places it again. In Review the picture to click is the one in the panel on the right, or the large view, where every language has its own pins; Design has those of the source. Click a bubble to highlight its comment. The bubbles only exist in the editor: they are never part of a render or an export.
 
 Resolve a comment once it is fixed. When all comments are resolved, the card is back to its mark: approve it again if it was marked as needing changes. Pins are positions on the card, so if you move layers later a pin can point at the wrong spot; resolve or delete such a comment.
 
@@ -91,14 +94,13 @@ In the Review stage the same keys work on the current card, plus:
 | <kbd>J</kbd> / <kbd>K</kbd>, <kbd>→</kbd> / <kbd>←</kbd> | Next / previous card the filters keep |
 | <kbd>↓</kbd> / <kbd>↑</kbd> | The card a row below / above in the grid |
 | <kbd>U</kbd> | Next card still to review in the sets shown |
+| <kbd>P</kbd> | Pin the highlighted comment, or else the last open one, then click the card (<kbd>Esc</kbd> cancels) |
 | <kbd>L</kbd> / <kbd>Shift</kbd>+<kbd>L</kbd> | Next / previous language (projects with languages) |
 | <kbd>Enter</kbd> | Large view (again: back to the grid) |
 | <kbd>D</kbd> | Before and after |
 | <kbd>M</kbd> | Next way to compare (side by side, swipe, changed pixels) |
 | <kbd>G</kbd> / <kbd>Esc</kbd> | Back to the grid |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> | Undo / redo a review |
-
-Pins are placed on the card in Design, for the source language.
 
 ## Your name
 
@@ -124,7 +126,7 @@ The file is brought up to date the next time you record a review. Until then the
 
 ## Reviews per language
 
-In a project with [languages](@/docs/translation.md), a card can be reviewed in each target language on its own, in the [Review stage](#languages) or in the Translate stage (the **review** line under the picked text: **Approve**, **Needs changes**, **clear**). Such a review is kept in `qa.json` under the set's key followed by `#` and the language, `cards/drinks.cards.json#en`, so approving a card in English approves nothing in German, and the reviews of the source language stay where they always were. Its hash adds the language, the card's strings and the design strings of that language for the files the set's design uses (the design and its components), so changing a translation the card shows makes the approval **Changed since approval**, and a string of another design leaves it as it is.
+In a project with [languages](@/docs/translation.md), a card can be reviewed in each target language on its own, in the [Review stage](#languages) or in the Translate stage (the **review** line under the picked text: **Approve**, **Needs changes**, **clear**). Such a review is kept in `qa.json` under the set's key followed by `#` and the language, `cards/drinks.cards.json#en`, so approving a card in English approves nothing in German, its comments and their pins are English's alone, and the reviews of the source language stay where they always were. Its hash adds the language, the card's strings and the design strings of that language for the files the set's design uses (the design and its components), so changing a translation the card shows makes the approval **Changed since approval**, and a string of another design leaves it as it is.
 
 ## On the command line
 
