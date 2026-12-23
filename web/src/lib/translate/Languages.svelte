@@ -144,7 +144,7 @@ function setSource(raw: string) {
     {/each}
   </ul>
   <form class="add" onsubmit={(e) => { e.preventDefault(); add(); }}>
-    <input class="mono" bind:value={adding} placeholder="add: fr, pt-BR…" disabled={!!locked} aria-label="Add a language" data-testid="language-add" />
+    <input class="mono" bind:value={adding} oninput={() => (addError = "")} placeholder="add: fr, pt-BR…" disabled={!!locked} aria-label="Add a language" data-testid="language-add" />
     <button type="submit" class="ic" disabled={!!locked || !adding.trim()} title="Add the language" aria-label="Add the language"><Icon name="plus" /></button>
   </form>
   {#if addError}<p class="err" role="alert">{addError}</p>{/if}
