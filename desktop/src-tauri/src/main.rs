@@ -36,6 +36,12 @@ const SKIP_DIRS: [&str; 4] = [".git", ".yoshida", "node_modules", "out"];
 /// projects in the browser storage of its origin, which includes the port.
 const PORT: u16 = 47_810;
 
+/// The server's own defaults (1,000 cards, 200 MB) protect a shared server.
+/// Here it is the user's computer: the core's own limit of cards in a set
+/// (`set_cards` in src/core/limits.zig) counts, and a project may be 1 GB.
+const MAX_CARDS: &str = "1000000";
+const MAX_BODY_MB: &str = "1024";
+
 // ------------------------------------------------------------------ errors
 
 fn io_err(e: io::Error) -> String {
@@ -472,6 +478,10 @@ fn start_server(app: &tauri::App) -> Option<Child> {
             "--port",
             &port.to_string(),
             "--no-telemetry",
+            "--max-cards",
+            MAX_CARDS,
+            "--max-body-mb",
+            MAX_BODY_MB,
         ])
         .arg("--web")
         .arg(&web)
