@@ -1,8 +1,10 @@
 // An image layer's `source` rectangle and `flip` in the inspector: adding a
 // part of the picture writes all four sides, a side takes an expression's
-// number, "Whole picture" removes it, and flip is written as chosen.
+// number, "Whole picture" removes it, and flip is written as chosen. A new
+// rectangle is the whole picture, in the picture's own pixels.
 //
 //   node tests/ui-image-source.mjs [http://localhost:4173/]
+import { deflateSync } from "node:zlib";
 import { chromium } from "playwright";
 
 const base =
@@ -100,6 +102,62 @@ ok(
 	"and offers it again",
 	await insp("[data-testid=image-source-add]").isVisible(),
 );
+// A picture of 40 by 30 pixels: a new rectangle is all of it.
+const crcTable = Array.from({ length: 256 }, (_, n) => {
+	let c = n;
+	for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+	return c >>> 0;
+});
+const crc = (buf) => {
+	let c = 0xffffffff;
+	for (const x of buf) c = crcTable[(c ^ x) & 255] ^ (c >>> 8);
+	return (c ^ 0xffffffff) >>> 0;
+};
+const chunk = (type, data) => {
+	const len = Buffer.alloc(4);
+	len.writeUInt32BE(data.length);
+	const td = Buffer.concat([Buffer.from(type), data]);
+	const c = Buffer.alloc(4);
+	c.writeUInt32BE(crc(td));
+	return Buffer.concat([len, td, c]);
+};
+const ihdr = Buffer.alloc(13);
+ihdr.writeUInt32BE(40, 0);
+ihdr.writeUInt32BE(30, 4);
+ihdr[8] = 8;
+ihdr[9] = 2;
+const raw = Buffer.alloc(30 * (1 + 40 * 3), 0x80);
+for (let y = 0; y < 30; y++) raw[y * 121] = 0;
+const png = Buffer.concat([
+	Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+	chunk("IHDR", ihdr),
+	chunk("IDAT", deflateSync(raw)),
+	chunk("IEND", Buffer.alloc(0)),
+]);
+await insp('[aria-label="Choose or upload an image"]').first().click();
+const chooser = p.waitForEvent("filechooser");
+await p.locator('[role=option]:has-text("Upload image")').first().click();
+await (await chooser).setFiles({
+	name: "sheet.png",
+	mimeType: "image/png",
+	buffer: png,
+});
+l = await eventually(async () => {
+	const x = await layer();
+	return x && /sheet/.test(x.src) ? x : null;
+});
+ok("the uploaded picture is drawn", !!l, JSON.stringify(l));
+await insp("[data-testid=image-source-add]").click();
+l = await eventually(async () => {
+	const x = await layer();
+	return x?.source ? x : null;
+});
+ok(
+	"a new rectangle is the whole picture, in its pixels",
+	JSON.stringify(l?.source) === '{"x":0,"y":0,"w":40,"h":30}',
+	JSON.stringify(l?.source),
+);
+
 ok("flip is in the inspector", (await insp(':text("flip")').count()) > 0);
 ok("no page errors", errors.length === 0, errors.join("\n"));
 await b.close();
