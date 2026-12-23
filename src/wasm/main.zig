@@ -1092,6 +1092,8 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
             return 1;
         };
         const a = getAssets();
+        a.sizes_only = dry;
+        defer a.sizes_only = false;
         var pages: usize = 0;
         if (set.ok) {
             var pdf = try y.pdf.Writer.init(gpa);

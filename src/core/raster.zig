@@ -746,6 +746,17 @@ pub const Image = struct {
     half: ?*Image = null,
     /// When the assets last gave it out (`render.Assets.trim`).
     used: u32 = 0,
+    /// Set when the pixels were dropped (`dropPixels`): their average.
+    flat: ?Color = null,
+
+    /// Keeps only the size and the average color, for cards that are
+    /// evaluated without being drawn.
+    pub fn dropPixels(img: *Image, gpa: Allocator) void {
+        img.flat = img.average();
+        img.deinit(gpa);
+        img.px = &.{};
+        img.half = null;
+    }
 
     /// The bytes of its pixels and of the halved copies.
     pub fn bytes(img: *const Image) usize {
@@ -812,6 +823,7 @@ pub const Image = struct {
 
     /// Alpha-weighted average color.
     pub fn average(img: *const Image) Color {
+        if (img.flat) |f| return f;
         var sum: [4]f64 = .{ 0, 0, 0, 0 };
         var i: usize = 0;
         while (i < img.px.len) : (i += 4) {

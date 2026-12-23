@@ -181,6 +181,10 @@ pub const Assets = struct {
     retired: std.ArrayList(*raster.Image) = .empty,
     /// Counts the calls of `trim`; an image keeps the turn it was last used in.
     turn: u32 = 1,
+    /// While every card is only evaluated (`Options.dry`), not drawn: images
+    /// are decoded as always, so broken ones are found, but only their size
+    /// and average color are kept. Drawing with it off decodes them again.
+    sizes_only: bool = false,
 
     /// A font a design declares: its name in lower case letters and digits
     /// only, and its normalized path.
@@ -440,10 +444,14 @@ pub const Assets = struct {
     pub fn image(a: *Assets, path: []const u8) Allocator.Error!ImageEntry {
         if (a.images.get(path)) |e| {
             if (e == .ok) e.ok.used = a.turn;
-            return e;
+            if (e != .ok or e.ok.flat == null or a.sizes_only) return e;
+            a.dropFile(path);
         }
         const entry = try a.decode(path);
-        if (entry == .ok) entry.ok.used = a.turn;
+        if (entry == .ok) {
+            entry.ok.used = a.turn;
+            if (a.sizes_only) entry.ok.dropPixels(a.gpa);
+        }
         try a.images.put(a.gpa, try a.gpa.dupe(u8, path), entry);
         return entry;
     }
@@ -8040,6 +8048,34 @@ test "image tint: each tint of an SVG is cached on its own" {
     try std.testing.expect(a == (try assets.sizedTinted("icon.svg", 10, 10, "#FF0000".*)).?);
     assets.invalidate("icon.svg");
     try std.testing.expectEqual(@as(usize, 0), assets.images.count());
+}
+
+test "sizes_only keeps the size and average color, and drawing decodes again" {
+    const gpa = std.testing.allocator;
+    var fs = project.MemFs.init(gpa);
+    defer fs.deinit();
+    try fs.put("a.svg", tint_svg_src);
+    try fs.put("bad.png", "not a picture");
+    var plain = Assets.init(gpa, fs.vfs());
+    defer plain.deinit();
+    var assets = Assets.init(gpa, fs.vfs());
+    defer assets.deinit();
+    const want = (try plain.image("a.svg")).ok;
+    assets.sizes_only = true;
+    for (0..2) |_| {
+        const got = (try assets.image("a.svg")).ok;
+        try std.testing.expectEqual(@as(usize, 0), got.bytes());
+        try std.testing.expectEqual([2]u32{ want.w, want.h }, [2]u32{ got.w, got.h });
+        try std.testing.expectEqual(want.average(), got.average());
+    }
+    try std.testing.expect((try assets.image("bad.png")) == .bad);
+    try std.testing.expect((try assets.image("none.png")) == .missing);
+    assets.sizes_only = false;
+    try std.testing.expectEqualSlices(u16, want.px, (try assets.image("a.svg")).ok.px);
+    try std.testing.expect(assets.isSvg("a.svg"));
+    // An image that was drawn already stays as it is.
+    assets.sizes_only = true;
+    try std.testing.expectEqualSlices(u16, want.px, (try assets.image("a.svg")).ok.px);
 }
 
 test "trim frees the images unused for longest and keeps the last card's" {
