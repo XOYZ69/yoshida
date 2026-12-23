@@ -9,13 +9,13 @@
 // write path, one undo step each; a strings file the core cannot read is
 // never rewritten.
 
-import type { Engine, StringEntry } from "../engine";
+import type { StringEntry } from "../engine";
 import { download, MANIFEST, textOf } from "../project";
 import type { Go } from "../projectstage/go";
 import { readManifest } from "../projectstage/manifest";
 import { statusLabel } from "../qa";
 import { setLabelByName } from "../settings/state.svelte";
-import { Panel, sidePanels, winH } from "../state/layout.svelte";
+import { Panel, sidePanels, winH, winW } from "../state/layout.svelte";
 import type { Project } from "../state/project.svelte";
 import type { Review } from "../state/review.svelte";
 import { overlay } from "../ui/overlay.svelte";
@@ -38,6 +38,7 @@ import {
 	languagesOf,
 	readStrings,
 	type StringChange,
+	stringIn,
 	stringsPath,
 	textLength,
 	validCode,
@@ -57,7 +58,6 @@ type Exports = {
 
 let {
 	project,
-	engine,
 	review,
 	ui,
 	text,
@@ -71,7 +71,6 @@ let {
 	idle,
 }: {
 	project: Project;
-	engine: Engine;
 	review: Review;
 	ui: TranslateUi;
 	text: (path: string) => string;
@@ -118,9 +117,22 @@ $effect(() => {
 	const check = project.check;
 	if (check && lang) void ui.load(lang, check);
 });
-const result = $derived(
-	ui.result && (ui.result.lang ?? "") === lang ? ui.result : null,
-);
+// Until the core has the texts of a language just picked, the ones there are
+// with its strings: the same texts, so the table and the preview stay put.
+const result = $derived.by(() => {
+	const r = ui.result;
+	if (!r || (r.lang ?? "") === lang) return r;
+	const doc = strings?.doc ?? null;
+	return {
+		...r,
+		lang,
+		entries: r.entries.map((e) => ({ ...e, text: stringIn(doc, e) })),
+		diagnostics: [],
+	};
+});
+
+/** For the preview: every text, in whatever language it was read. */
+const entries = $derived(result?.entries ?? []);
 
 /** Strings written here and not yet read back from the core, by `entryKey`. */
 let edits = $state.raw(new Map<string, string | null>());
@@ -184,11 +196,13 @@ const target = $derived.by(() => {
 	if (!set) return null;
 	return { set, card: set === project.setName ? project.cardIndex : 0 };
 });
-const targetCard = $derived(
-	target
-		? project.sets.find((s) => s.name === target.set)?.cards[target.card]
-		: undefined,
+// Each on its own: `target` is a new object whenever the rows are, also when
+// the preview's own findings change them, and must not draw the card again.
+const targetSet = $derived(
+	target ? project.sets.find((s) => s.name === target.set) : undefined,
 );
+const targetIndex = $derived(target?.card ?? 0);
+const targetCard = $derived(targetSet?.cards[targetIndex]);
 
 /** The card the preview draws, as TranslatePreview keys its renders. */
 const targetKey = $derived(
@@ -374,7 +388,8 @@ const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
 const panels = sidePanels(
 	"translate",
 	{ size: 210, min: 150 },
-	{ size: 340, min: 240 },
+	// A third of the window: two cards side by side are readable.
+	{ size: Math.round(Math.max(340, Math.min(600, winW() * 0.34))), min: 240 },
 	320,
 );
 /** The details under the preview: as high as their content until dragged. */
@@ -481,7 +496,7 @@ const detailsH = new Panel("translate.details", {
       <PanelSplit panel={panels.right} label="Preview width" after />
       <aside class="right">
         {#if target}
-          <TranslatePreview {engine} files={project.files} set={target.set} card={target.card} cardId={targetCard?.id ?? ''} {lang} source={langs.source} {idle} {onfit} />
+          <TranslatePreview {ui} files={project.files} set={targetSet} card={targetIndex} {lang} source={langs.source} targets={langs.targets} {entries} {idle} {onfit} onpick={(c) => (project.lang = c)} />
         {/if}
         {#if target}<PanelSplit panel={detailsH} axis="y" label="Text details height" after />{/if}
         <div class="details" class:sized={detailsH.px !== null} style:height={detailsH.css()} data-testid="translate-details">

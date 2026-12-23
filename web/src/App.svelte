@@ -5876,7 +5876,6 @@
 			{#if !TranslateStage}<p class="muted pad stage-loading">Loading…</p>{:else}
 			<TranslateStage
 				{project}
-				{engine}
 				{review}
 				ui={translateUi}
 				text={currentText}

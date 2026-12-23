@@ -6,6 +6,11 @@ import type { Clock, Diagnostic, Engine, StringsResult } from "../engine";
 import { renderClock } from "../engine";
 import type { Files } from "../project";
 import type { Project } from "../state/project.svelte";
+import { loadPref, savePref } from "../ui/drag";
+import { PREVIEW_LAYOUTS, type PreviewLayout } from "./previewgrid";
+import { LangRenders } from "./renders.svelte";
+
+const KEY = "yoshida.translate";
 
 /** Which texts the table shows. */
 export type StatusFilter =
@@ -73,6 +78,12 @@ export class TranslateUi {
 	/** Fit checks by `lang\0set`. */
 	fit = $state.raw(new Map<string, FitCheck>());
 	fitRunning = $state("");
+	/** How the preview shows the card, remembered in this browser. */
+	layout = $state<PreviewLayout>("side");
+	/** Languages left out of the preview's grid. */
+	gridOff = $state.raw(new Set<string>());
+	/** The preview's pictures, kept while other stages are shown. */
+	readonly renders: LangRenders;
 	#stopFit = false;
 	#gen = 0;
 	#engine: Engine;
@@ -81,6 +92,14 @@ export class TranslateUi {
 	constructor(host: { engine: Engine; project: Project }) {
 		this.#engine = host.engine;
 		this.#project = host.project;
+		this.renders = new LangRenders(host.engine);
+		const { layout } = loadPref(KEY, { layout: "side" });
+		this.layout = PREVIEW_LAYOUTS.find((l) => l === layout) ?? "side";
+	}
+
+	setLayout(l: PreviewLayout) {
+		this.layout = l;
+		savePref(KEY, { layout: l });
 	}
 
 	/** Another project: nothing of the last one stays. */
@@ -96,6 +115,8 @@ export class TranslateUi {
 		this.#lastCheck = null;
 		this.fit = new Map();
 		this.cards = new Map();
+		this.gridOff = new Set();
+		this.renders.reset();
 		this.#stopFit = true;
 		this.fitRunning = "";
 	}
@@ -149,6 +170,9 @@ export class TranslateUi {
 		problems: Diagnostic[],
 	) {
 		if (files !== this.#project.files) return;
+		const was = this.cards.get(`${lang}\u0000${set}\u0000${card}`);
+		const keys = (l: Diagnostic[]) => l.map(diagKey).join("\n");
+		if (was?.files === files && keys(was.problems) === keys(problems)) return;
 		const next = new Map(this.cards);
 		// Only the cards of the files as they are now.
 		for (const [k, v] of next) if (v.files !== files) next.delete(k);

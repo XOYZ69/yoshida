@@ -13,6 +13,10 @@ export const icons = {
 	copy: "M5.5 5.5h7v7h-7zM3.5 10.5v-7h7",
 	"collapse-all": "M4.5 2.5 8 6l3.5-3.5M4.5 13.5 8 10l3.5 3.5M2.5 8h11",
 	"expand-all": "M4.5 5 8 1.5 11.5 5M4.5 11 8 14.5l3.5-3.5M2.5 8h11",
+	"view-side": "M2.5 3h4.5v10H2.5zM9 3h4.5v10H9z",
+	"view-stack": "M3 2.5h10V7H3zM3 9h10v4.5H3z",
+	"view-grid":
+		"M2.5 2.5H7V7H2.5zM9 2.5h4.5V7H9zM2.5 9H7v4.5H2.5zM9 9h4.5v4.5H9z",
 	settings:
 		"M2.5 4.5h5M11.5 4.5h2M2.5 11.5h2M8.5 11.5h5M7.5 4.5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M4.5 11.5a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
 	up: "M8 13V3M4 7l4-4 4 4",
