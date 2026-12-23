@@ -60,6 +60,7 @@ src/c/           stb_image, stb_image_write, stb_truetype (public domain / MIT),
                  (BSD-3-Clause; libwebp only on native targets), compiled without libc
 src/cli/         CLI: main.zig, cards.zig (makes cards on several threads), disk.zig (project files and downloads)
 src/ordered.zig  runs jobs on threads and hands out the results in order, within a memory limit
+src/crew.zig     threads that share one large job: the PNG of a sheet, compressed in blocks
 src/server/      HTTP server and zip writer
 src/wasm/        WebAssembly exports: main.zig (yoshida.wasm) and expr.zig (expr.wasm, parser and printer only)
 schema/          JSON Schemas for the three file kinds

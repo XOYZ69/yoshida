@@ -106,7 +106,7 @@ The exit status is 1. With `--format json`, the files are listed in `written` an
 
 ### Speed and memory
 
-Cards are rendered on all CPUs. `--jobs N` limits that to N cards at a time. The files, their order and every message are the same for any N. Cards that wait to be written and decoded images are limited to a share of the computer's memory (a quarter of it, at most 4 GB), however many cards the project has; each job can go over it by the card it is drawing, so a lower `--jobs` helps when memory is short. The pages of a `--vector` PDF share their glyphs and images, so they are made one after the other whatever `--jobs` says; with many large photos that takes longer than an image PDF.
+Cards are rendered on all CPUs. `--jobs N` limits that to N cards at a time. The files, their order and every message are the same for any N. Cards that wait to be written and decoded images are limited to a share of the computer's memory (a quarter of it, at most 4 GB), however many cards the project has; each job can go over it by the card it is drawing, so a lower `--jobs` helps when memory is short. That goes for the pages of a `--vector` PDF too: what they have in common (glyphs, images, layers that stay pixels) is stored once. How much memory such a page needs shows when it is drawn, so the first one is made alone and later ones only as many at a time as fit. A PNG `--sheet` is compressed on all of the jobs.
 
 ### PDF
 

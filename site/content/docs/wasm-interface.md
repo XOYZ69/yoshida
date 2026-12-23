@@ -137,7 +137,7 @@ A [deck sheet](@/docs/command-line.md#sheets) is built one card per request: `{ 
 
 An instance runs on one thread. To draw an export on several, as the editor's render workers do (`web/src/lib/pool.ts`), give each instance the project and let them render cards; one instance puts the PDF or the sheet together. The files are the same, byte for byte, as from one instance.
 
-- **PDF pages as images**: `render` with `"format": "page"` (and `"crop_marks"` as for `pdf_page`; leave it out for a print layout) answers with the page as opaque bytes. Pass them with `request_input` to a `pdf_page` with `"prepared": true` and the same `set` and `card`. Vector pages share their glyphs, so they are drawn in order by one instance.
+- **PDF pages**: `render` with `"format": "page"` (and `"crop_marks"` as for `pdf_page`; leave it out for a print layout) answers with the page as opaque bytes. Pass them with `request_input` to a `pdf_page` with `"prepared": true` and the same `set` and `card`. With `"vector": true` in both, the page is drawn as vectors, with `"scale"` as for `pdf_page`; for a print layout the `render` takes `"print": true` as well. What pages have in common (glyphs, images, layers that stay pixels) goes into the file once.
 - **Sheets**: pass the pixels of a `render` with `"format": "rgba"` with `request_input` to a `sheet_card` with `"prepared": true` and the `width`, `height` and `dpi` of that render.
 
 The diagnostics of the card are in the answer of its `render`.
