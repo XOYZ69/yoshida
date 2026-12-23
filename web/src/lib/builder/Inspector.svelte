@@ -864,6 +864,21 @@ const viewBox = $derived(
 	Array.isArray(eff?.view_box) ? (eff!.view_box as Json[]) : null,
 );
 
+/**
+ * Sets one side of an image's `source` rectangle (all four are needed); a
+ * new one starts at 0, 0 with the box's size when it is a number, else 64.
+ */
+function setSource(part: string, v: Json | undefined) {
+	editLayer((l) => {
+		const own = isObj(l.source) ? (l.source as Record<string, Json>) : null;
+		const box = isObj(eff?.box) ? (eff!.box as Record<string, Json>) : {};
+		const size = (k: string) => (typeof box[k] === "number" ? (box[k] as number) : 64);
+		const src: Record<string, Json> = structuredClone(own ?? (isObj(eff?.source) ? (eff!.source as Record<string, Json>) : { x: 0, y: 0, w: size("w"), h: size("h") }));
+		src[part] = v ?? (part === "w" || part === "h" ? size(part) : 0);
+		l.source = src;
+	}, `source.${part}`);
+}
+
 /** Sets one number of view_box; a new frame starts as [0, 0, 24, 24]. */
 function setViewBox(i: number, raw: string) {
 	editLayer((l) => {
@@ -1537,6 +1552,20 @@ let newFunction = $state("");
         <Field label="fit" kind="enum" optional value={ownVal(['fit'])} fallback={String(effVal(['fit']) ?? 'fill')} options={['fill', 'contain', 'cover']} onchange={(v) => set(['fit'], v)} />
         <Field label="smoothing" kind="enum" optional value={ownVal(['smoothing'])} fallback={String(effVal(['smoothing']) ?? 'bilinear')} options={['bilinear', 'nearest']} onchange={(v) => set(['smoothing'], v)} />
         <Field label="flip" kind="enum" optional value={ownVal(['flip'])} fallback={String(effVal(['flip']) ?? 'none')} options={['none', 'x', 'y', 'both']} title="Mirror the picture: x left to right, y top to bottom" onchange={(v) => set(['flip'], v)} />
+        {#if isObj(eff.source)}
+          {#each ['x', 'y', 'w', 'h'] as part}
+            <Field label="source.{part}" kind="number" value={ownVal(['source', part]) ?? effVal(['source', part])} inherited={ownVal(['source', part]) === undefined && effVal(['source', part]) !== undefined} bindings={numberParams} error={errorAt(['source', part])} path={pathOf(['source', part])} title="The part of the picture drawn, in the picture's own pixels (an SVG's width and height units): a cell of a sprite sheet" onchange={(v) => setSource(part, v)} />
+          {/each}
+          <div class="field-like">
+            <span class="lbl"></span>
+            <button class="link-btn" data-testid="image-source-remove" title="Draw the whole picture again" onclick={() => set(['source'], undefined)}>Whole picture</button>
+          </div>
+        {:else}
+          <div class="field-like">
+            <span class="lbl">source</span>
+            <button class="link-btn" data-testid="image-source-add" title="Draw only a rectangle of the picture, in its own pixels: one cell of a sprite sheet" onclick={() => setSource('x', 0)}>Part of the picture…</button>
+          </div>
+        {/if}
         <Field label="tint" kind="color" optional value={ownVal(['tint'])} fallback={effVal(['tint'])} placeholder="none" bindings={colorParams} error={errorAt(['tint'])} path={pathOf(['tint'])} title="Recolours the picture: every pixel takes this color and keeps its alpha; an SVG that uses currentColor gets it there instead" onchange={(v) => set(['tint'], v)} />
         {#if effVal(['tint']) !== undefined}
           <Field label="tint_strength" kind="number" min={0} max={1} optional value={ownVal(['tint_strength'])} fallback={effVal(['tint_strength']) ?? 1} bindings={numberParams} error={errorAt(['tint_strength'])} path={pathOf(['tint_strength'])} title="0 to 1: how much of the tint (not for currentColor SVGs)" onchange={(v) => set(['tint_strength'], v)} />
@@ -2132,5 +2161,10 @@ let newFunction = $state("");
   }
   .component-note code {
     word-break: break-all;
+  }
+  .link-btn {
+    height: 22px;
+    padding: 0 8px;
+    font-size: 12px;
   }
 </style>
