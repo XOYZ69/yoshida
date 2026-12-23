@@ -159,13 +159,20 @@ export class ProjectStageUi {
 			label: sets[0],
 		};
 		let failed = "";
+		const rest = new AbortController();
 		const answers = new Ahead(
 			sets.map((set) => async () => {
 				const files = project.files;
-				return { files, ...(await engine.checkCards(set, renderClock())) };
+				const r = await engine.checkCards(
+					set,
+					renderClock(),
+					undefined,
+					rest.signal,
+				);
+				return { files, ...r };
 			}),
 			() => engine.lanes,
-			() => {},
+			() => rest.abort(),
 		);
 		for (const [i, set] of sets.entries()) {
 			if (this.#stop || gen !== this.#gen) break;

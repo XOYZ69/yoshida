@@ -528,8 +528,14 @@ export class Engine {
 	 * card data. With `lang`, in that language. A few cards at a time, on the
 	 * render workers where there are some, so neither the preview nor other
 	 * cards wait for a whole set; `ms` is the time they took together.
+	 * `signal` drops the parts not started (an AbortError).
 	 */
-	async checkCards(set: string, clock: Clock, lang?: string) {
+	async checkCards(
+		set: string,
+		clock: Clock,
+		lang?: string,
+		signal?: AbortSignal,
+	) {
 		// The last part has no end: cards may have been added since the check.
 		const n = this.cards.get(set)?.length ?? 0;
 		const parts: CardRequest[] = [];
@@ -551,15 +557,17 @@ export class Engine {
 		);
 		const lists: Diagnostic[][] = [];
 		let ms = 0;
+		const stop = () => answers.stop();
+		signal?.addEventListener("abort", stop);
 		try {
 			for (const _ of parts) {
 				const r = await answers.next();
 				lists.push(r.diagnostics);
 				ms += r.ms;
 			}
-		} catch (e) {
-			answers.stop();
-			throw e;
+		} finally {
+			stop();
+			signal?.removeEventListener("abort", stop);
 		}
 		return { diagnostics: joinDiagnostics(lists), ms };
 	}
