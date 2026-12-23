@@ -7,7 +7,7 @@
 // not a JSON object is shown, not rewritten.
 import type { Diagnostic, Param, SetInfo } from "../engine";
 import { fileType } from "../filetypes";
-import { MANIFEST, UTC_OFFSET_LIMIT } from "../project";
+import { MANIFEST, textOf, UTC_OFFSET_LIMIT } from "../project";
 import type { Project } from "../state/project.svelte";
 import type { Reviewer } from "../state/reviewer.svelte";
 import Icon from "../ui/Icon.svelte";
@@ -34,6 +34,7 @@ import {
 	withSetAdded,
 	withSetMoved,
 	withSetRemoved,
+	withSetRenamed,
 	withValue,
 } from "./manifest";
 
@@ -152,6 +153,36 @@ const dupNames = $derived(
 	new Set(setNames.filter((n, i) => setNames.indexOf(n) !== i)),
 );
 
+/**
+ * A key for each set's row that stays with the set when the list changes
+ * (a set moved or removed, here or in the file), so a field being edited
+ * keeps its set: rows by position would give the typed value to the set
+ * that took the place. A set keeps its key by name, else by position when
+ * the name there is new (a rename).
+ */
+let lastRows: { name: string; key: number }[] = [];
+let nextKey = 0;
+const rowKeys = $derived.by(() => {
+	const used = new Set<number>();
+	const keys: (number | undefined)[] = setNames.map((n) => {
+		const r = lastRows.find((x) => x.name === n && !used.has(x.key));
+		if (r) used.add(r.key);
+		return r?.key;
+	});
+	const names = new Set(setNames);
+	const out = keys.map((k, i) => {
+		if (k !== undefined) return k;
+		const r = lastRows[i];
+		if (r && !used.has(r.key) && !names.has(r.name)) {
+			used.add(r.key);
+			return r.key;
+		}
+		return nextKey++;
+	});
+	lastRows = setNames.map((name, i) => ({ name, key: out[i] }));
+	return out;
+});
+
 const infoOf = (i: number): SetInfo | undefined =>
 	project.sets.find((s) => s.name === setNames[i]);
 
@@ -196,6 +227,13 @@ function moveSet(i: number, to: number) {
 	open = next;
 }
 
+/** Renames a set, and the backs of the sets that name it. */
+function renameSet(i: number, name: string) {
+	const path = ["sets", i, "name"];
+	clearError(path);
+	apply((t) => withSetRenamed(t, i, name), path);
+}
+
 function toggle(i: number) {
 	const next = new Set(open);
 	if (next.has(i)) next.delete(i);
@@ -220,7 +258,13 @@ function setLast(i: number, kind: string, card: string) {
 	const path = ["sets", i, "sheet", "last"];
 	if (kind === "card") {
 		if (!card.trim()) {
-			errors = { ...errors, [keyOf(path)]: "Enter the card id." };
+			const none = lastKind(valueAt(doc, path)) !== "card";
+			errors = {
+				...errors,
+				[keyOf(path)]: none
+					? "The set has no cards to pick from."
+					: "Enter the card id.",
+			};
 			return;
 		}
 		setValue(path, `card:${card.trim()}`);
@@ -245,8 +289,33 @@ function setParam(i: number, p: Param, raw: string) {
 	setValue(path, r.value);
 }
 
-const defaultText = (p: Param) =>
-	p.default === undefined ? "" : paramValueText(p.default as Json);
+/**
+ * The design's own default of each param: the set's info has its override
+ * in `default` when it has one, which is not what an empty field keeps.
+ */
+function designDefaults(design: string | undefined): Map<string, Json> {
+	const out = new Map<string, Json>();
+	const d = design ? project.files.get(design) : undefined;
+	if (!d) return out;
+	try {
+		const params = JSON.parse(textOf(d))?.params;
+		if (isObj(params))
+			for (const [k, v] of Object.entries(params))
+				if (isObj(v) && Object.hasOwn(v, "default")) out.set(k, v.default);
+	} catch {
+		// Unreadable: the core's view is all there is.
+	}
+	return out;
+}
+
+const defaultText = (p: Param, own: Map<string, Json>, override: boolean) => {
+	const v = own.has(p.name)
+		? own.get(p.name)
+		: override
+			? undefined
+			: (p.default as Json | undefined);
+	return v === undefined ? "" : paramValueText(v);
+};
 const otherParams = (entry: Json | undefined, params: Param[]) => {
 	const o = isObj(entry) ? entry.params : undefined;
 	return isObj(o)
@@ -334,7 +403,7 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
         <div class="sr sh">
           <span></span><span>Name</span><span>Design</span><span>Cards</span><span>Group</span><span></span>
         </div>
-        {#each rawSets as entry, i (i)}
+        {#each rawSets as entry, i (rowKeys[i])}
           {#if !isObj(entry)}
             <div class="sr">
               <span class="ix">{i + 1}</span>
@@ -348,7 +417,7 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
             <div class="sr" class:open={isOpen} data-testid="settings-set" data-index={i}>
               <button class="ix fold" aria-expanded={isOpen} aria-label="More fields of set {i + 1}" onclick={() => toggle(i)} data-testid="settings-set-more"><Icon name={isOpen ? 'chevron-down' : 'chevron-right'} /></button>
               <span class="cell">
-                <input class="mono" class:bad={dupNames.has(setNames[i])} value={str(entry.name)} placeholder={`set${i + 1}`} disabled={locked} title={dupNames.has(setNames[i]) ? 'Another set has this name' : ''} onchange={(e) => setText(['sets', i, 'name'], e.currentTarget.value.trim())} data-testid="settings-set-name" />
+                <input class="mono" class:bad={dupNames.has(setNames[i])} value={str(entry.name)} placeholder={`set${i + 1}`} disabled={locked} title={dupNames.has(setNames[i]) ? 'Another set has this name' : ''} onchange={(e) => renameSet(i, e.currentTarget.value.trim())} data-testid="settings-set-name" />
               </span>
               <span class="cell"><Select compact mono label="Design of set {i + 1}" value={str(entry.design)} disabled={locked} options={fileOptions(designFiles, str(entry.design))} onchange={(v) => setValue(['sets', i, 'design'], v)} /></span>
               <span class="cell"><Select compact mono label="Cards of set {i + 1}" value={str(entry.cards)} disabled={locked} options={fileOptions(cardFiles, str(entry.cards), '(none: one card with the defaults)')} onchange={(v) => setValue(['sets', i, 'cards'], v || undefined)} /></span>
@@ -390,6 +459,7 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
                         <Select compact label="Last slot of each sheet" value={lastKind(sheet.last)} disabled={locked}
                           options={[{ value: 'none', label: 'a card' }, { value: 'blank', label: 'blank' }, { value: 'back', label: 'the back' }, { value: 'card', label: 'one card…' }]}
                           onchange={(v) => setLast(i, v, v === 'card' ? (info?.cards[0]?.id ?? '') : '')} />
+                        {#if lastKind(sheet.last) !== 'card'}{@render err(['sets', i, 'sheet', 'last'])}{/if}
                       </label>
                       {#if lastKind(sheet.last) === 'card'}
                         <label class="f">
@@ -422,6 +492,7 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
                 <div class="grp">
                   <h4>Param defaults <span class="hint">replace the design's default for the cards of this set; empty keeps it</span></h4>
                   {#if info?.params.length}
+                    {@const own = designDefaults(info.design)}
                     <div class="params">
                       {#each info.params as p (p.name)}
                         {@const path = ['sets', i, 'params', p.name]}
@@ -429,11 +500,11 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
                         <label class="pf" class:set={v !== undefined}>
                           <span class="pl2 mono" title={p.label ?? p.name}>{p.name}</span>
                           {#if p.type === 'bool'}
-                            <Select compact label="{p.name} for this set" value={v === undefined ? '' : String(v)} disabled={locked} options={[{ value: '', label: `default (${defaultText(p) || 'false'})`, muted: true }, { value: 'true' }, { value: 'false' }]} onchange={(x) => setParam(i, p, x)} />
+                            <Select compact label="{p.name} for this set" value={v === undefined ? '' : String(v)} disabled={locked} options={[{ value: '', label: `default (${defaultText(p, own, v !== undefined) || 'false'})`, muted: true }, { value: 'true' }, { value: 'false' }]} onchange={(x) => setParam(i, p, x)} />
                           {:else if p.type === 'enum' && p.options?.length}
-                            <Select compact label="{p.name} for this set" value={v === undefined ? '' : String(v)} disabled={locked} options={[{ value: '', label: `default (${defaultText(p)})`, muted: true }, ...p.options.map((o) => ({ value: o }))]} onchange={(x) => setParam(i, p, x)} />
+                            <Select compact label="{p.name} for this set" value={v === undefined ? '' : String(v)} disabled={locked} options={[{ value: '', label: `default (${defaultText(p, own, v !== undefined)})`, muted: true }, ...p.options.map((o) => ({ value: o }))]} onchange={(x) => setParam(i, p, x)} />
                           {:else}
-                            <input class:mono={p.type !== 'text'} class:bad={!!errors[keyOf(path)]} value={paramValueText(v)} placeholder={defaultText(p)} disabled={locked} onchange={(e) => setParam(i, p, e.currentTarget.value)} data-testid="settings-param-{p.name}" />
+                            <input class:mono={p.type !== 'text'} class:bad={!!errors[keyOf(path)]} value={paramValueText(v)} placeholder={defaultText(p, own, v !== undefined)} disabled={locked} onchange={(e) => setParam(i, p, e.currentTarget.value)} data-testid="settings-param-{p.name}" />
                           {/if}
                           {@render err(path)}
                         </label>

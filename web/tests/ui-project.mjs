@@ -558,6 +558,12 @@ ok(
 	"an offset out of range is refused",
 	await p.locator(".ferr").filter({ hasText: "14 or less" }).isVisible(),
 );
+await p.fill("[data-testid=setting-utc_offset]", "0x5");
+await p.press("[data-testid=setting-utc_offset]", "Enter");
+ok(
+	"an offset in hex is refused",
+	await p.locator(".ferr").filter({ hasText: "Enter a number" }).isVisible(),
+);
 await p.fill("[data-testid=setting-utc_offset]", "5.5");
 await p.press("[data-testid=setting-utc_offset]", "Enter");
 m = await manifest((d) => d.utc_offset === 5.5);
@@ -600,6 +606,12 @@ m = await manifest((d) => d.sets[0].params?.cost === 3);
 ok(
 	"a param default for the set is saved as a number",
 	m?.sets[0].params.cost === 3,
+);
+ok(
+	"the placeholder is the design's default, not the set's",
+	(await detail
+		.locator("[data-testid=settings-param-cost]")
+		.getAttribute("placeholder")) === "0",
 );
 await detail.locator("[data-testid=settings-sheet]").check();
 m = await manifest((d) => d.sets[0].sheet);
@@ -652,6 +664,31 @@ ok(
 	"a set moves up",
 	m?.sets[2].name === "loose" && m.sets[3].name === "tokens",
 );
+
+// Renaming a set renames the backs that name it.
+const villainSet = p.locator('[data-testid=settings-set][data-index="1"]');
+await villainSet.locator("[data-testid=settings-set-more]").click();
+await p
+	.locator("[data-testid=settings-set-detail]")
+	.nth(1)
+	.locator('[aria-label="Back set"]')
+	.click();
+await p.getByRole("option", { name: "heroes", exact: true }).click();
+m = await manifest((d) => d.sets[1].back === "heroes");
+ok("a back set is chosen", m?.sets[1].back === "heroes");
+const heroName = heroSet.locator("[data-testid=settings-set-name]");
+await heroName.fill("heroes2");
+await heroName.press("Enter");
+m = await manifest((d) => d.sets[0].name === "heroes2");
+ok(
+	"renaming the set renames the back that names it",
+	m?.sets[1].back === "heroes2",
+	JSON.stringify(m?.sets[1]),
+);
+await heroName.fill("heroes");
+await heroName.press("Enter");
+m = await manifest((d) => d.sets[0].name === "heroes");
+ok("and back again", m?.sets[1].back === "heroes");
 
 // The reviewer name is the browser's, not the project's.
 await p.fill("[data-testid=setting-reviewer]", "Rin");
