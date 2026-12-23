@@ -16,7 +16,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command};
@@ -180,7 +180,14 @@ fn write_whole(full: &Path, data: &[u8]) -> Result<(), String> {
         .ok_or_else(|| forbidden(full.display()))?
         .to_string_lossy();
     let tmp = full.with_file_name(format!(".{name}.yoshida-tmp"));
-    fs::write(&tmp, data)
+    // A symlink waiting under that name would lead the bytes elsewhere: what
+    // is there goes, and only a file made here is written to.
+    let _ = fs::remove_file(&tmp);
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(data))
         .and_then(|()| fs::rename(&tmp, full))
         .map_err(|e| {
             let _ = fs::remove_file(&tmp);
@@ -624,6 +631,17 @@ mod tests {
         write_whole(&tmp.join("picked/x.png"), b"two").unwrap();
         assert_eq!(fs::read(tmp.join("picked/x.png")).unwrap(), b"two");
         assert_eq!(fs::read_dir(tmp.join("picked")).unwrap().count(), 1);
+        // A symlink planted under the name used while writing is not followed.
+        #[cfg(unix)]
+        {
+            fs::write(tmp.join("other/mine"), b"mine").unwrap();
+            let planted = tmp.join("picked/.x.png.yoshida-tmp");
+            std::os::unix::fs::symlink(tmp.join("other/mine"), &planted).unwrap();
+            write_whole(&tmp.join("picked/x.png"), b"three").unwrap();
+            assert_eq!(fs::read(tmp.join("other/mine")).unwrap(), b"mine");
+            assert_eq!(fs::read(tmp.join("picked/x.png")).unwrap(), b"three");
+            assert!(!tmp.join("picked/x.png").is_symlink());
+        }
         fs::remove_dir_all(&tmp).unwrap();
     }
 
