@@ -85,12 +85,21 @@ export function createExporter(host: ExportHost) {
 	const onServer = $derived(host.useServer && !!host.server?.render);
 	const errorCount = (ds: Diagnostic[]) =>
 		ds.filter((d) => d.severity === "error").length;
+	/**
+	 * A language of the project to export in (the Translate stage passes
+	 * one); anything else, such as the click event of a button, is none.
+	 */
+	const langOf = (l: unknown) => (typeof l === "string" && l ? l : undefined);
+	/** "-en" after a file name for an export in a language. */
+	const langTail = (l: string | undefined) => (l ? `-${l}` : "");
 
-	async function exportPng() {
+	async function exportPng(language?: unknown) {
 		if (!project.currentSet || !project.currentCard) return;
 		track("export", "png");
+		const lang = langOf(language);
 		const card = project.currentCard;
-		const run = new Run(`Exporting ${card.id}.png`, []);
+		const file = `${card.id}${langTail(lang)}.png`;
+		const run = new Run(`Exporting ${file}`, []);
 		const clock = renderClock();
 		host.busy = "Rendering PNG…";
 		try {
@@ -105,17 +114,18 @@ export function createExporter(host: ExportHost) {
 				...clock,
 				preview: false,
 				format: "png",
+				lang,
 			});
 			perCardMs = Date.now() - t0;
-			if (r.bin.length) download(`${card.id}.png`, r.bin, "image/png");
+			if (r.bin.length) download(file, r.bin, "image/png");
 			host.lastRender = { ...r, bin: new Uint8Array() };
 			const errs = errorCount(r.diagnostics);
 			if (errs) {
 				project.say(`Exported with ${errs} error(s); see the problems.`);
 				run.log(`${errs} error(s); see the problems panel`, "error");
-			} else project.say(`Exported ${card.id}.png.`);
+			} else project.say(`Exported ${file}.`);
 			if (r.bin.length)
-				run.finish(`Saved ${card.id}.png (${formatBytes(r.bin.length)})`);
+				run.finish(`Saved ${file} (${formatBytes(r.bin.length)})`);
 			else run.fail("Nothing was drawn; see the problems panel.");
 		} catch (e) {
 			run.fail(`Could not render: ${(e as Error).message}`);
@@ -124,10 +134,11 @@ export function createExporter(host: ExportHost) {
 		}
 	}
 
-	async function exportZip() {
+	async function exportZip(language?: unknown) {
 		if (!project.currentSet) return;
 		track("export", "zip");
-		if (onServer) return exportOnServer("png");
+		const lang = langOf(language);
+		if (onServer) return exportOnServer("png", lang);
 		const set = project.currentSet;
 		const name = project.setName;
 		const n = set.cards.length;
@@ -158,13 +169,16 @@ export function createExporter(host: ExportHost) {
 					...clock,
 					preview: false,
 					format: "png",
+					lang,
 				});
 				if (stop) {
 					project.say("Export cancelled.");
 					return;
 				}
 				diagnostics.push(...r.diagnostics);
-				if (r.bin.length) zip[`${name}/${set.cards[i].id}.png`] = r.bin;
+				// In a language: <lang>/<set>/, as `yoshida render --lang` writes.
+				if (r.bin.length)
+					zip[`${lang ? `${lang}/` : ""}${name}/${set.cards[i].id}.png`] = r.bin;
 				run.count(i + 1, n);
 				run.detail(0, `${i + 1} / ${n}`);
 			}
@@ -176,7 +190,7 @@ export function createExporter(host: ExportHost) {
 			// Let the bar show the step before the (blocking) packing.
 			await new Promise((r) => setTimeout(r, 0));
 			const bytes = zipSync(zip, { level: 0 });
-			const fileName = `${project.name}-${name}.zip`;
+			const fileName = `${project.name}-${name}${langTail(lang)}.zip`;
 			run.step(2, formatBytes(bytes.length));
 			download(fileName, bytes, "application/zip");
 			const errs = errorCount(diagnostics);
@@ -212,10 +226,11 @@ export function createExporter(host: ExportHost) {
 	 * small files); with `canvas.bleed`, with crop marks. The export dialog
 	 * offers pages as images instead.
 	 */
-	async function exportPdf() {
+	async function exportPdf(language?: unknown) {
 		if (!project.currentSet) return;
 		track("export", "pdf");
-		if (onServer) return exportOnServer("pdf");
+		const lang = langOf(language);
+		if (onServer) return exportOnServer("pdf", lang);
 		await sampleIdle;
 		const n = project.currentSet.cards.length;
 		const clock = renderClock();
@@ -250,12 +265,13 @@ export function createExporter(host: ExportHost) {
 					run.detail(0, `${done} / ${n}`);
 				},
 				{},
+				lang,
 			);
 			perCardMs = (Date.now() - t0) / Math.max(1, n);
 			run.log(
 				`Rendered ${r.pages} page(s) in ${formatMs(Date.now() - t0)} (${(perCardMs / 1000).toFixed(2)} s per page)`,
 			);
-			const fileName = `${project.name}-${project.setName}.pdf`;
+			const fileName = `${project.name}-${project.setName}${langTail(lang)}.pdf`;
 			run.step(1, formatBytes(r.bin.length));
 			if (r.bin.length) download(fileName, r.bin, "application/pdf");
 			const errs = errorCount(r.diagnostics);
@@ -475,7 +491,7 @@ export function createExporter(host: ExportHost) {
 	 * Renders the whole set on the yoshida server this editor is served from:
 	 * uploads the project, follows the server's progress, downloads the result.
 	 */
-	async function exportOnServer(format: "png" | "pdf") {
+	async function exportOnServer(format: "png" | "pdf", lang?: string) {
 		if (!project.currentSet) return;
 		const set = project.currentSet;
 		const name = project.setName;
@@ -511,6 +527,7 @@ export function createExporter(host: ExportHost) {
 				...clock,
 				format,
 				...(format === "pdf" ? { vector: true } : {}),
+				...(lang ? { lang } : {}),
 			});
 			if (!body) return;
 			const t0 = Date.now();
@@ -522,7 +539,7 @@ export function createExporter(host: ExportHost) {
 				return;
 			}
 			const ext = format === "pdf" ? "pdf" : "zip";
-			const fileName = `${project.name}-${name}.${ext}`;
+			const fileName = `${project.name}-${name}${langTail(lang)}.${ext}`;
 			run.step(4, formatBytes(res.blob.size));
 			download(
 				fileName,
