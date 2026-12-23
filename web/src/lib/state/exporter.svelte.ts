@@ -439,6 +439,8 @@ export function createExporter(host: ExportHost) {
 		return btoa(s);
 	}
 
+	/** `rendererWord()` at the start of a sentence. */
+	const Renderer = () => rendererWord().replace(/^t/, "T");
 	const serverStages: Record<string, string> = {
 		receiving: "receiving the project",
 		loading: "loading the project",
@@ -483,7 +485,7 @@ export function createExporter(host: ExportHost) {
 			tRender = Date.now();
 			run.log(`Uploaded in ${formatMs(tRender - t0)}`);
 			run.step(renderStep, `0 / ${n}`);
-			run.log(`The server is rendering ${n} card(s)`);
+			run.log(`${Renderer()} is rendering ${n} card(s)`);
 		};
 		const startPoll = () => {
 			poll = setInterval(async () => {
@@ -497,7 +499,7 @@ export function createExporter(host: ExportHost) {
 					if (p.stage !== "receiving") uploaded();
 					if (p.stage !== lastStage) {
 						lastStage = p.stage;
-						run.log(`Server: ${serverStages[p.stage] ?? p.stage}`);
+						run.log(`${Renderer()}: ${serverStages[p.stage] ?? p.stage}`);
 					}
 					if (p.total) {
 						run.count(p.done, p.total);
@@ -527,7 +529,7 @@ export function createExporter(host: ExportHost) {
 				stopPoll();
 				if (tRender)
 					run.log(
-						`Server answered ${xhr.status} after ${formatMs(Date.now() - tRender)} of rendering`,
+						`${Renderer()} answered ${xhr.status} after ${formatMs(Date.now() - tRender)} of rendering`,
 					);
 				if (xhr.status === 200) run.step(downStep);
 			};
@@ -543,7 +545,7 @@ export function createExporter(host: ExportHost) {
 			};
 			xhr.onload = () => resolve({ status: xhr.status, blob: xhr.response });
 			xhr.onerror = () =>
-				reject(new Error(`could not reach the server at ${url}`));
+				reject(new Error(`could not reach ${rendererWord()} at ${url}`));
 			xhr.onabort = () => reject(new DOMException("cancelled", "AbortError"));
 			xhr.send(body);
 			startPoll();
@@ -561,7 +563,7 @@ export function createExporter(host: ExportHost) {
 		}
 		if (err.diagnostics) showDiagnostics(err.diagnostics);
 		return (
-			`The server could not render: ${err.error ?? res.status}` +
+			`${Renderer()} could not render: ${err.error ?? res.status}` +
 			(err.diagnostics?.length
 				? ` (${err.diagnostics.length} problem(s), see the problems panel)`
 				: "")
@@ -585,7 +587,9 @@ export function createExporter(host: ExportHost) {
 		const limit = (host.server?.max_body_mb ?? 0) * 1024 * 1024;
 		if (limit && body.length > limit) {
 			run.fail(
-				`The upload would be ${formatBytes(body.length)}; this server accepts up to ${host.server?.max_body_mb} MB (its --max-body-mb setting).`,
+				isDesktop()
+					? `The project would be ${formatBytes(body.length)}; the built-in renderer takes up to ${host.server?.max_body_mb} MB.`
+					: `The upload would be ${formatBytes(body.length)}; this server accepts up to ${host.server?.max_body_mb} MB (its --max-body-mb setting).`,
 			);
 			project.say(
 				`Render refused: the project is too big for ${isDesktop() ? "the built-in renderer" : "this server"}.`,
@@ -1175,7 +1179,7 @@ export function createExporter(host: ExportHost) {
 								: {}),
 						};
 						run.log(
-							`Design ${ti + 1} of ${plan.targets.length}: '${setLabel(info, project.sets)}'${inLang(t.lang)} as ${formatLabels[f]} at ${formatScale(scaleOf(t.set))} on the server`,
+							`Design ${ti + 1} of ${plan.targets.length}: '${setLabel(info, project.sets)}'${inLang(t.lang)} as ${formatLabels[f]} at ${formatScale(scaleOf(t.set))} with ${rendererWord()}`,
 						);
 						const body = serverBody(run, req, fj);
 						if (!body) return;
