@@ -707,6 +707,7 @@ function onkey(e: KeyboardEvent) {
 	else if (k === "a") review.mark("approved");
 	else if (k === "n") review.mark("needs-changes");
 	else if (k === "x") review.mark(null);
+	else if (k === "?") review.keysOpen = !review.keysOpen;
 	else if (k === "c")
 		document
 			.querySelector<HTMLInputElement>(
