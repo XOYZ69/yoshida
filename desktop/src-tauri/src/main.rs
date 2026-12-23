@@ -7,6 +7,10 @@
 // folders are remembered in the app's config folder, and every path is
 // checked to stay inside its folder (no "..", no absolute paths, no symlink
 // that leads out).
+//
+// Exports go to a file or a folder picked in a dialog for that, or into the
+// `out` folder of a project's folder (web/src/lib/saveto/native.ts). Such a
+// folder is for writing only: the editor cannot read or list it.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -113,6 +117,71 @@ fn inside(root: &Path, rel: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// The folder of a project's folder that exports may go to. It is one of
+/// SKIP_DIRS, so an export is never taken for a file of the project.
+const OUT_DIR: &str = "out";
+
+/// Where exports may be written.
+struct Exports {
+    /// Folders picked for exports, remembered like the project folders.
+    dirs: Roots,
+    /// Files picked in a save dialog, each good for one write.
+    picked: Mutex<BTreeSet<PathBuf>>,
+    /// What was written since the app started: only these can be shown in
+    /// the file manager.
+    written: Mutex<BTreeSet<PathBuf>>,
+}
+
+impl Exports {
+    fn new(file: PathBuf) -> Self {
+        Exports {
+            dirs: Roots::load(file),
+            picked: Mutex::default(),
+            written: Mutex::default(),
+        }
+    }
+
+    /// The file `rel` in `dir`, a folder picked for exports or the folder of
+    /// a project, where only `out` is allowed.
+    fn target(&self, roots: &Roots, dir: &str, rel: &str) -> Result<PathBuf, String> {
+        let base = match self.dirs.get(dir) {
+            Ok(d) => d,
+            Err(_) => {
+                let root = roots.get(dir)?;
+                if !Path::new(rel).starts_with(OUT_DIR) {
+                    return Err(forbidden(format!("{rel} is not in {OUT_DIR}")));
+                }
+                root
+            }
+        };
+        inside(&base, rel)
+    }
+}
+
+/// A path as people write it: without the prefix of canonical Windows paths.
+fn shown(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    match s.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => s.strip_prefix(r"\\?\").unwrap_or(&s).into(),
+    }
+}
+
+/// Writes next to the file and renames, so nobody sees half a file.
+fn write_whole(full: &Path, data: &[u8]) -> Result<(), String> {
+    let name = full
+        .file_name()
+        .ok_or_else(|| forbidden(full.display()))?
+        .to_string_lossy();
+    let tmp = full.with_file_name(format!(".{name}.yoshida-tmp"));
+    fs::write(&tmp, data)
+        .and_then(|()| fs::rename(&tmp, full))
+        .map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            io_err(e)
+        })
+}
+
 // ------------------------------------------------------------------ commands
 
 #[derive(Serialize)]
@@ -213,36 +282,34 @@ async fn read_file(
     Ok(Response::new(fs::read(full).map_err(io_err)?))
 }
 
+/// A percent-encoded header of a request with a raw body.
+fn header(request: &Request<'_>, name: &str) -> Result<String, String> {
+    let v = request
+        .headers()
+        .get(name)
+        .ok_or_else(|| format!("missing {name}"))?;
+    let v = v.to_str().map_err(|e| e.to_string())?;
+    Ok(percent_decode_str(v)
+        .decode_utf8()
+        .map_err(|e| e.to_string())?
+        .into_owned())
+}
+
 /// The file's bytes are the raw request body; root and path are in the
 /// `x-root` and `x-path` headers, percent-encoded.
 #[tauri::command]
 async fn write_file(request: Request<'_>, roots: State<'_, Roots>) -> Result<Stat, String> {
-    let header = |name: &str| -> Result<String, String> {
-        let v = request
-            .headers()
-            .get(name)
-            .ok_or_else(|| format!("missing {name}"))?;
-        let v = v.to_str().map_err(|e| e.to_string())?;
-        Ok(percent_decode_str(v)
-            .decode_utf8()
-            .map_err(|e| e.to_string())?
-            .into_owned())
-    };
     let InvokeBody::Raw(data) = request.body() else {
         return Err("write_file needs the file's bytes as the body".into());
     };
-    let full = inside(&roots.get(&header("x-root")?)?, &header("x-path")?)?;
+    let full = inside(
+        &roots.get(&header(&request, "x-root")?)?,
+        &header(&request, "x-path")?,
+    )?;
     if let Some(dir) = full.parent() {
         fs::create_dir_all(dir).map_err(io_err)?;
     }
-    // Write next to the file and rename, so nobody sees half a file.
-    let name = full.file_name().unwrap().to_string_lossy();
-    let tmp = full.with_file_name(format!(".{name}.yoshida-tmp"));
-    fs::write(&tmp, data).map_err(io_err)?;
-    fs::rename(&tmp, &full).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        io_err(e)
-    })?;
+    write_whole(&full, data)?;
     Ok(stat_of(&fs::metadata(&full).map_err(io_err)?))
 }
 
@@ -253,6 +320,118 @@ async fn remove_file(root: String, path: String, roots: State<'_, Roots>) -> Res
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(io_err(e)),
         _ => Ok(()),
     }
+}
+
+/// Asks for a folder for a project's exports, opening at `start`. A folder
+/// inside the project's own (`root`) is only good below `out`: anywhere else
+/// the exports would become files of the project.
+#[tauri::command]
+async fn pick_export_folder(
+    start: Option<String>,
+    root: Option<String>,
+    app: tauri::AppHandle,
+    exports: State<'_, Exports>,
+) -> Result<Option<String>, String> {
+    let mut dialog = app.dialog().file().set_title("Folder for exports");
+    if let Some(dir) = start.filter(|d| Path::new(d).is_dir()) {
+        dialog = dialog.set_directory(dir);
+    }
+    let Some(picked) = dialog.blocking_pick_folder() else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    let dir = path.canonicalize().map_err(io_err)?;
+    if root.is_some_and(|r| pollutes(&dir, Path::new(&r))) {
+        return Err(format!("InProject: {}", shown(&dir)));
+    }
+    exports.dirs.add(dir.clone());
+    Ok(Some(dir.to_string_lossy().into()))
+}
+
+/// Whether files in `dir` would become files of the project in `root`.
+fn pollutes(dir: &Path, root: &Path) -> bool {
+    dir.starts_with(root) && !dir.starts_with(root.join(OUT_DIR))
+}
+
+/// Asks where to save one file, suggesting `name` in the folder `start`.
+#[tauri::command]
+async fn pick_export_file(
+    name: String,
+    start: Option<String>,
+    app: tauri::AppHandle,
+    exports: State<'_, Exports>,
+) -> Result<Option<String>, String> {
+    let file = Path::new(&name).file_name().unwrap_or_default();
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title("Save")
+        .set_file_name(file.to_string_lossy());
+    if let Some(ext) = Path::new(file).extension().and_then(|e| e.to_str()) {
+        dialog = dialog.add_filter(ext.to_uppercase(), &[ext]);
+    }
+    if let Some(dir) = start.filter(|d| Path::new(d).is_dir()) {
+        dialog = dialog.set_directory(dir);
+    }
+    let Some(picked) = dialog.blocking_save_file() else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    exports.picked.lock().unwrap().insert(path.clone());
+    Ok(Some(path.to_string_lossy().into()))
+}
+
+/// Whether a remembered folder can still take exports (it may be deleted, or
+/// on a drive that is not there).
+#[tauri::command]
+async fn export_folder_ready(
+    dir: String,
+    roots: State<'_, Roots>,
+    exports: State<'_, Exports>,
+) -> Result<bool, String> {
+    let known = exports.dirs.get(&dir).or_else(|_| roots.get(&dir));
+    Ok(known.is_ok_and(|d| d.is_dir()))
+}
+
+/// Writes an exported file; the bytes are the raw request body. Where to is
+/// in the percent-encoded headers: `x-file`, a path from `pick_export_file`,
+/// or `x-dir` and `x-path`, a path in a folder. Returns the full path.
+#[tauri::command]
+async fn write_export(
+    request: Request<'_>,
+    roots: State<'_, Roots>,
+    exports: State<'_, Exports>,
+) -> Result<String, String> {
+    let InvokeBody::Raw(data) = request.body() else {
+        return Err("write_export needs the file's bytes as the body".into());
+    };
+    let full = if request.headers().contains_key("x-file") {
+        let file = PathBuf::from(header(&request, "x-file")?);
+        if !exports.picked.lock().unwrap().remove(&file) {
+            return Err(forbidden(format!("{} was not picked", file.display())));
+        }
+        file
+    } else {
+        let dir = header(&request, "x-dir")?;
+        exports.target(&roots, &dir, &header(&request, "x-path")?)?
+    };
+    if let Some(dir) = full.parent() {
+        fs::create_dir_all(dir).map_err(io_err)?;
+    }
+    write_whole(&full, data)?;
+    let path = shown(&full);
+    exports.written.lock().unwrap().insert(PathBuf::from(&path));
+    Ok(path)
+}
+
+/// Shows a file written by `write_export` in the file manager.
+#[tauri::command]
+async fn reveal_export(path: String, exports: State<'_, Exports>) -> Result<(), String> {
+    let file = PathBuf::from(&path);
+    if !exports.written.lock().unwrap().contains(&file) {
+        return Err(forbidden(format!("{path} was not exported by this app")));
+    }
+    tauri_plugin_opener::reveal_item_in_dir(&file).map_err(|e| e.to_string())
 }
 
 // ------------------------------------------------------------------ sidecar
@@ -327,6 +506,7 @@ fn main() {
         .setup(|app| {
             let config = app.path().app_config_dir()?;
             app.manage(Roots::load(config.join("folders.json")));
+            app.manage(Exports::new(config.join("exports.json")));
             // In development the window shows the Vite dev server instead.
             let child = if tauri::is_dev() {
                 None
@@ -341,7 +521,12 @@ fn main() {
             read_folder,
             read_file,
             write_file,
-            remove_file
+            remove_file,
+            pick_export_folder,
+            pick_export_file,
+            export_folder_ready,
+            write_export,
+            reveal_export
         ])
         .build(tauri::generate_context!())
         .expect("could not start yoshida");
@@ -356,8 +541,72 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::inside;
+    use super::{inside, pollutes, shown, write_whole, Exports, Roots};
     use std::fs;
+    use std::path::Path;
+
+    #[test]
+    fn exports_go_only_where_they_were_picked() {
+        let tmp = std::env::temp_dir().join(format!("yoshida-exports-{}", std::process::id()));
+        for d in ["cards/designs", "picked", "other"] {
+            fs::create_dir_all(tmp.join(d)).unwrap();
+        }
+        let tmp = tmp.canonicalize().unwrap();
+        let dir = |d: &str| tmp.join(d).to_string_lossy().into_owned();
+        let roots = Roots::load(tmp.join("folders.json"));
+        roots.add(tmp.join("cards"));
+        let exports = Exports::new(tmp.join("exports.json"));
+        exports.dirs.add(tmp.join("picked"));
+
+        // The project's folder: its `out` and nothing else.
+        let ok = exports.target(&roots, &dir("cards"), "out/forge/fire.png");
+        assert_eq!(ok.unwrap(), tmp.join("cards/out/forge/fire.png"));
+        for bad in [
+            "fire.png",
+            "designs/a.design.json",
+            "outer/x.png",
+            "out/../yoshida.json",
+            "../out/x.png",
+        ] {
+            assert!(
+                exports.target(&roots, &dir("cards"), bad).is_err(),
+                "{bad} should be refused"
+            );
+        }
+        // A picked folder: anything inside it. A folder nobody picked: nothing.
+        assert!(exports.target(&roots, &dir("picked"), "a/b.zip").is_ok());
+        assert!(exports.target(&roots, &dir("picked"), "../b.zip").is_err());
+        assert!(exports.target(&roots, &dir("other"), "b.zip").is_err());
+        // Picking for exports does not open the folder for reading.
+        assert!(roots.get(&dir("picked")).is_err());
+        // It is remembered.
+        assert!(Exports::new(tmp.join("exports.json"))
+            .dirs
+            .get(&dir("picked"))
+            .is_ok());
+
+        write_whole(&tmp.join("picked/x.png"), b"one").unwrap();
+        write_whole(&tmp.join("picked/x.png"), b"two").unwrap();
+        assert_eq!(fs::read(tmp.join("picked/x.png")).unwrap(), b"two");
+        assert_eq!(fs::read_dir(tmp.join("picked")).unwrap().count(), 1);
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn export_folders_inside_the_project() {
+        let root = Path::new("/p/cards");
+        assert!(pollutes(root, root));
+        assert!(pollutes(Path::new("/p/cards/exports"), root));
+        assert!(!pollutes(Path::new("/p/cards/out/print"), root));
+        assert!(!pollutes(Path::new("/p/cards-out"), root));
+    }
+
+    #[test]
+    fn windows_paths_are_shown_plain() {
+        assert_eq!(shown(Path::new(r"\\?\C:\Cards\a.png")), r"C:\Cards\a.png");
+        assert_eq!(shown(Path::new(r"\\?\UNC\nas\c\a.png")), r"\\nas\c\a.png");
+        assert_eq!(shown(Path::new("/home/a.png")), "/home/a.png");
+    }
 
     #[test]
     fn paths_stay_inside_the_folder() {
