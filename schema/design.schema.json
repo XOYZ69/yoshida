@@ -817,6 +817,22 @@
           "description": "Image: colour that replaces the picture's colours, keeping its alpha (an SVG with currentColor: only currentColor). Color literal or expression",
           "type": "string"
         },
+"source": {
+          "description": "Image: the part of the picture drawn, in the picture's own pixels (an SVG's width and height units); a sprite sheet cell. Cut to the picture",
+          "type": "object",
+          "required": ["x", "y", "w", "h"],
+          "additionalProperties": false,
+          "properties": {
+            "x": { "description": "Left edge. Number literal or expression", "type": ["number", "string"] },
+            "y": { "description": "Top edge. Number literal or expression", "type": ["number", "string"] },
+            "w": { "description": "Width. Number literal or expression", "type": ["number", "string"] },
+            "h": { "description": "Height. Number literal or expression", "type": ["number", "string"] }
+          }
+        },
+        "flip": {
+          "description": "Image: mirrors the picture: x left to right, y top to bottom, both. Or an expression that gives one",
+          "anyOf": [{ "enum": ["none", "x", "y", "both"] }, { "type": "string" }]
+        },
         "tint_strength": {
           "description": "Image: how much of the tint, 0 to 1 (default 1). Number literal or expression",
           "type": ["number", "string"]
@@ -1626,6 +1642,22 @@
               "tint": {
                 "description": "Colour that replaces the picture's colours, keeping its alpha (an SVG with currentColor: only currentColor). Color literal or expression",
                 "type": "string"
+              },
+"source": {
+                "description": "the part of the picture drawn, in the picture's own pixels (an SVG's width and height units); a sprite sheet cell. Cut to the picture",
+                "type": "object",
+                "required": ["x", "y", "w", "h"],
+                "additionalProperties": false,
+                "properties": {
+                  "x": { "description": "Left edge. Number literal or expression", "type": ["number", "string"] },
+                  "y": { "description": "Top edge. Number literal or expression", "type": ["number", "string"] },
+                  "w": { "description": "Width. Number literal or expression", "type": ["number", "string"] },
+                  "h": { "description": "Height. Number literal or expression", "type": ["number", "string"] }
+                }
+              },
+              "flip": {
+                "description": "mirrors the picture: x left to right, y top to bottom, both. Or an expression that gives one",
+                "anyOf": [{ "enum": ["none", "x", "y", "both"] }, { "type": "string" }]
               },
               "tint_strength": {
                 "description": "How much of the tint, 0 to 1 (default 1). Number literal or expression",

@@ -113,6 +113,9 @@ pub const PathFit = enum { contain, fill, cover, none };
 /// How a path layer decides what is inside its outlines.
 pub const FillRule = enum { nonzero, evenodd };
 pub const Smoothing = enum { nearest, bilinear };
+/// How an image layer mirrors its picture: `x` left to right, `y` top to
+/// bottom, `both` (turned half a turn).
+pub const Flip = enum { none, x, y, both };
 /// Error correction level of a QR code layer.
 pub const QrLevel = enum { low, medium, quartile, high };
 /// What a barcode layer draws; see `symbol.Format`.
@@ -476,6 +479,11 @@ pub const Layer = struct {
     fit_expr: ?Prop = null,
     smoothing: Smoothing = .bilinear,
     smoothing_expr: ?Prop = null,
+    /// The part of the picture drawn (`source`): x, y, w, h in the
+    /// picture's own pixels; null for the whole picture.
+    source: ?[4]Prop = null,
+    flip: Flip = .none,
+    flip_expr: ?Prop = null,
     /// A missing file hides the layer instead of being an error.
     optional: bool = false,
     /// Image: replaces the colours of the picture (an SVG's `currentColor`
@@ -1017,7 +1025,7 @@ fn kindFields(kind: LayerKind) []const []const u8 {
         .ellipse => &.{ "box", "fill", "stroke", "arc", "gradient" },
         .polygon => &.{ "points", "closed", "fill", "stroke", "shape", "box", "gradient" },
         .text => &.{ "text", "at", "font", "size", "color", "align", "wrap", "line_spacing", "max_lines", "max_width", "max_height", "min_size", "min_squeeze", "tracking", "stroke", "gradient", "shrink_group", "markup", "bold", "italic", "font_bold", "font_italic", "font_bold_italic", "icon_scale" },
-        .image => &.{ "src", "box", "fit", "smoothing", "optional", "radius", "clip", "tint", "tint_strength" },
+        .image => &.{ "src", "box", "fit", "smoothing", "optional", "radius", "clip", "tint", "tint_strength", "source", "flip" },
         .qr => &.{ "text", "box", "color", "fill", "margin", "level", "mode", "style", "eye", "eye_color", "logo", "logo_src" },
         .barcode => &.{ "format", "text", "box", "color", "fill", "margin", "check", "label", "label_text", "label_color", "label_gap", "font", "size", "align", "level", "mode", "ecc", "style", "eye", "eye_color", "logo", "logo_src" },
         .group => &.{"layers"},
@@ -3050,6 +3058,21 @@ fn compileLayer(l: *Loader, d: *Design, lsyms: []const expr.LayerSymbol, m: *con
                 layer.smoothing = got.lit orelse .bilinear;
                 layer.smoothing_expr = got.expr;
             }
+            if (m.get("flip")) |v| {
+                const got = try l.enumOrExpr(Flip, v, "flip", scope);
+                layer.flip = got.lit orelse .none;
+                layer.flip_expr = got.expr;
+            }
+            if (m.get("source")) |sn| if (try l.expectObject(sn, "source")) {
+                try l.checkFields(sn, &.{ "x", "y", "w", "h" }, "source");
+                var parts: [4]?Prop = .{ null, null, null, null };
+                for ([_][]const u8{ "x", "y", "w", "h" }, &parts) |key, *out| {
+                    if (sn.get(key)) |v| {
+                        out.* = try l.prop(v, .number, scope);
+                    } else try l.err(1102, sn.pos, "source needs \"{s}\"", .{key});
+                }
+                if (parts[0] != null and parts[1] != null and parts[2] != null and parts[3] != null) layer.source = .{ parts[0].?, parts[1].?, parts[2].?, parts[3].? };
+            };
             if (m.get("optional")) |v| {
                 if (v.data == .bool) layer.optional = v.data.bool else try l.err(1103, v.pos, "optional must be true or false", .{});
             }

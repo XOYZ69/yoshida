@@ -740,6 +740,22 @@ pub const Image = struct {
         gpa.free(img.px);
     }
 
+    /// A copy of the pixels x, y, w, h (inside the image), mirrored left to
+    /// right with `flip_x` and top to bottom with `flip_y`.
+    pub fn part(img: *const Image, gpa: Allocator, x: u32, y: u32, w: u32, h: u32, flip_x: bool, flip_y: bool) Allocator.Error!Image {
+        std.debug.assert(x + w <= img.w and y + h <= img.h and w > 0 and h > 0);
+        const px = try gpa.alloc(u16, @as(usize, w) * h * 4);
+        for (0..h) |row| {
+            const sy = y + (if (flip_y) h - 1 - row else row);
+            const from = img.px[(@as(usize, sy) * img.w + x) * 4 ..][0 .. @as(usize, w) * 4];
+            const to = px[row * w * 4 ..][0 .. @as(usize, w) * 4];
+            if (!flip_x) {
+                @memcpy(to, from);
+            } else for (0..w) |col| @memcpy(to[col * 4 ..][0..4], from[(w - 1 - col) * 4 ..][0..4]);
+        }
+        return .{ .w = w, .h = h, .px = px };
+    }
+
     /// Builds from straight-alpha 16-bit RGBA.
     pub fn fromStraight(gpa: Allocator, w: u32, h: u32, straight: []const u16) Allocator.Error!Image {
         const px = try gpa.alloc(u16, @as(usize, w) * h * 4);

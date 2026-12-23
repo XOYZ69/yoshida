@@ -180,7 +180,7 @@ Written by the editor. The command line does not read it. An approval stays vali
 
 - `$schema` (string)
 - `format` (1 | 2, required): The editor writes 2. Format 1 has a single "note" per card instead of "comments".
-- `cards` ({ name: { name: { status, hash, by, at, note, comments, content } } }): Reviews by card file path, then by card id. A card without an entry is unreviewed.
+- `cards` ({ name: { name: { status, hash, look, by, at, note, comments, content } } }): Reviews by card file path, then by card id. A card without an entry is unreviewed.
 
 ### `*.design.json`, a design
 
@@ -407,6 +407,12 @@ Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.
 - `radius` (number|expr): Clips the image to a box with rounded corners
 - `clip` ([[number|expr, ...], ...]): Clips the image to this polygon
 - `tint` (string): Colour that replaces the picture's colours, keeping its alpha (an SVG with currentColor: only currentColor). Color literal or expression
+- `source` ({ x, y, w, h }): the part of the picture drawn, in the picture's own pixels (an SVG's width and height units); a sprite sheet cell. Cut to the picture
+  - `x` (number|expr, required): Left edge. Number literal or expression
+  - `y` (number|expr, required): Top edge. Number literal or expression
+  - `w` (number|expr, required): Width. Number literal or expression
+  - `h` (number|expr, required): Height. Number literal or expression
+- `flip` ("none" | "x" | "y" | "both" | string): mirrors the picture: x left to right, y top to bottom, both. Or an expression that gives one
 - `tint_strength` (number|expr): How much of the tint, 0 to 1 (default 1). Number literal or expression
 
 Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.bottom`, `bounds.w`, `bounds.h`, `bounds.cx`, `bounds.cy`, `opacity`, `visible`, `rotate`, `box.x`, `box.y`, `box.w`, `box.h`, `src`.
@@ -727,7 +733,7 @@ Reported as `file:line:column: severity[code]: message`; `yoshida check --format
 - 3106 error: Text result over 10 000 bytes (at render time)
 - 3107 error: Argument out of range: `roman` outside 1 to 3999, an empty `part` separator, `rand_int` with `lo` greater than `hi` (at render time)
 - 3108 error: QR code text too long for its error correction level (at render time)
-- 3109 error: An `anchor`, `align` or `fit` expression gives a word that is not one of the options, or a baseline anchor on a layer that is not text (at render time)
+- 3109 error: An `anchor`, `align`, `fit` or `flip` expression gives a word that is not one of the options, or a baseline anchor on a layer that is not text (at render time)
 - 3110 error: A polygon whose points come from point runs has fewer than 3 points (2 for an open polygon) (at render time)
 - 3111 error: A `barcode` layer's text cannot be encoded: characters the format does not hold, text too long for the symbol (at render time)
 - 3112 error: An EAN, UPC or ITF-14 text has the wrong number of digits, or a wrong check digit (at render time)
@@ -745,6 +751,7 @@ Reported as `file:line:column: severity[code]: message`; `yoshida check --format
 - 3213 hint: A `barcode` text was changed to fit its format: a leading 0 added to ITF digits, start and stop added to Codabar
 - 3214 warning: A 1D code's label is wider than its bars, or the box is too short for bars and label (the label is left out)
 - 3215 warning: A repeat grid has more iterations than `columns` x `rows` cells; the rest are left out
+- 3216 warning: An image layer's `source` rectangle has nothing of the picture in it; nothing is drawn
 - 4001 error: Image not found or unreachable (placeholder in preview)
 - 4002 error: Image could not be decoded
 - 4003 warning: Neither the font nor the bundled fallback fonts have glyphs for some characters (drawn as boxes)
