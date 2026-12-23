@@ -37,7 +37,7 @@ Run in `web/`. These need no browser, only the built WASM modules (`npm run wasm
 | `tests/hexcolor.mjs` | the hex colour helper against the core's rules |
 | `tests/progress-math.mjs` | export progress and time left |
 | `tests/project-stage.mjs` | the Project stage: what is still to do per design and set, files and layers and unused assets, edits of `yoshida.json` that keep unknown keys |
-| `tests/review-stage.mjs` | the Review stage: card statuses, the status, set and problem filters with their counts, stepping through what a filter keeps, the thumbnail grid's rows, the pixel and value diff, which kept approval pictures go |
+| `tests/review-stage.mjs` | the Review stage: card statuses, the status, set and problem filters with their counts, stepping through what a filter keeps, the thumbnail grid's rows, the pixel and value diff, which kept approval pictures go (by last use, the latest of a reviewed card staying) |
 
 Run one with the command at the top of the file, for example `node tests/expr-core.mjs`.
 
@@ -73,7 +73,7 @@ node tests/ui-organise.mjs http://localhost:4173/
 | `ui-file-types.mjs` | the Files tab: icons per file kind, selected file details, upload target, size column |
 | `ui-components.mjs` | components (create, include, edit in place, detach, duplicate) and colour tags |
 | `ui-project.mjs` | the Project stage: the to-do overview and its links, card checks in the background, stats and render cost, every setting of `yoshida.json` with undo, a broken manifest left alone, 100 sets with 2,000 cards |
-| `ui-review-stage.mjs` | the Review stage: thumbnails with status, filters by status, set and problems, keyboard review, the large view, export, the before/after of a changed card (and the message when no approved picture is kept), 100 sets with 2,000 cards with only the cards in view drawn |
+| `ui-review-stage.mjs` | the Review stage: thumbnails with status, filters by status, set and problems, keyboard review, the large view, export, the before/after of a changed card (and the message when no approved picture is kept), the guards of marking and the keys (refused marks, held keys, hidden cards, floating windows, Enter after J), shared ids, broken designs, the kept pictures after needs changes, pruning, failing storage, a slow load and a deleted card, 100 sets with 2,000 cards with only the cards in view drawn |
 
 A failed run writes screenshots to `web/test-results/`; CI uploads them as the `ui-test-results` artifact. When you change an example, update the tests that read it: several look for specific cards, layers and values of the poker and board game examples.
 
