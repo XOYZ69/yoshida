@@ -105,6 +105,15 @@ let anc = $state({ r: 0, c: 1 });
 let editing = $state<{
 	r: number;
 	c: number;
+	/**
+	 * The card (a position in the file), the column and, to set many, the
+	 * selected cards, all taken when the editor opens: the order shown can
+	 * change while typing (a review filter, a sort, a check), the cards
+	 * cannot.
+	 */
+	row: number;
+	key: string;
+	rows: number[];
 	text: string;
 	rect: { left: number; top: number; width: number; height: number };
 	many: boolean;
@@ -358,6 +367,9 @@ function startEdit(initial: string | null, many: boolean) {
 	editing = {
 		r: cur.r,
 		c: cur.c,
+		row,
+		key: col.key,
+		rows: selRows.filter(editable),
 		text: initial ?? text,
 		rect: { left, top, width: col.width, height: ROW },
 		many,
@@ -369,13 +381,14 @@ function submit(text: string, leave: Leave) {
 	const e = editing;
 	editing = null;
 	if (!e) return;
-	const col = columns[e.c];
+	const c = columns.findIndex((x) => x.key === e.key);
+	const col = columns[c];
 	const many = e.many || leave === "many";
-	const rows = many ? selRows.filter(editable) : [order[e.r]];
+	const rows = many ? e.rows : [e.row];
 	if (col) {
 		if (col.kind === "id") {
 			const id = text.trim();
-			if (id && id !== cell(order[e.r], "id").text) onedit([{ row: order[e.r], key: "id", value: id }], "card id");
+			if (id && id !== cell(e.row, "id").text) onedit([{ row: e.row, key: "id", value: id }], "card id");
 		} else if (col.field) {
 			const p = parseCell(col.field, text);
 			if (!p.ok) say(p.error);
@@ -389,10 +402,13 @@ function submit(text: string, leave: Leave) {
 			}
 		}
 	}
-	if (leave === "down") moveTo(e.r + 1, e.c);
-	else if (leave === "up") moveTo(e.r - 1, e.c);
-	else if (leave === "right") moveTo(e.r, e.c + 1);
-	else if (leave === "left") moveTo(e.r, e.c - 1);
+	// Moves on from where the card is shown now.
+	const r = order.indexOf(e.row);
+	const at = { r: r >= 0 ? r : cur.r, c: c >= 0 ? c : cur.c };
+	if (leave === "down") moveTo(at.r + 1, at.c);
+	else if (leave === "up") moveTo(at.r - 1, at.c);
+	else if (leave === "right") moveTo(at.r, at.c + 1);
+	else if (leave === "left") moveTo(at.r, at.c - 1);
 	if (leave !== "stay") focus();
 	else tick().then(() => {
 		if (!document.activeElement || document.activeElement === document.body) focus();
@@ -414,6 +430,11 @@ function fillDown() {
 	if (sel.r1 === sel.r0) return;
 	const edits: GridEdit[] = [];
 	const top = order[sel.r0];
+	// An unreadable card has no values to give: they would all be cleared.
+	if (!editable(top)) {
+		say("The top card cannot be read, so there is nothing to fill down; fix it in the file first.");
+		return;
+	}
 	for (let c = sel.c0; c <= sel.c1; c++) {
 		const col = columns[c];
 		if (col?.kind !== "param") continue;
@@ -680,7 +701,7 @@ const colClass = $derived(
   </div>
 </div>
 {#if editing}
-  {@const col = columns[editing.c]}
+  {@const col = columns.find((x) => x.key === editing!.key)}
   <CellEditor
     field={col?.kind === 'id' ? null : (col?.field ?? null)}
     text={editing.text}
