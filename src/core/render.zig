@@ -3023,10 +3023,15 @@ const Ctx = struct {
     /// The canvas rectangle the children of group `gi` can draw in: each
     /// visible child's bounds with room for strokes, glyphs and effects,
     /// turned by the child's rotation. A child group counts with its own
-    /// bounds; null when no child is visible.
+    /// bounds and what its children draw (their effects and rotation
+    /// included, through every level); a repeated child group, whose
+    /// children are only known per iteration, counts as the whole plane
+    /// (infinite sides, which `plainGroupBox` cuts to the canvas). Null
+    /// when no child is visible.
     fn childrenExtent(ctx: *Ctx, gi: usize) Failed!?[4]f64 {
         const l = &ctx.d.layers[gi];
-        var b = [4]f64{ std.math.inf(f64), std.math.inf(f64), -std.math.inf(f64), -std.math.inf(f64) };
+        const inf = std.math.inf(f64);
+        var b = [4]f64{ inf, inf, -inf, -inf };
         var ci = gi + 1;
         while (ci < l.end) : (ci += 1) {
             const child = &ctx.d.layers[ci];
@@ -3034,7 +3039,11 @@ const Ctx = struct {
             const list: []const Resolved = if (child.repeat != null) try ctx.repeatInstances(ci) else (try ctx.resolve(ci))[0..1];
             for (list) |*cr| {
                 if (!cr.visible) continue;
+                if (child.kind == .group and child.repeat != null) return .{ -inf, -inf, inf, inf };
                 var cb: [4]f64 = if (child.kind == .group) .{ cr.left, cr.top, cr.left + cr.w, cr.top + cr.h } else layerBounds(child, cr);
+                if (child.kind == .group) if (try ctx.childrenExtent(ci)) |inner| {
+                    cb = .{ @min(cb[0], inner[0]), @min(cb[1], inner[1]), @max(cb[2], inner[2]), @max(cb[3], inner[3]) };
+                };
                 if (child.effects.len > 0) {
                     const g = try ctx.effectGrow(child);
                     cb = .{ cb[0] - g, cb[1] - g, cb[2] + g, cb[3] + g };
@@ -3043,7 +3052,8 @@ const Ctx = struct {
                 b = .{ @min(b[0], cb[0]), @min(b[1], cb[1]), @max(b[2], cb[2]), @max(b[3], cb[3]) };
             }
         }
-        if (!(b[0] <= b[2] and b[1] <= b[3]) or !std.math.isFinite(b[0] + b[1] + b[2] + b[3])) return null;
+        if (std.math.isNan(b[0] + b[1] + b[2] + b[3])) return .{ -inf, -inf, inf, inf };
+        if (!(b[0] <= b[2] and b[1] <= b[3])) return null;
         return b;
     }
 
@@ -4814,6 +4824,39 @@ test "a rotated group without effects gets a scratch bitmap of its children, not
     // Not turned: never more than the canvas.
     const flat = Ctx.plainGroupBox(.{ -500, -500, 5000, 5000 }, 0, .{ 0, 0 }, 300, 200);
     try std.testing.expectEqual([4]f64{ -2, -2, 302, 202 }, flat);
+}
+
+test "a translucent or rotated group keeps what grandchildren draw past their group" {
+    // A shadow 150 pixels to the right, a wide stroke and a turned bar,
+    // each inside a plain group inside a translucent (or turned) group:
+    // the outer group's scratch bitmap must reach them all.
+    const gpa = std.testing.allocator;
+    var b = (try testRenderDesign(gpa,
+        \\{ "format": 1, "name": "t", "canvas": { "width": 400, "height": 300, "background": "#FFFFFF" },
+        \\  "layers": [
+        \\    { "id": "g1", "type": "group", "opacity": 0.8, "layers": [
+        \\      { "id": "inner", "type": "group", "layers": [
+        \\        { "id": "sh", "type": "rect", "box": { "x": 20, "y": 20, "w": 40, "h": 40 }, "fill": "#FF0000", "effects": [{ "type": "shadow", "x": 150, "y": 0, "blur": 0, "color": "#0000FF" }] },
+        \\        { "id": "ln", "type": "polygon", "closed": false, "points": [[150, 250], [250, 250]], "stroke": { "color": "#00FF00", "width": 200 } }
+        \\      ] }
+        \\    ] },
+        \\    { "id": "g2", "type": "group", "rotate": 1, "layers": [
+        \\      { "id": "inner2", "type": "group", "layers": [
+        \\        { "id": "bar", "type": "rect", "rotate": 90, "box": { "x": 340, "y": -100, "w": 280, "h": 10 }, "fill": "#000000" }
+        \\      ] }
+        \\    ] }
+        \\  ] }
+    , .{}, null)).?;
+    defer b.deinit(gpa);
+    // The shadow (blue under 0.8 opacity).
+    const sh = pixel(&b, 190, 40);
+    try std.testing.expect(sh[2] > 60000 and sh[0] < 20000);
+    // The stroke 100 pixels above its line (green).
+    const st = pixel(&b, 200, 160);
+    try std.testing.expect(st[1] > 60000 and st[0] < 20000);
+    // The bar turned down around its corner: x = 330 to 340, y = -100 to 180.
+    const bar = pixel(&b, 335, 50);
+    try std.testing.expect(bar[0] < 10000 and bar[1] < 10000);
 }
 
 /// Renders `design` with a 2 x 1 picture "p.png" (red, blue) and "p.svg"
