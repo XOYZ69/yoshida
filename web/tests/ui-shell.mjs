@@ -111,6 +111,11 @@ await shot("design");
 await blur();
 const h0 = await historyLength();
 await p.keyboard.press("3");
+// The stages other than Design load on first use.
+await p
+	.locator("[data-testid=data-grid]")
+	.waitFor({ timeout: 5000 })
+	.catch(() => {});
 ok("key 3 shows Data", (await stage()) === "data");
 ok(
 	"Data shows the cards of the set in a grid",
@@ -148,6 +153,11 @@ for (const [key, name] of [
 	["5", "review"],
 ]) {
 	await p.keyboard.press(key);
+	// The stages other than Design load on first use.
+	await p
+		.locator(`[data-testid=stage-${name}]`)
+		.waitFor({ timeout: 5000 })
+		.catch(() => {});
 	ok(
 		`key ${key} shows ${name}`,
 		(await stage()) === name &&

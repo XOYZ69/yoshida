@@ -208,6 +208,8 @@ await openZip("search", {
 
 await blur();
 await p.keyboard.press("Control+Shift+F");
+// The search window loads on first use.
+await win().waitFor({ timeout: 5000 }).catch(() => {});
 ok("Ctrl+Shift+F opens the search window", await win().isVisible());
 ok(
 	"with the focus in its field",
