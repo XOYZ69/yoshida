@@ -110,6 +110,10 @@ export function openSettings(tab?: SettingsTab) {
 }
 
 export function closeSettings() {
+	// A field being typed in keeps its value: it is written when it loses the
+	// focus, which it does not when it just goes.
+	const at = document.activeElement as HTMLElement | null;
+	if (at?.closest('[data-testid="settings-window"]')) at.blur();
 	settingsWindow.open = false;
 }
 

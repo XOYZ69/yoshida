@@ -1,11 +1,11 @@
 <script lang="ts">
 // The settings window: "User" (this browser) and "Project" (yoshida.json,
 // the same settings as the Project stage's).
-import { onMount } from "svelte";
 import type { Go } from "../projectstage/go";
 import ProjectSettings from "../projectstage/Settings.svelte";
 import type { Project } from "../state/project.svelte";
 import type { Reviewer } from "../state/reviewer.svelte";
+import { closeOnEscape } from "../ui/escape";
 import FoldAll from "../ui/FoldAll.svelte";
 import Window from "../ui/Window.svelte";
 import {
@@ -47,34 +47,6 @@ $effect(() => {
 	].map((x) => (x.dataset.testid ?? "").slice("settings-cat-".length));
 });
 
-// Focus goes into the window, and back when it closes.
-onMount(() => {
-	const was = document.activeElement as HTMLElement | null;
-	body
-		?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-		?.focus();
-	return () => was?.isConnected && was.focus();
-});
-
-/** Esc closes, also when nothing has the focus; an open list or dialog takes it first. */
-function onescape(e: KeyboardEvent) {
-	if (e.key !== "Escape") return;
-	const at = document.activeElement as HTMLElement | null;
-	if (at && at !== document.body && !at.closest(".win")?.contains(body ?? null))
-		return;
-	if (
-		document.querySelector(
-			'[aria-modal="true"], [role="menu"], .pop [role="listbox"]',
-		)
-	)
-		return;
-	e.preventDefault();
-	e.stopPropagation();
-	// A field being typed in keeps its value.
-	at?.blur();
-	closeSettings();
-}
-
 function ontabkey(e: KeyboardEvent) {
 	if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
 	e.preventDefault();
@@ -86,10 +58,8 @@ function ontabkey(e: KeyboardEvent) {
 }
 </script>
 
-<svelte:window onkeydowncapture={onescape} />
-
 <Window key="settings" title="Settings" width={720} height={560} minWidth={380} minHeight={220} onclose={closeSettings}>
-  <div class="settings-win" bind:this={body} data-testid="settings-window">
+  <div class="settings-win" bind:this={body} use:closeOnEscape={{ close: closeSettings, first: '[role="tab"][aria-selected="true"]' }} data-testid="settings-window">
     <div class="tabs">
       <div class="tablist" role="tablist" aria-label="Settings">
         {#each TABS as t (t.id)}

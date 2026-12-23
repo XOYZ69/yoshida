@@ -13,6 +13,7 @@ import {
 	SATURATIONS,
 	SET_LABELS,
 	type SetLabel,
+	withChroma,
 } from "./prefs";
 import { prefs } from "./state.svelte";
 
@@ -37,6 +38,13 @@ const showExport = (b: QuickExport, on: boolean) =>
 		QUICK_EXPORTS.filter((x) => (x === b ? on : shown.includes(x))),
 	);
 let done = $state("");
+
+/** A palette's colour as the saturation chosen shows it. */
+const factor = $derived(
+	SATURATIONS.find((s) => s.id === prefs.get("saturation"))?.factor ?? 1,
+);
+const swatch = (token: string) =>
+	factor === 1 ? `var(--${token})` : withChroma(`var(--${token})`, factor);
 </script>
 
 {#snippet choice(label: string, name: string, options: readonly { id: string; label: string }[], value: string, set: (v: string) => void)}
@@ -61,7 +69,7 @@ let done = $state("");
         <label class="pal" title={p.note}>
           <input type="radio" name="setting-palette" value={p.id} checked={prefs.get('palette') === p.id} onchange={() => prefs.set('palette', p.id)} data-testid="setting-palette-{p.id}" />
           <span class="pn">{p.label}</span>
-          <span class="sws" data-palette={p.id} aria-hidden="true">{#each layerTags as t}<i style:background="var(--tag-{t})"></i>{/each}<i class="cmp"></i></span>
+          <span class="sws" data-palette={p.id} aria-hidden="true">{#each layerTags as t}<i style:background={swatch(`tag-${t}`)}></i>{/each}<i class="cmp" style:background={swatch('component')}></i></span>
         </label>
       {/each}
     </div>
@@ -223,6 +231,5 @@ let done = $state("");
   }
   .sws .cmp {
     margin-left: 4px;
-    background: var(--component);
   }
 </style>
