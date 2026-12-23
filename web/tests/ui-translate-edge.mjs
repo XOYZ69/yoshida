@@ -1,9 +1,10 @@
 // The Translate stage's edge cases: a card id given twice and a target
 // listed twice (the stage stays whole), writing while a filter hides the
-// written row, pasting back after switching languages, tables without the
-// shown language's column, list items written by their key, numbers pasted
-// twice, formula-like cells in a CSV, the fit of the card shown, a draft
-// kept while its row leaves the view, and one undo step per write.
+// written row, pasting back after switching languages, numbers pasted twice
+// or backwards, formula-like cells in a CSV and ids without their zeros, a
+// review in a language and the strings of another design, the fit of the
+// card shown, a draft kept while its row leaves the view, one undo step per
+// write, and list items written by their key.
 //
 //   node tests/ui-translate-edge.mjs [http://localhost:4173/]
 import { readFileSync } from "node:fs";
@@ -123,12 +124,7 @@ const row = (where, field) =>
 	p.locator(
 		`[data-testid=strings-row]:has(.where:text-is("${where}")):has(.field:text-is("${field}"))`,
 	);
-const target = (where, field) => row(where, field).locator(".tgt");
 const show = (id) => p.click(`[data-testid=translate-show-${id}]`);
-const showCount = async (id) =>
-	Number(
-		await p.locator(`[data-testid=translate-show-${id}] .num`).innerText(),
-	);
 const blur = () => p.evaluate(() => document.activeElement?.blur());
 
 const design = {
