@@ -289,7 +289,9 @@ ok(
 
 // ------------------------------------------------------------ an edit
 // The window is in the way: down by its title.
-const bar = await p.locator('.win .title:has-text("Language check")').boundingBox();
+const bar = await p
+	.locator('.win .title:has-text("Language check")')
+	.boundingBox();
 await p.mouse.move(bar.x + 60, bar.y + 10);
 await p.mouse.down();
 await p.mouse.move(bar.x + 60, 560, { steps: 4 });
