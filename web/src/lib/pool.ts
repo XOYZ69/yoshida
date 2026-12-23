@@ -1,6 +1,6 @@
 // Render workers beside the one of the preview (engine.ts), for what can wait:
 // Review proxies, the watch strip, the Translate stage's pictures, the card
-// browser and exports. The preview keeps its own worker, so it never waits
+// browser, exports and card checks. The preview keeps its own worker, so it never waits
 // for a card drawn here; while that worker is busy this pool runs one fewer.
 //
 // Workers start when there is something to draw and end after IDLE_MS
@@ -18,9 +18,14 @@ import type { CoreLimits } from "./engine";
 type Files = ReadonlyMap<string, Uint8Array>;
 /** A request for one card (worker.ts): `args` are its render arguments. */
 export type CardRequest = {
-	/** "langs" evaluates the card in several languages without drawing it. */
-	op: "render" | "encode" | "svg" | "langs";
+	/**
+	 * `langs` evaluates the card in several languages without drawing it,
+	 * `checkCards` several cards, from `card` on.
+	 */
+	op: "render" | "encode" | "svg" | "langs" | "checkCards";
 	args: { set: string; card: number; scale?: number; [key: string]: unknown };
+	/** After everything that is not `later`: a pass over the project, not something on screen. */
+	later?: boolean;
 	[key: string]: unknown;
 };
 type Job = {
@@ -51,6 +56,9 @@ const picture = /\.(png|jpe?g|webp|gif|bmp|svg)$/i;
 const IDLE_MS = 20000;
 /** What a kind of card is taken to need until one was drawn. */
 const GUESS = 64 * 2 ** 20;
+
+/** The kind of a card or language check, of any set. */
+const CHECK = "checkCards";
 
 const isLarge = (path: string, d: Uint8Array) =>
 	d.length >= LARGE && picture.test(path);
@@ -162,16 +170,25 @@ export class RenderPool {
 				.map(([p]) => p);
 		}
 		const { set, card } = msg.args;
-		const hint = likelyFiles(this.#valuesOf(set, card), this.#large);
+		const to = typeof msg.args.to === "number" ? msg.args.to : card + 1;
+		const values: unknown[] = [];
+		for (let i = card; i < to; i++) values.push(this.#valuesOf(set, i));
+		const hint = likelyFiles(values, this.#large);
 		return new Promise<T>((resolve, reject) => {
-			this.#queue.push({
+			const job: Job = {
 				msg,
 				group,
 				hint,
-				kind: `${msg.op}\u0000${msg.args.set}\u0000${msg.args.scale ?? 1}`,
+				kind:
+					msg.op === "checkCards" || msg.op === "langs"
+						? CHECK
+						: `${msg.op}\u0000${msg.args.set}\u0000${msg.args.scale ?? 1}`,
 				resolve: resolve as (v: unknown) => void,
 				reject,
-			});
+			};
+			const at = msg.later ? -1 : this.#queue.findIndex((j) => j.msg.later);
+			if (at < 0) this.#queue.push(job);
+			else this.#queue.splice(at, 0, job);
 			this.pump();
 		});
 	}
@@ -190,7 +207,12 @@ export class RenderPool {
 		if (busy.length >= this.#most - (this.#previewBusy() ? 1 : 0)) return false;
 		const need = this.#needOf(job.kind);
 		// The first of its kind shows what it needs before others follow.
-		if (need === undefined && busy.some((h) => h.job?.kind === job.kind))
+		// (A check has no bitmap, so nothing large to find out.)
+		if (
+			need === undefined &&
+			job.kind !== CHECK &&
+			busy.some((h) => h.job?.kind === job.kind)
+		)
 			return false;
 		const each = Math.max(
 			need ?? GUESS,

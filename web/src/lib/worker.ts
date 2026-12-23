@@ -95,13 +95,7 @@ type Msg = { id: number } & (
 	| ({ op: "langs"; args: object } & Background)
 	| { op: "renderAll"; args: object; ids: string[] }
 	| { op: "measure"; args: object; cards: number[] }
-	| {
-			op: "checkCards";
-			set: string;
-			date: string;
-			now: string;
-			lang?: string;
-	  }
+	| ({ op: "checkCards"; args: object } & Background)
 	| { op: "scope"; set: string; path: string; component_preview?: object }
 	| {
 			op: "barcode";
@@ -300,6 +294,14 @@ async function fetchMissing(urls: string[]): Promise<boolean> {
 	return any;
 }
 
+/** Drops the decoded pictures when they take more than `cache` bytes. */
+function trimTo(cache: number | undefined) {
+	if (cache !== undefined && wasm!.trim(cache)) {
+		filled.clear();
+		trimmed = true;
+	}
+}
+
 async function render(
 	args: object,
 	op: "render" | "svg" | "check_langs" = "render",
@@ -320,11 +322,24 @@ async function render(
 	) {
 		r = request({ op, ...args });
 	}
-	if (extra.cache !== undefined && wasm!.trim(extra.cache)) {
-		filled.clear();
-		trimmed = true;
-	}
+	trimTo(extra.cache);
 	return r;
+}
+
+/** Evaluates cards without drawing them; `ms` is the time it took. */
+async function checkCards(args: object, extra: Background) {
+	trimmed = false;
+	const t0 = performance.now();
+	const req = { op: "check_cards", ...args };
+	if (extra.hint?.length) await fetchFiles(extra.hint);
+	let r = request(req);
+	while (
+		r.json.missing_files?.length &&
+		(await fetchFiles(r.json.missing_files))
+	)
+		r = request(req);
+	trimTo(extra.cache);
+	return { result: { ...r.json, ms: performance.now() - t0 } };
 }
 
 /** The pixels of a render as a small picture file, at the size the scale gives the card; null where that fails. */
@@ -573,15 +588,7 @@ async function handle(
 			};
 		}
 		case "checkCards":
-			return {
-				result: request({
-					op: "check_cards",
-					set: msg.set,
-					date: msg.date,
-					now: msg.now,
-					...(msg.lang ? { lang: msg.lang } : {}),
-				}).json,
-			};
+			return checkCards(msg.args, msg);
 		case "barcode":
 		case "scope":
 		case "eval": {

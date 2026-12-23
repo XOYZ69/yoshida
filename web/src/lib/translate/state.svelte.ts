@@ -227,6 +227,7 @@ export class TranslateUi {
 			return asked.length
 				? set.cards.map((_, card) => ({
 						op: "langs",
+						later: true,
 						args: { set: set.name, card, langs: asked, ...clock },
 					}))
 				: [];

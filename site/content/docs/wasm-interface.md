@@ -117,7 +117,7 @@ The card as an [SVG file](@/docs/command-line.md#svg) (the binary result). `set`
 
 ### `check_cards`
 
-Evaluates every card of the set without drawing (like `yoshida check`) and returns `{ "pages": 0, "diagnostics": [...] }`. URL images that are not in the file system are skipped.
+Evaluates every card of the set without drawing (like `yoshida check`) and returns `{ "pages": 0, "diagnostics": [...] }`. URL images that are not in the file system are skipped. `"from"` and `"to"` (not included, counted from 0) check only those cards, so a page can split a large set over several workers.
 
 ### `pdf`
 

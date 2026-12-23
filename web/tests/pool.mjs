@@ -9,6 +9,7 @@ import {
 	memoryFor,
 	rendererThreads,
 } from "../src/lib/budget.ts";
+import { joinDiagnostics } from "../src/lib/diagnostics.ts";
 
 let failed = 0;
 const ok = (name, cond, extra = "") => {
@@ -295,6 +296,60 @@ const card = (i, scale = 1) => ({
 	);
 	p.setBudget({ workers: 0, workerBytes: 0, pictureBytes: 0, proxies: 0 });
 	eq("one core: the workers end", live().length, 0);
+}
+
+{
+	const { p } = pool(2);
+	p.module = {};
+	const check = (from, to) => ({
+		op: "checkCards",
+		later: true,
+		args: { set: "s", card: from, from, to },
+	});
+	const all = [0, 2, 4, 6].map((i) => p.run(check(i, i + 2)));
+	eq(
+		"card checks start together",
+		busy().map((w) => w.card.op),
+		["checkCards", "checkCards"],
+	);
+	eq("with the pictures of all their cards", busy()[0].card.hint, [
+		"art0.png",
+		"art1.png",
+	]);
+	all.push(p.run(card(9)));
+	busy()[0].answer();
+	await tick();
+	ok(
+		"a card goes before the checks that wait",
+		busy().some((w) => w.card.op === "render"),
+	);
+	while (busy().length) {
+		busy()[0].answer();
+		await tick();
+	}
+	eq("and every check is done", await Promise.all(all), [0, 2, 4, 6, 9]);
+}
+{
+	const d = (message, card = null, hint = null) => ({
+		severity: "error",
+		code: 1,
+		file: "f",
+		path: "",
+		line: 1,
+		col: 1,
+		span: [0, 0],
+		message,
+		hint,
+		card,
+	});
+	eq(
+		"the parts of a check are one list, each problem once",
+		joinDiagnostics([
+			[d("project"), d("a", "1")],
+			[d("project", null, "x"), d("a", "2"), d("a", "1")],
+		]).map((x) => x.message + (x.card ?? "")),
+		["project", "a1", "a2"],
+	);
 }
 
 console.log(failed ? `${failed} check(s) failed` : "all checks passed");

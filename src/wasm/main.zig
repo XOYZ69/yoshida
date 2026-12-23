@@ -116,10 +116,12 @@
 //! that `request_input` hands it. sheet_card with "prepared":true,
 //! "width","height" and "dpi" places the RGBA pixels of a render given the
 //! same way. The files are the same, byte for byte, as when one instance
-//! draws every card.
+//! draws every card. check_cards with "from" and "to" (not included) checks
+//! only those cards; the diagnostics of the parts one after another, without
+//! those that repeat (`diag.List.add`), are those of the whole set.
 //!
 //! Files that are not here yet: `vfs_stub` names one without its content. A
-//! render or svg that reads it lists it in "missing_files" (the page adds it
+//! render, svg or check_cards that reads it lists it in "missing_files" (the page adds it
 //! with `vfs_fill` and asks again), so an instance only holds the pictures
 //! it draws. `trim` drops the decoded pictures above a size.
 //!
@@ -527,6 +529,19 @@ fn cardOf(req: *const y.json.Node) usize {
     if (c.data != .number or !(c.data.number >= 0)) return 0;
     const max: f64 = @floatFromInt(std.math.maxInt(u32));
     return if (c.data.number >= max) std.math.maxInt(u32) else @intFromFloat(c.data.number);
+}
+
+/// The cards "from" up to "to" (not included) of `n`; every card without them.
+fn cardRange(req: *const y.json.Node, n: usize) struct { usize, usize } {
+    const at = struct {
+        fn at(r: *const y.json.Node, key: []const u8, none: usize, max: usize) usize {
+            const c = r.get(key) orelse return none;
+            if (c.data != .number or !(c.data.number >= 0)) return none;
+            return if (c.data.number >= @as(f64, @floatFromInt(max))) max else @intFromFloat(c.data.number);
+        }
+    }.at;
+    const to = at(req, "to", n, n);
+    return .{ @min(at(req, "from", 0, n), to), to };
 }
 
 /// The optional "scale" of a request (1 when absent or not a number; the
@@ -1081,7 +1096,9 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
         if (set.ok) {
             var pdf = try y.pdf.Writer.init(gpa);
             defer pdf.deinit();
-            for (0..set.cards.len) |i| {
+            // check_cards: "from" and "to" (not included) take some of the cards.
+            const from, const to = if (dry) cardRange(&req, set.cards.len) else .{ 0, set.cards.len };
+            for (from..to) |i| {
                 if (vector and !dry) {
                     if (try addVectorPage(&pdf, a, set, i, date, clock, marks, rasterScale(&req), &diags)) pages += 1;
                     continue;
@@ -1101,6 +1118,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
         }
         try w.print("{{\"pages\":{d},\"diagnostics\":", .{pages});
         try diags.writeJson(w);
+        try writeMissingFiles(w);
         try w.writeAll("}");
         return 0;
     }

@@ -2,6 +2,7 @@
 
 import type { Budget } from "./budget";
 import type { Placed } from "./design";
+import { joinDiagnostics } from "./diagnostics";
 import type { PrintRequest } from "./exportPlan";
 import type { EvalResult } from "./expr/live";
 import { Ahead, type CardRequest, RenderPool } from "./pool";
@@ -349,6 +350,9 @@ export type CoreLimits = {
 	set_cards?: number | null;
 };
 
+/** The cards of one part of a card check. */
+const CHECK_CARDS = 16;
+
 export class Engine {
 	private worker: Worker;
 	private nextId = 1;
@@ -519,14 +523,45 @@ export class Engine {
 		return r;
 	}
 
-	/** Every card of a set evaluated without drawing: errors that depend on card data. With `lang`, in that language. */
-	checkCards(set: string, clock: Clock, lang?: string) {
-		return this.call<{ diagnostics: Diagnostic[] }>({
-			op: "checkCards",
-			set,
-			...clock,
-			lang,
-		});
+	/**
+	 * Every card of a set evaluated without drawing: errors that depend on
+	 * card data. With `lang`, in that language. A few cards at a time, on the
+	 * render workers where there are some, so neither the preview nor other
+	 * cards wait for a whole set; `ms` is the time they took together.
+	 */
+	async checkCards(set: string, clock: Clock, lang?: string) {
+		// The last part has no end: cards may have been added since the check.
+		const n = this.cards.get(set)?.length ?? 0;
+		const parts: CardRequest[] = [];
+		for (let card = 0; card === 0 || card < n; card += CHECK_CARDS)
+			parts.push({
+				op: "checkCards",
+				later: true,
+				args: {
+					set,
+					...clock,
+					...(lang ? { lang } : {}),
+					card,
+					from: card,
+					...(card + CHECK_CARDS < n ? { to: card + CHECK_CARDS } : {}),
+				},
+			});
+		const answers = this.ahead<{ diagnostics: Diagnostic[]; ms: number }>(
+			parts,
+		);
+		const lists: Diagnostic[][] = [];
+		let ms = 0;
+		try {
+			for (const _ of parts) {
+				const r = await answers.next();
+				lists.push(r.diagnostics);
+				ms += r.ms;
+			}
+		} catch (e) {
+			answers.stop();
+			throw e;
+		}
+		return { diagnostics: joinDiagnostics(lists), ms };
 	}
 
 	/**

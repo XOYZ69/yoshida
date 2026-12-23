@@ -166,7 +166,8 @@ async function many(name, list) {
 	const rs = [];
 	for (const fn of list)
 		rs.push(await act(name, fn, { show: args.includes("--each") }));
-	const mid = (k) => rs.map((r) => r[k] ?? 0).sort((a, b) => a - b)[rs.length >> 1];
+	const mid = (k) =>
+		rs.map((r) => r[k] ?? 0).sort((a, b) => a - b)[rs.length >> 1];
 	const out = {};
 	for (const k of ["paint", "busy", "worst", "preview"])
 		if (rs.some((r) => r[k] !== undefined)) out[k] = mid(k);
@@ -208,7 +209,9 @@ await p.evaluate(() => {
 });
 await picked.setFiles(file);
 await wait(() => window.__preview > window.__at);
-const opened = await p.evaluate(() => Math.round(window.__preview - window.__at));
+const opened = await p.evaluate(() =>
+	Math.round(window.__preview - window.__at),
+);
 await quiet(1500);
 say("open the project", {
 	preview: opened,
@@ -247,35 +250,46 @@ if (only.includes("sets")) {
 	await go(2);
 	await many(
 		"next set in Design",
-		Array.from({ length: 7 }, (_, i) => () => p.keyboard.press(i % 2 ? "[" : "]")),
+		Array.from(
+			{ length: 7 },
+			(_, i) => () => p.keyboard.press(i % 2 ? "[" : "]"),
+		),
 	);
 	for (const n of [2, 3, 4, 5]) {
 		await go(n);
 		await many(
 			`another set in ${stageNames[n]}`,
-			Array.from({ length: 6 }, (_, i) => () =>
-				p.evaluate(
-					([stage, set]) => {
-						window.__at = performance.now();
-						requestAnimationFrame(() =>
-							setTimeout(() => (window.__paint = performance.now())),
-						);
-						location.hash = `#/${stage}/${set}`;
-					},
-					[stageNames[n].toLowerCase(), setNames[(i + 1) % 3]],
-				),
+			Array.from(
+				{ length: 6 },
+				(_, i) => () =>
+					p.evaluate(
+						([stage, set]) => {
+							window.__at = performance.now();
+							requestAnimationFrame(() =>
+								setTimeout(() => (window.__paint = performance.now())),
+							);
+							location.hash = `#/${stage}/${set}`;
+						},
+						[stageNames[n].toLowerCase(), setNames[(i + 1) % 3]],
+					),
 			),
 		);
 	}
 	await go(2);
 	await many(
 		"next card in Design",
-		Array.from({ length: 7 }, (_, i) => () => p.keyboard.press(i % 2 ? "k" : "j")),
+		Array.from(
+			{ length: 7 },
+			(_, i) => () => p.keyboard.press(i % 2 ? "k" : "j"),
+		),
 	);
 	await go(3);
 	await many(
 		"next card in Data",
-		Array.from({ length: 7 }, (_, i) => () => p.keyboard.press(i % 2 ? "k" : "j")),
+		Array.from(
+			{ length: 7 },
+			(_, i) => () => p.keyboard.press(i % 2 ? "k" : "j"),
+		),
 	);
 }
 
@@ -299,8 +313,9 @@ if (only.includes("data")) {
 	await act("pick a cell", () => cell.click());
 	await many(
 		"arrow key in the grid",
-		Array.from({ length: 6 }, (_, i) => () =>
-			p.keyboard.press(i % 2 ? "ArrowUp" : "ArrowDown"),
+		Array.from(
+			{ length: 6 },
+			(_, i) => () => p.keyboard.press(i % 2 ? "ArrowUp" : "ArrowDown"),
 		),
 	);
 	await cell.dblclick();
@@ -318,7 +333,10 @@ if (only.includes("data")) {
 	await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
 	await many(
 		"scroll the grid",
-		Array.from({ length: 6 }, (_, i) => () => p.mouse.wheel(0, i < 3 ? 600 : -600)),
+		Array.from(
+			{ length: 6 },
+			(_, i) => () => p.mouse.wheel(0, i < 3 ? 600 : -600),
+		),
 	);
 }
 
@@ -383,20 +401,25 @@ if (only.includes("review")) {
 	const t0 = Date.now();
 	await goStage(5);
 	const all = await wait(() => {
-		const t = [...document.querySelectorAll("[data-testid=review-thumb]")].filter(
-			(e) => {
-				const r = e.getBoundingClientRect();
-				return r.bottom > 0 && r.top < innerHeight;
-			},
+		const t = [
+			...document.querySelectorAll("[data-testid=review-thumb]"),
+		].filter((e) => {
+			const r = e.getBoundingClientRect();
+			return r.bottom > 0 && r.top < innerHeight;
+		});
+		return (
+			t.length > 5 && t.every((e) => e.dataset.rendered === "true") && t.length
 		);
-		return t.length > 5 && t.every((e) => e.dataset.rendered === "true") && t.length;
 	});
 	say("Review: the view is filled", {
 		ms: Date.now() - t0,
 		cards: await all.jsonValue(),
 	});
 	await size("Review");
-	const box = await p.locator("[data-testid=review-thumb]").first().boundingBox();
+	const box = await p
+		.locator("[data-testid=review-thumb]")
+		.first()
+		.boundingBox();
 	await p.mouse.move(box.x + 20, box.y + 20);
 	await many(
 		"scroll Review",
@@ -428,12 +451,16 @@ if (only.includes("check")) {
 		const box = document.querySelector("[data-testid=project-table]");
 		const out = {};
 		const scroller = [box, ...box.querySelectorAll("*")].find(
-			(e) => e.scrollHeight > e.clientHeight + 50 && /auto|scroll/.test(getComputedStyle(e).overflowY),
+			(e) =>
+				e.scrollHeight > e.clientHeight + 50 &&
+				/auto|scroll/.test(getComputedStyle(e).overflowY),
 		);
 		for (let y = 0; ; y += 300) {
 			if (scroller) scroller.scrollTop = y;
 			await new Promise((r) => setTimeout(r, 60));
-			for (const r of document.querySelectorAll("[data-testid=project-row-set]"))
+			for (const r of document.querySelectorAll(
+				"[data-testid=project-row-set]",
+			))
 				out[r.dataset.set] = `${r.title}|${r.innerText.replace(/\s+/g, " ")}`;
 			if (!scroller || y > scroller.scrollHeight) break;
 		}
@@ -451,7 +478,9 @@ if (only.includes("measure")) {
 	const t0 = Date.now();
 	await p.click("[data-testid=project-measure-all]");
 	await p.waitForTimeout(500);
-	await wait(() => !document.querySelector("[data-testid=project-measure-progress]"));
+	await wait(
+		() => !document.querySelector("[data-testid=project-measure-progress]"),
+	);
 	say("measure every design", { s: ((Date.now() - t0) / 1000).toFixed(1) });
 	await size("Project, measured");
 }

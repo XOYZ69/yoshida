@@ -1,10 +1,12 @@
 // What the Project stage keeps while other stages are shown: the section,
 // filter and folded designs (the section in this browser, the rest for the
 // session), and the card checks and render times that ran, with the files
-// they ran on so an edit marks them out of date. Checks and measuring run
-// in the render worker one set at a time, so the editor stays usable and
-// Stop takes effect after the set in progress.
+// they ran on so an edit marks them out of date. Checks run
+// on the render workers (pool.ts), a few sets at a time; measuring runs one
+// design after another in the preview's worker, so nothing else skews the
+// times. Stop takes effect after what is in progress.
 import { type Diagnostic, type Engine, renderClock } from "../engine";
+import { Ahead } from "../pool";
 import { type Files, MANIFEST, textOf } from "../project";
 import type { Project } from "../state/project.svelte";
 import { loadPref, savePref } from "../ui/drag";
@@ -144,7 +146,7 @@ export class ProjectStageUi {
 		this.#stop = true;
 	};
 
-	/** Evaluates every card of each set (no drawing), one set after another. */
+	/** Evaluates every card of each set (no drawing), a few sets at a time. */
 	async check(sets: string[]) {
 		if (this.running || !sets.length) return;
 		const { project, engine } = this.#host;
@@ -157,14 +159,20 @@ export class ProjectStageUi {
 			label: sets[0],
 		};
 		let failed = "";
+		const answers = new Ahead(
+			sets.map((set) => async () => {
+				const files = project.files;
+				return { files, ...(await engine.checkCards(set, renderClock())) };
+			}),
+			() => engine.lanes,
+			() => {},
+		);
 		for (const [i, set] of sets.entries()) {
 			if (this.#stop || gen !== this.#gen) break;
 			this.running = { kind: "check", done: i, total: sets.length, label: set };
-			const files = project.files;
-			const t0 = performance.now();
 			try {
-				const r = await engine.checkCards(set, renderClock());
-				if (gen !== this.#gen) return;
+				const { files, ...r } = await answers.next();
+				if (gen !== this.#gen) break;
 				// Only the set's own: the check repeats the whole project's.
 				const info = project.sets.find((s) => s.name === set);
 				const diagnostics = info
@@ -179,13 +187,14 @@ export class ProjectStageUi {
 				next.set(set, {
 					diagnostics,
 					files,
-					ms: performance.now() - t0,
+					ms: r.ms,
 				});
 				this.checks = next;
 			} catch (e) {
 				failed = `${set}: ${(e as Error).message}`;
 			}
 		}
+		answers.stop();
 		if (gen !== this.#gen) return;
 		const n = sets.length;
 		project.say(
