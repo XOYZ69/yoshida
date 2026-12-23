@@ -9,6 +9,8 @@ import type { CardRequest } from "../pool";
 import type { Files } from "../project";
 import type { Project } from "../state/project.svelte";
 import { loadPref, savePref } from "../ui/drag";
+import type { Flagged } from "./drafts";
+import { Drafts } from "./drafts.svelte";
 import { type FindingKind, KINDS, sameFor } from "./langcheck";
 import { PREVIEW_LAYOUTS, type PreviewLayout } from "./previewgrid";
 import { LangRenders } from "./renders.svelte";
@@ -23,6 +25,7 @@ export type StatusFilter =
 	| "missing"
 	| "todo"
 	| "done"
+	| "drafts"
 	| "problems"
 	| "repeated"
 	| "unused";
@@ -81,6 +84,12 @@ export class TranslateUi {
 	readonly renders: LangRenders;
 	#stopFit: (() => void) | null = null;
 	#textsRun = 0;
+	/** Which strings are drafts from a translation service. */
+	readonly drafts: Drafts;
+	/** Drafts of the last run that were not written, and for which language. */
+	flagged = $state.raw<{ lang: string; list: Flagged[] } | null>(null);
+	/** Counts the projects shown: a run started for another one writes nothing. */
+	epoch = 0;
 	#gen = 0;
 	#engine: Engine;
 	#project: Project;
@@ -89,6 +98,7 @@ export class TranslateUi {
 		this.#engine = host.engine;
 		this.#project = host.project;
 		this.renders = new LangRenders(host.engine);
+		this.drafts = new Drafts(host.project);
 		const { layout } = loadPref(KEY, { layout: "side" });
 		this.layout = PREVIEW_LAYOUTS.find((l) => l === layout) ?? "side";
 	}
@@ -123,6 +133,9 @@ export class TranslateUi {
 		this.listAt = "";
 		this.#textsRun++;
 		this.texts = new Map();
+		this.drafts.reset();
+		this.flagged = null;
+		this.epoch++;
 	}
 
 	/** Asks the core for the texts of `lang` once per check of the project. */

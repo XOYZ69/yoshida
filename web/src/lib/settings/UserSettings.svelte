@@ -7,6 +7,8 @@ import type { Reviewer } from "../state/reviewer.svelte";
 import { layerTags } from "../tags";
 import { openSettings as openPrivacy } from "../telemetry/state.svelte";
 import type { ThemePref } from "../theme";
+import { keyProblem, readEndpoint } from "../translate/drafts";
+import { addressChanged, apiKey } from "../translate/drafts.svelte";
 import Select from "../ui/Select.svelte";
 import Category from "./Category.svelte";
 import {
@@ -62,6 +64,15 @@ const memoryOptions = $derived(
 				: `Auto (${formatMb(now.memory)})`,
 	})),
 );
+
+/** The service for draft translations. */
+const service = $derived(readEndpoint(prefs.get("draftsUrl")));
+const key = $derived(apiKey.for(service.url));
+let forgot = $state(false);
+function setAddress(v: string) {
+	forgot = addressChanged(prefs.get("draftsUrl"), v);
+	prefs.set("draftsUrl", v.trim());
+}
 
 /** A palette's colour as the saturation chosen shows it. */
 const factor = $derived(
@@ -133,6 +144,39 @@ const swatch = (token: string) =>
   <p class="help">Every panel and window back to its first size and place. One alone: double-click its edge or corner.</p>
 </Category>
 
+<Category id="drafts" title="Draft translations">
+  <label class="f">
+    <span class="l">Service</span>
+    <span class="chk"><input type="checkbox" checked={prefs.get('drafts')} onchange={(e) => prefs.set('drafts', e.currentTarget.checked)} data-testid="setting-drafts" /> Offer drafts in Translate</span>
+  </label>
+  <p class="help">Asks a language model of your choice, on this computer or hosted, for a first translation of missing strings. Off, nothing is ever sent.</p>
+  {#if prefs.get('drafts')}
+    <label class="f">
+      <span class="l">Address</span>
+      <input class="name" value={prefs.get('draftsUrl')} placeholder="http://localhost:11434/v1" spellcheck="false" autocomplete="off" aria-invalid={!!service.problem && !!prefs.get('draftsUrl')} onchange={(e) => setAddress(e.currentTarget.value)} data-testid="setting-drafts-url" />
+    </label>
+    <p class="help" data-testid="setting-drafts-where">
+      {#if service.url}Sends to <code>{service.url}</code>.
+      {:else if prefs.get('draftsUrl')}<span class="bad">{service.problem}</span>
+      {:else}An OpenAI-compatible chat completions service: Ollama, llama.cpp, LM Studio or a hosted one. http:// only for this computer.{/if}
+      {#if forgot}<b>The API key was forgotten: it was for the server set before.</b>{/if}
+    </p>
+    <label class="f">
+      <span class="l">Model</span>
+      <input class="name" value={prefs.get('draftsModel')} placeholder="The model's name at the service" spellcheck="false" autocomplete="off" onchange={(e) => prefs.set('draftsModel', e.currentTarget.value.trim())} data-testid="setting-drafts-model" />
+    </label>
+    <label class="f">
+      <span class="l">API key</span>
+      <input class="name" type="password" value={key} placeholder={service.url ? 'Only if the service needs one' : 'Set the address first'} disabled={!service.url} autocomplete="off" onchange={(e) => apiKey.set(service.url, e.currentTarget.value)} data-testid="setting-drafts-key" />
+    </label>
+    <label class="f">
+      <span class="l"></span>
+      <span class="chk"><input type="checkbox" checked={apiKey.remember} onchange={(e) => apiKey.setRemember(e.currentTarget.checked)} data-testid="setting-drafts-remember" /> Remember the key on this computer</span>
+    </label>
+    <p class="help">{#if keyProblem(key)}<span class="bad">{keyProblem(key)}</span> {/if}The key goes only to this address, never into a project, backup or snapshot. {apiKey.remember ? "It is stored unencrypted with the editor's data on this computer." : 'It is forgotten when the page is closed or reloaded.'}</p>
+  {/if}
+</Category>
+
 <Category id="performance" title="Performance">
   <div class="f">
     <span class="l">Cores</span>
@@ -195,6 +239,12 @@ const swatch = (token: string) =>
   .ok {
     font-size: 12px;
     color: var(--muted);
+  }
+  .bad {
+    color: var(--err);
+  }
+  .help code {
+    overflow-wrap: anywhere;
   }
   .chk {
     display: inline-flex;

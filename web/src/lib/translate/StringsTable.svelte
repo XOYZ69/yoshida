@@ -5,7 +5,8 @@
 // in the editor writes and goes to the next row, Tab too, Esc cancels,
 // Delete removes the string (the source is drawn again), Alt+Down / Alt+Up
 // go to the next / previous text without a string, Ctrl+Enter writes into
-// the identical texts without a string too. A header sorts by its column
+// the identical texts without a string too, Alt+Enter accepts a draft of a
+// translation service and goes to the next one. A header sorts by its column
 // (ascending, descending, off); ×N says the source text is there N times.
 import { tick } from "svelte";
 import type { Row, Sort, SortColumn } from "./rows";
@@ -25,6 +26,7 @@ let {
 	grouped,
 	onselect,
 	onwrite,
+	onaccept,
 	onsort,
 }: {
 	rows: Row[];
@@ -39,6 +41,8 @@ let {
 	onselect: (key: string) => void;
 	/** Writes a string (null removes it); `identical`: into the identical texts without one too. */
 	onwrite: (row: Row, text: string | null, identical?: boolean) => void;
+	/** The draft is good as it is. */
+	onaccept: (row: Row) => void;
 	onsort: (col: SortColumn) => void;
 } = $props();
 
@@ -109,9 +113,9 @@ async function commit(move: number, identical = false) {
 	// With the identical texts filled too, those are passed over.
 	const goal =
 		move && r
-			? ((identical &&
+			? (identical &&
 					rows.find((x, i) => i > at && x.entry.source !== r.entry.source)) ||
-				rows[Math.max(0, Math.min(rows.length - 1, at + move))])
+				rows[Math.max(0, Math.min(rows.length - 1, at + move))]
 			: undefined;
 	editing = null;
 	editRow = null;
@@ -146,6 +150,21 @@ function onkey(e: KeyboardEvent) {
 			e.key === "ArrowDown" ? 1 : -1,
 		);
 		if (i !== null) pick(i);
+	} else if (e.key === "Enter" && e.altKey) {
+		if (r?.draft) {
+			// By key and before the accept: it can take rows out of the rows.
+			const i = nextMissing(
+				rows,
+				cur,
+				1,
+				(x) =>
+					x.draft &&
+					(x.entry.source !== r.entry.source || x.entry.text !== r.entry.text),
+			);
+			const goal = i === null ? null : rows[i].key;
+			onaccept(r);
+			if (goal) onselect(goal);
+		}
 	} else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
 		if (r && r.entry.text !== null && !locked) onwrite(r, r.entry.text, true);
 	} else if (e.key === "ArrowDown") pick(cur + 1);
@@ -286,7 +305,7 @@ $effect(() => {
           </span>
         {:else}
           <span class="tgt" class:none={r.entry.text === null} role="gridcell" title={r.entry.text ?? 'No string: the source text is drawn'}>
-            {r.entry.text ?? (r.status === 'free' ? '' : `falls back to ${source}`)}
+            {#if r.draft}<span class="draft" title="A draft from a translation service: accept it (Alt+Enter) or edit it" data-testid="draft-badge">draft</span>{/if}{r.entry.text ?? (r.status === 'free' ? '' : `falls back to ${source}`)}
           </span>
         {/if}
         <span class="len" role="gridcell" title={r.max !== null ? `${b.len} of max_length ${r.max}` : `${b.len} characters`}>
@@ -297,7 +316,7 @@ $effect(() => {
           {#if r.problems.length}
             <span class="chip bad" title={r.problems.join('\n')}>{r.problems.length === 1 ? 'problem' : `${r.problems.length} problems`}</span>
           {:else}
-            <span class="chip {r.status}">{STATUS[r.status]}</span>
+            <span class="chip {r.draft ? 'draft' : r.status}">{r.draft ? 'to accept' : STATUS[r.status]}</span>
           {/if}
         </span>
       </div>
@@ -394,6 +413,14 @@ $effect(() => {
   .tgt {
     display: block !important;
     line-height: 23px;
+  }
+  .draft {
+    margin-right: 5px;
+    padding: 0 4px;
+    border: 1px dashed var(--warn-text);
+    border-radius: 4px;
+    color: var(--warn-text);
+    font-size: 10.5px;
   }
   .row.group {
     border-top: 1px solid var(--muted);
@@ -498,7 +525,8 @@ $effect(() => {
     background: color-mix(in srgb, var(--ok) 14%, var(--bg));
     color: var(--ok);
   }
-  .chip.missing {
+  .chip.missing,
+  .chip.draft {
     background: color-mix(in srgb, var(--warn) 18%, var(--bg));
     color: var(--warn-text);
   }

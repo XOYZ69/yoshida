@@ -20,6 +20,8 @@ export type Row = {
 	key: string;
 	entry: StringEntry;
 	status: StringStatus;
+	/** A draft from a translation service nobody accepted or edited yet. */
+	draft: boolean;
 	/** What is wrong with the string, in words. */
 	problems: string[];
 	/** max_length of the param, for the length bar; null without. */
@@ -36,6 +38,8 @@ export type ProblemSources = {
 	diagnostics: Diagnostic[];
 	/** Problems the language brings to a card (fit checks and previews); undefined when not known. */
 	fit: (set: string, card: string) => Diagnostic[] | undefined;
+	/** Whether a text's string is a draft still to accept. */
+	draft?: (e: StringEntry) => boolean;
 };
 
 /** max_length of the param a card text is the value of; null for design texts and list fields. */
@@ -97,7 +101,15 @@ export function makeRows(
 			}
 		}
 		const count = counts.get(entry.source) ?? 1;
-		return { key, entry, status: statusOf(entry), problems, max, count };
+		return {
+			key,
+			entry,
+			status: statusOf(entry),
+			draft: src.draft?.(entry) ?? false,
+			problems,
+			max,
+			count,
+		};
 	});
 }
 
@@ -122,7 +134,9 @@ export function statusMatches(f: StatusFilter, r: Row): boolean {
 		case "todo":
 			return r.status === "missing" || r.status === "same";
 		case "done":
-			return r.status === "done" || r.status === "same";
+			return !r.draft && (r.status === "done" || r.status === "same");
+		case "drafts":
+			return r.draft;
 		case "problems":
 			return r.problems.length > 0;
 		case "repeated":
@@ -173,6 +187,7 @@ export function statusCounts(
 		missing: n("missing"),
 		todo: n("todo"),
 		done: n("done"),
+		drafts: n("drafts"),
 		problems: n("problems"),
 		repeated: n("repeated"),
 	};
@@ -205,7 +220,11 @@ export const fieldOf = (r: Row) =>
 
 /** What needs work first. */
 const statusRank = (r: Row) =>
-	r.problems.length ? 0 : { missing: 1, same: 2, done: 3, free: 4 }[r.status];
+	r.problems.length
+		? 0
+		: r.draft
+			? 1.5
+			: { missing: 1, same: 2, done: 3, free: 4 }[r.status];
 
 const collator = new Intl.Collator(undefined, { numeric: true });
 
@@ -262,16 +281,17 @@ export function progress(rows: Row[]): { done: number; total: number } {
 	return { done, total };
 }
 
-/** The row after `from` (or before, with `dir` -1) that is missing a string; null when there is none. */
+/** The row after `from` (or before, with `dir` -1) that is missing a string (or is `wanted`); null when there is none. */
 export function nextMissing(
 	rows: Row[],
 	from: number,
 	dir: 1 | -1 = 1,
+	wanted: (r: Row) => boolean = (r) => r.status === "missing",
 ): number | null {
 	const n = rows.length;
 	for (let k = 1; k <= n; k++) {
 		const i = (((from + dir * k) % n) + n) % n;
-		if (rows[i].status === "missing") return i;
+		if (wanted(rows[i])) return i;
 	}
 	return null;
 }

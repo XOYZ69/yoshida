@@ -59,6 +59,14 @@ export type UserPrefs = {
 	cores: number;
 	/** The memory limit of rendering in MB; 0 is Auto. */
 	memory: number;
+	/**
+	 * Draft translations from a service: whether Translate offers them, the
+	 * service's address as typed and the model. The API key is not a
+	 * setting: see lib/translate/drafts.svelte.
+	 */
+	drafts: boolean;
+	draftsUrl: string;
+	draftsModel: string;
 };
 
 export const defaultPrefs: Readonly<UserPrefs> = {
@@ -68,6 +76,9 @@ export const defaultPrefs: Readonly<UserPrefs> = {
 	setLabel: "title",
 	cores: 0,
 	memory: 0,
+	drafts: false,
+	draftsUrl: "",
+	draftsModel: "",
 };
 
 /** Palettes of earlier versions (they coloured the layer tags only), and the theme that has their use now. */
@@ -109,6 +120,9 @@ export function readPrefs(text: string | null): UserPrefs {
 				? Math.min(raw.cores as number, 256)
 				: defaultPrefs.cores,
 		memory: MEMORY_CHOICES.find((m) => m === raw.memory) ?? defaultPrefs.memory,
+		drafts: raw.drafts === true,
+		draftsUrl: typeof raw.draftsUrl === "string" ? raw.draftsUrl : "",
+		draftsModel: typeof raw.draftsModel === "string" ? raw.draftsModel : "",
 	};
 }
 

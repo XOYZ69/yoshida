@@ -16,6 +16,7 @@ import {
 	newProjectId,
 	saveProject,
 } from "../store";
+import { loadMarks, saveMarks } from "../translate/drafts.svelte";
 import { confirmAction } from "../ui/overlay.svelte";
 import { pinKey } from "../watch";
 import {
@@ -92,7 +93,11 @@ export async function browserDataOf(
 			bytes: new Uint8Array(await p.blob.arrayBuffer()),
 		})),
 	);
-	return { pins: keys[0] ? pinsOf(keys[0]) : {}, pictures };
+	return {
+		pins: keys[0] ? pinsOf(keys[0]) : {},
+		pictures,
+		drafts: keys[0] ? loadMarks(keys[0]) : {},
+	};
 }
 
 /** Puts a backup's browser data back, for the project with id `project`. */
@@ -106,6 +111,7 @@ export async function restoreBrowserData(
 	} catch {
 		// No storage: pins are a convenience.
 	}
+	if (data.drafts) saveMarks(project, data.drafts);
 	for (const p of data.pictures)
 		try {
 			await putPicture({
@@ -458,9 +464,10 @@ export class Backups {
 		return true;
 	}
 
-	/** Deletes the snapshots of a project deleted from this browser. */
+	/** Deletes the snapshots and draft marks of a project deleted from this browser. */
 	static forget(project: string) {
 		void forgetSnapshots(project);
+		saveMarks(project, {});
 	}
 }
 

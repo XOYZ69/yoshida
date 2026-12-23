@@ -12,6 +12,7 @@
 // All projects of this browser back up as one zip of .yoshida files.
 import { unzipSync, type Zippable, zipSync } from "fflate";
 import { EDITOR_DATA_DIR, type Files, readZip, slug } from "../project.ts";
+import { type DraftMarks, readMarks } from "../translate/drafts.ts";
 
 /** A picture of an approved card as a backup carries it (approved.ts, ApprovedPicture). */
 export type PictureData = {
@@ -32,6 +33,8 @@ export type BrowserData = {
 	/** Watch strip pins by set name. */
 	pins: Record<string, string[]>;
 	pictures: PictureData[];
+	/** Which strings are draft translations nobody accepted yet. */
+	drafts?: DraftMarks;
 };
 
 type BackupJson = {
@@ -40,6 +43,7 @@ type BackupJson = {
 	made: string;
 	pins: Record<string, string[]>;
 	pictures: (Omit<PictureData, "bytes"> & { file: string })[];
+	drafts?: DraftMarks;
 };
 
 const extOf = (type: string) =>
@@ -47,6 +51,8 @@ const extOf = (type: string) =>
 
 /** Already compressed: stored as they are. */
 const stored = (p: string) => /\.(png|jpe?g|gif|webp|yoshida|zip)$/i.test(p);
+
+const hasDrafts = (d: BrowserData) => Object.keys(d.drafts ?? {}).length > 0;
 
 /** The files of the editor data, by their path below `.yoshida/editor/`. */
 export function browserDataFiles(data: BrowserData, now = new Date()): Files {
@@ -62,6 +68,7 @@ export function browserDataFiles(data: BrowserData, now = new Date()): Files {
 			return { ...p, file };
 		}),
 	};
+	if (hasDrafts(data)) json.drafts = data.drafts;
 	out.set(
 		"backup.json",
 		new TextEncoder().encode(`${JSON.stringify(json, null, 1)}\n`),
@@ -93,7 +100,12 @@ export function readBrowserData(
 		const { file: _file, ...rest } = p;
 		pictures.push({ ...rest, bytes });
 	}
-	return { pins, pictures };
+	const drafts = readMarks(doc.drafts);
+	return {
+		pins,
+		pictures,
+		...(Object.keys(drafts).length ? { drafts } : {}),
+	};
 }
 
 /** A project file with the project's files and, when given, what only this browser has. */
@@ -106,7 +118,12 @@ export function backupZip(
 	const root = slug(name);
 	for (const [p, d] of files)
 		out[`${root}/${p}`] = stored(p) ? [d, { level: 0 }] : d;
-	if (browser && (browser.pictures.length || Object.keys(browser.pins).length))
+	if (
+		browser &&
+		(browser.pictures.length ||
+			Object.keys(browser.pins).length ||
+			hasDrafts(browser))
+	)
 		for (const [p, d] of browserDataFiles(browser))
 			out[`${root}/${EDITOR_DATA_DIR}${p}`] = stored(p) ? [d, { level: 0 }] : d;
 	return zipSync(out, { level: 6 });

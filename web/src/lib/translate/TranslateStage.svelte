@@ -5,26 +5,35 @@
 // keyboard, sorting, one translation for identical texts, the card in both
 // languages with what the language does to it,
 // a table for translators (CSV/TSV out and in), copy and paste for a
-// translation tool, export in the language and the review of a card in it.
+// translation tool, drafts from a service the user set up (off by default;
+// marked until accepted or edited), export in the language and the review of a card in it.
 // Strings are written to lang/<code>.strings.json through the editor's
 // write path, one undo step each; a strings file the core cannot read is
 // never rewritten.
 
-import { untrack } from "svelte";
+import { onDestroy, untrack } from "svelte";
 import type { StringEntry } from "../engine";
 import { MANIFEST, textOf } from "../project";
 import type { Go } from "../projectstage/go";
 import { readManifest } from "../projectstage/manifest";
 import { statusLabel } from "../qa";
 import { saver } from "../saveto/saver.svelte";
-import { setLabelByName } from "../settings/state.svelte";
+import {
+	openSettings,
+	prefs,
+	setLabelByName,
+	settingsFolds,
+} from "../settings/state.svelte";
 import { Panel, sidePanels, winH, winW } from "../state/layout.svelte";
 import type { Project } from "../state/project.svelte";
 import type { Review } from "../state/review.svelte";
-import { overlay } from "../ui/overlay.svelte";
+import { confirmAction, overlay } from "../ui/overlay.svelte";
 import PanelSplit from "../ui/PanelSplit.svelte";
+import { Run } from "../ui/progress.svelte";
 import QaBadge from "../ui/QaBadge.svelte";
 import SetList from "../ui/SetList.svelte";
+import { fetchDrafts, keyProblem, readEndpoint } from "./drafts";
+import { allow, apiKey, isAllowed } from "./drafts.svelte";
 import Languages from "./Languages.svelte";
 import {
 	filterRows,
@@ -149,6 +158,8 @@ $effect(() => {
 	edits = new Map();
 });
 
+$effect(() => ui.drafts.sync());
+
 // ------------------------------------------------------------ rows
 
 const params = $derived(new Map(project.sets.map((s) => [s.name, s.params])));
@@ -162,6 +173,7 @@ const rows = $derived(
 			params,
 			diagnostics: fileDiags,
 			fit: (set, card) => ui.cardFit(lang, set, card),
+			draft: (e) => ui.drafts.is(lang, e, e.text),
 		},
 		edits,
 	),
@@ -224,6 +236,7 @@ function applyIdentical(overwrite: boolean) {
 		? [...twins.missing, ...twins.differing]
 		: twins.missing;
 	asking = "";
+	copyMarks(list.map((entry) => ({ entry, text })));
 	writeMany(
 		lang,
 		list.map((entry) => ({ entry, text })),
@@ -289,8 +302,8 @@ function writeStrings(
 	changes: StringChange[],
 	key: string,
 	what: string,
-) {
-	if (!code || !changes.length) return;
+): boolean {
+	if (!code || !changes.length) return false;
 	const file = stringsPath(code);
 	try {
 		const next = withStrings(code, project.files.get(file), changes);
@@ -301,8 +314,10 @@ function writeStrings(
 		}
 		write(file, next, key);
 		project.say(what);
+		return true;
 	} catch (err) {
 		project.say(`Not written: ${(err as Error).message}`);
+		return false;
 	}
 }
 
@@ -311,6 +326,7 @@ function writeOne(r: Row, value: string | null, identical = false) {
 		const { missing } = identicalPlan(allTexts, r.entry, value);
 		if (missing.length) {
 			const changes = missing.map((entry) => ({ entry, text: value }));
+			if (value === r.entry.text) copyMarks(changes);
 			if (value !== r.entry.text)
 				changes.unshift({ entry: r.entry, text: value });
 			writeMany(
@@ -456,6 +472,171 @@ async function copyMissing() {
 	}
 }
 
+// ------------------------------------------------------------ drafts from a service
+
+const service = $derived(readEndpoint(prefs.get("draftsUrl")));
+/** Why no draft can be asked for yet; "" when one can. */
+const notReady = $derived(
+	service.problem || (prefs.get("draftsModel") ? "" : "Set the model."),
+);
+const draftCount = $derived(rows.filter((r) => r.draft).length);
+const shownDrafts = $derived(shown.filter((r) => r.draft));
+
+function setupDrafts() {
+	if (settingsFolds.shut("drafts")) settingsFolds.toggle("drafts");
+	openSettings("user");
+	requestAnimationFrame(() =>
+		document
+			.querySelector('[data-testid="settings-cat-drafts"]')
+			?.scrollIntoView({ block: "start" }),
+	);
+}
+
+/** A draft written into identical texts is a draft there too. */
+function copyMarks(changes: { entry: StringEntry; text: string }[]) {
+	const drafts = new Set(
+		rows
+			.filter((r) => r.draft)
+			.map((r) => `${r.entry.source}\u0000${r.entry.text}`),
+	);
+	const same = changes.filter((c) =>
+		drafts.has(`${c.entry.source}\u0000${c.text}`),
+	);
+	if (same.length)
+		ui.drafts.mark(
+			lang,
+			same.map((c) => ({ entry: c.entry, draft: c.text })),
+		);
+}
+
+/** Drafts that are good as they are: with each, the identical texts that have the same draft. */
+function accept(list: Row[]) {
+	const good = new Set(
+		list.map((r) => `${r.entry.source}\u0000${r.entry.text}`),
+	);
+	const all = rows.filter(
+		(r) => r.draft && good.has(`${r.entry.source}\u0000${r.entry.text}`),
+	);
+	if (!all.length) return;
+	ui.drafts.mark(
+		lang,
+		all.map((r) => ({ entry: r.entry, draft: null })),
+	);
+	project.say(`Accepted ${all.length} draft(s) in ${lang}.`);
+}
+
+let stopDrafts: (() => void) | null = null;
+let gone = false;
+onDestroy(() => {
+	gone = true;
+	stopDrafts?.();
+});
+
+/**
+ * Asks the service for the missing texts shown (identical ones once) and
+ * writes what is good as one undo step, marked as drafts. Only places that
+ * still have no string are written, also when the files changed meanwhile.
+ */
+async function draftMissing() {
+	const endpoint = service;
+	const model = prefs.get("draftsModel");
+	const code = lang;
+	const source = langs?.source ?? "";
+	const key = apiKey.for(endpoint.url);
+	const places = missing;
+	const texts = distinct.map((e) => e.source);
+	if (notReady || locked || !texts.length || stopDrafts) return;
+	if (keyProblem(key)) {
+		project.say(keyProblem(key));
+		return;
+	}
+	const epoch = ui.epoch;
+	if (!isAllowed(endpoint.url)) {
+		const ok = await confirmAction({
+			title: `Send texts to ${endpoint.host}?`,
+			message: [
+				`The source texts (${source}) of missing strings are sent to\n${endpoint.url}\nfor the model '${model}': now ${texts.length} text(s), such as “${texts[0].slice(0, 60)}”.`,
+				endpoint.local
+					? "That is a program on this computer. Whether it passes them on is up to that program."
+					: "That is a server on the network: whoever runs it can read and may keep them.",
+				`With them go the two language codes${key ? " and your API key" : ""}. No file, name or picture of the project is sent.`,
+				"You are asked once for each address.",
+			].join("\n\n"),
+			confirm: "Send",
+		});
+		if (!ok) return;
+		allow(endpoint.url);
+	}
+	if (gone || epoch !== ui.epoch || stopDrafts) return;
+	const control = new AbortController();
+	const run = new Run(`Drafting ${code} translations`, [], "texts");
+	stopDrafts = () => run.cancel();
+	run.onCancel(() => control.abort());
+	run.log(
+		`Sending ${texts.length} text(s) to ${endpoint.host}, a few at a time.`,
+	);
+	ui.flagged = null;
+	try {
+		const got = await fetchDrafts({
+			endpoint,
+			model,
+			key,
+			source,
+			target: code,
+			texts,
+			signal: control.signal,
+			onprogress: (done, total) => run.count(done, total),
+		});
+		if (gone || epoch !== ui.epoch) {
+			project.say("Drafting was stopped: nothing was written.");
+			return;
+		}
+		const doc = readStrings(code, project.files.get(stringsPath(code))).doc;
+		const changes = places.flatMap((entry) => {
+			const text = got.drafts.get(entry.source);
+			return text !== undefined && stringIn(doc, entry) === null
+				? [{ entry, text }]
+				: [];
+		});
+		if (got.flagged.length) ui.flagged = { lang: code, list: got.flagged };
+		const n = changes.length;
+		let kept = true;
+		let wrote = false;
+		if (n) {
+			// Marked first: a draft is never shown as a finished translation.
+			kept = ui.drafts.mark(
+				code,
+				changes.map((c) => ({ entry: c.entry, draft: c.text })),
+			);
+			wrote = writeStrings(
+				code,
+				changes,
+				`strings:${code}:drafts:${++bulk}`,
+				"",
+			);
+		}
+		if (n && !wrote) {
+			run.fail(project.status);
+			return;
+		}
+		const said = [
+			`${n} draft(s) written into ${stringsPath(code)}: accept or edit them.`,
+			got.flagged.length && `${got.flagged.length} text(s) not drafted.`,
+			!kept &&
+				"The browser's storage is full: after a reload they are no longer marked as drafts.",
+		]
+			.filter(Boolean)
+			.join(" ");
+		project.say(got.cancelled ? `Cancelled. ${said}` : said);
+		if (got.error) run.fail(n ? `${got.error} ${said}` : got.error);
+		else run.finish(said);
+	} catch (e) {
+		run.fail((e as Error).message);
+	} finally {
+		stopDrafts = null;
+	}
+}
+
 // ------------------------------------------------------------ fit
 
 const fitSets = $derived(
@@ -501,6 +682,7 @@ const FILTERS: { id: StatusFilter; label: string }[] = [
 	{ id: "missing", label: "Missing" },
 	{ id: "todo", label: "Missing or = source" },
 	{ id: "done", label: "Translated" },
+	{ id: "drafts", label: "Drafts" },
 	{ id: "problems", label: "Problems" },
 	{ id: "repeated", label: "Repeated source" },
 	{ id: "unused", label: "Unused strings" },
@@ -571,13 +753,13 @@ const detailsH = new Panel("translate.details", {
         <SetList sets={project.sets} shown={project.sets.filter((s) => setNames.includes(s.name))} project={project.id ?? project.name} selected={ui.set} rowTestid="translate-set" onpick={(name) => (ui.set = name)} all={{ testid: 'translate-set-all' }} />
         <h3>Show</h3>
         <ul class="list">
-          {#each FILTERS as f (f.id)}
+          {#each FILTERS.filter((f) => f.id !== 'drafts' || draftCount || ui.status === 'drafts') as f (f.id)}
             <li><button class:on={ui.status === f.id} onclick={() => (ui.status = f.id)} data-testid="translate-show-{f.id}"><span class="lbl">{f.label}</span><span class="num">{countOf(f.id)}</span></button></li>
           {/each}
         </ul>
         {#if fill.changes.length}
           <div class="tool">
-            <button disabled={!!locked} onclick={() => writeMany(lang, fill.changes, `${fill.changes.length} string(s) from identical texts`)} title="Every text without a string gets the one its identical source texts have, in all sets. Nothing is overwritten." data-testid="fill-identical">Fill {fill.changes.length} from identical</button>
+            <button disabled={!!locked} onclick={() => { copyMarks(fill.changes); writeMany(lang, fill.changes, `${fill.changes.length} string(s) from identical texts`); }} title="Every text without a string gets the one its identical source texts have, in all sets. Nothing is overwritten." data-testid="fill-identical">Fill {fill.changes.length} from identical</button>
             {#if fill.conflicts}<p class="help">{fill.conflicts} source text(s) have different strings: pick one in Repeated source.</p>{/if}
           </div>
         {/if}
@@ -587,8 +769,22 @@ const detailsH = new Panel("translate.details", {
         <div class="tool">
           <button onclick={copyMissing} disabled={!missing.length} title="The missing texts shown, as numbered lines on the clipboard" data-testid="copy-missing">Copy {distinct.length} missing</button>
           <button onclick={() => (transfer = 'paste')} disabled={!pasteInto || !copied.entries.length || !!pasteLocked} title={pasteInto ? `Paste the translated lines back into ${pasteInto}` : "Paste the translated lines back"} data-testid="paste-translations">Paste back…</button>
-          <p class="help">Give the copied lines to any translation tool or assistant and paste its answer back. Nothing is sent from here.</p>
+          <p class="help">Give the copied lines to any translation tool or assistant and paste its answer back. Nothing is sent from here.{#if !prefs.get('drafts')}{" "}<button class="link" onclick={setupDrafts} data-testid="drafts-setup">Use a service instead…</button>{/if}</p>
         </div>
+        {#if prefs.get('drafts') || draftCount}
+          <h3>Drafts</h3>
+          <div class="tool" data-testid="drafts">
+            {#if prefs.get('drafts')}
+              <button onclick={draftMissing} disabled={!missing.length || !!locked || !!notReady || exportBusy} title="Ask the service for the missing texts shown. Nothing is overwritten; one undo step." data-testid="draft-missing">Draft {distinct.length} missing</button>
+            {/if}
+            {#if draftCount}
+              <button onclick={() => accept(shownDrafts)} disabled={!shownDrafts.length} title="The drafts in the table are good as they are" data-testid="accept-drafts">Accept {shownDrafts.length} shown</button>
+            {/if}
+            {#if prefs.get('drafts')}
+              <p class="note">{#if notReady}<span class="warnt">{notReady}</span>{:else}Sends the source texts to <code>{service.host}</code> ({prefs.get('draftsModel')}).{/if} <button class="link" onclick={setupDrafts} data-testid="drafts-settings">Settings</button></p>
+            {/if}
+          </div>
+        {/if}
         <h3>Fit</h3>
         <div class="tool">
           {#if ui.fitRunning}
@@ -607,6 +803,16 @@ const detailsH = new Panel("translate.details", {
           <div class="callout bad" role="alert" data-testid="strings-locked">{locked} The strings are shown, not written. <button class="link" onclick={() => go({ stage: 'design', file: path })}>Open in JSON</button></div>
         {/if}
         {#if ui.error}<div class="callout bad" role="alert">{ui.error}</div>{/if}
+        {#if ui.flagged && ui.flagged.lang === lang}
+          <div class="callout" role="status" data-testid="drafts-flagged">
+            {ui.flagged.list.length} text(s) got no draft: what came back was not written. <button class="link" onclick={() => (ui.flagged = null)} data-testid="drafts-flagged-close">Close</button>
+            <ul>
+              {#each ui.flagged.list as f (f.source)}
+                <li><button class="link" onclick={() => { ui.status = 'all'; ui.same = f.source; }} title="Show the text">{f.source}</button>: <span class="bad">{f.why}</span>{#if f.text}{" "}<span class="sub">({f.text})</span>{/if}</li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
         {#if ui.status === 'unused'}
           <ul class="unused" data-testid="unused-list">
             {#each unused as d (d.path + d.message)}
@@ -626,7 +832,7 @@ const detailsH = new Panel("translate.details", {
         {:else if !shown.length}
           <p class="none">No text fits the filter.</p>
         {:else}
-          <StringsTable rows={shown} {lang} source={langs.source} selected={ui.selected} {locked} sort={ui.sort} grouped={by === 'group' || ui.sort?.col === 'source'} onselect={select} onwrite={writeOne} onsort={(col) => (ui.sort = nextSort(ui.sort, col))} />
+          <StringsTable rows={shown} {lang} source={langs.source} selected={ui.selected} {locked} onaccept={(r) => accept([r])} sort={ui.sort} grouped={by === 'group' || ui.sort?.col === 'source'} onselect={select} onwrite={writeOne} onsort={(col) => (ui.sort = nextSort(ui.sort, col))} />
         {/if}
       </div>
 
@@ -651,6 +857,7 @@ const detailsH = new Panel("translate.details", {
                 <span class="mini">
                   <button class="link" disabled={!!locked || e.text === e.source} onclick={() => writeOne(r, e.source)} data-testid="details-same">= source</button>
                   <button class="link" disabled={!!locked || e.text === null} onclick={() => writeOne(r, null)} data-testid="details-remove">remove</button>
+                  {#if r.draft}<span class="warnt">draft, not accepted</span> <button onclick={() => accept([r])} title="It is good as it is, in the identical texts too (Alt+Enter)" data-testid="details-accept">Accept</button>{/if}
                 </span>
               </dd>
               {#if twins}
@@ -717,8 +924,8 @@ const detailsH = new Panel("translate.details", {
       </aside>
     </div>
     <div class="status" data-testid="translate-status">
-      {#if lang}{progress.get(lang)?.done ?? 0} of {progress.get(lang)?.total ?? 0} texts have a string in {lang}{/if}
-      <span class="keys"><kbd>Enter</kbd> edit · <kbd>Del</kbd> remove · <kbd>Ctrl Enter</kbd> fill identical · <kbd>Alt ↓</kbd> next missing</span>
+      {#if lang}{progress.get(lang)?.done ?? 0} of {progress.get(lang)?.total ?? 0} texts have a string in {lang}{#if draftCount}, {draftCount} of them drafts to accept{/if}{/if}
+      <span class="keys"><kbd>Enter</kbd> edit · <kbd>Del</kbd> remove · <kbd>Ctrl Enter</kbd> fill identical · <kbd>Alt ↓</kbd> next missing{#if draftCount} · <kbd>Alt Enter</kbd> accept draft{/if}</span>
     </div>
   {/if}
 </section>
@@ -896,7 +1103,14 @@ const detailsH = new Panel("translate.details", {
     height: 24px;
     padding: 0 8px;
   }
-  .help {
+  .callout ul {
+    margin: 4px 0;
+    padding-left: 14px;
+    max-height: 120px;
+    overflow: auto;
+  }
+  .help,
+  .note {
     margin: 2px 0 0;
     font-size: 11.5px;
     color: var(--muted);
