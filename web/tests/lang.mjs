@@ -144,6 +144,36 @@ put(
 	ok("eval with lang", JSON.stringify(ev).includes("en:Apple"), JSON.stringify(ev).slice(0, 300));
 }
 {
+	// A new strings file between two requests: the project is loaded again
+	// and the next answer has the new string, never one of the old file.
+	const evalEn = () => {
+		const [rc, r] = call({ op: "eval", set: "s", card: 0, lang: "en", path: "/layers/0/text", src: "{title}" });
+		return rc === 0 ? r.value : `rc ${rc}`;
+	};
+	const seen = [];
+	for (const t of ["Apple", "Pear", "Plum", "Fig", "Kiwi", "Lime"]) {
+		put("lang/en.strings.json", JSON.stringify({ format: 1, lang: "en", cards: { "c.cards.json": { a: { title: t } } } }));
+		seen.push(`${t}=${evalEn()}/${evalEn()}`);
+	}
+	ok("eval after the strings file changes", seen.every((s) => { const [t, v] = s.split("="); return v === `${t}/${t}`; }), seen.join(" "));
+	// Codes that are not languages of the project are answered, not kept.
+	for (let i = 0; i < 50; i++) call({ op: "check", lang: `x${String.fromCharCode(97 + (i % 26))}${i}` });
+	const [, again] = call({ op: "check", lang: "zz" });
+	ok("unknown languages: still an error", codes(again).includes(1122));
+	// A card number far past the set (or 1e300) is no card, not a trap.
+	for (const card of [1e300, 2 ** 40, 4294967296]) {
+		let rc;
+		try {
+			[rc] = call({ op: "render", set: "s", card, format: "png" });
+			call({ op: "eval", set: "s", card, path: "/layers/0/text", src: "{title}" });
+			call({ op: "look", set: "s", card });
+		} catch (e) {
+			rc = `trap ${e.message}`;
+		}
+		ok(`card ${card} does not trap`, rc === 0, String(rc));
+	}
+}
+{
 	// The same files without languages: lang is "" and nothing is read.
 	put("yoshida.json", manifest(null));
 	const [, c] = call({ op: "check" });

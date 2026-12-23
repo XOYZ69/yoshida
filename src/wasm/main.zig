@@ -213,7 +213,9 @@ fn loadProject(diags: *y.diag.List) !y.project.Project {
     if (loaded == null) {
         const l = try gpa.create(Loaded);
         errdefer gpa.destroy(l);
-        l.arena = std.heap.ArenaAllocator.init(gpa);
+        // The whole struct at once: a field left out (`langs`) would keep
+        // what the freed one before it held.
+        l.* = .{ .arena = std.heap.ArenaAllocator.init(gpa), .project = undefined, .diags = undefined };
         errdefer l.arena.deinit();
         const a = l.arena.allocator();
         l.diags = y.diag.List.init(a);
@@ -231,6 +233,15 @@ fn translatedProject(code: []const u8, diags: *y.diag.List, hints: bool) !y.proj
     var scratch = y.diag.List.init(diags.arena);
     _ = try loadProject(&scratch);
     const l = loaded.?;
+    // Only the project's own languages are kept (at most one entry each);
+    // any other code is answered with its error [1122] from this request.
+    const known = if (l.project.languages) |ls| ls.has(code) else false;
+    if (!known) {
+        var ld = y.diag.List.init(diags.arena);
+        const p = try y.lang.apply(diags.arena, &ld, fs.vfs(), &l.project, try diags.arena.dupe(u8, code), .{ .hints = true });
+        for (ld.items.items) |d| if (hints or d.code != 1124) try diags.items.append(diags.arena, d);
+        return p;
+    }
     const a = l.arena.allocator();
     if (!l.langs.contains(code)) {
         // The code outlives this request: it is the sets' `lang`.
@@ -322,6 +333,16 @@ fn clockOf(req: *const y.json.Node) Clock {
         if (o.data == .number and o.data.number >= -14 and o.data.number <= 14) c.utc_offset = o.data.number;
     }
     return c;
+}
+
+/// The "card" of a request: a card index, 0 when absent or not a number.
+/// A number past any set (or not finite) is kept past it, so the set
+/// answers that the card does not exist instead of the cast trapping.
+fn cardOf(req: *const y.json.Node) usize {
+    const c = req.get("card") orelse return 0;
+    if (c.data != .number or !(c.data.number >= 0)) return 0;
+    const max: f64 = @floatFromInt(std.math.maxInt(u32));
+    return if (c.data.number >= max) std.math.maxInt(u32) else @intFromFloat(c.data.number);
 }
 
 /// The optional "scale" of a request (1 when absent or not a number; the
@@ -563,7 +584,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
 
     if (std.mem.eql(u8, op, "render")) {
         const set_name = if (req.get("set")) |s| (if (s.data == .string) s.data.string else "") else "";
-        const card_index: usize = if (req.get("card")) |c| (if (c.data == .number and c.data.number >= 0) @intFromFloat(c.data.number) else 0) else 0;
+        const card_index = cardOf(&req);
         const date = if (req.get("date")) |d| (if (d.data == .string) d.data.string else "1970-01-01") else "1970-01-01";
         const preview = if (req.get("preview")) |p| (p.data == .bool and p.data.bool) else true;
         const format = if (req.get("format")) |f| (if (f.data == .string) f.data.string else "rgba") else "rgba";
@@ -646,7 +667,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
         // render at scale 1 without the preview placeholders; "" when the
         // card is not drawn. No binary result.
         const set_name = if (req.get("set")) |s| (if (s.data == .string) s.data.string else "") else "";
-        const card_index: usize = if (req.get("card")) |c| (if (c.data == .number and c.data.number >= 0) @intFromFloat(c.data.number) else 0) else 0;
+        const card_index = cardOf(&req);
         const date = if (req.get("date")) |d| (if (d.data == .string) d.data.string else "1970-01-01") else "1970-01-01";
         const set = try resolveSet(arena, &req, &proj, set_name, &diags) orelse {
             try w.writeAll("{\"error\":\"unknown set\"}");
@@ -666,7 +687,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
 
     if (std.mem.eql(u8, op, "svg")) {
         const set_name = if (req.get("set")) |s| (if (s.data == .string) s.data.string else "") else "";
-        const card_index: usize = if (req.get("card")) |c| (if (c.data == .number and c.data.number >= 0) @intFromFloat(c.data.number) else 0) else 0;
+        const card_index = cardOf(&req);
         const date = if (req.get("date")) |d| (if (d.data == .string) d.data.string else "1970-01-01") else "1970-01-01";
         const set = try resolveSet(arena, &req, &proj, set_name, &diags) orelse {
             try w.writeAll("{\"error\":\"unknown set\"}");
@@ -708,7 +729,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
             return 0;
         }
         const src = if (req.get("src")) |s| (if (s.data == .string) s.data.string else "") else "";
-        const card_index: usize = if (req.get("card")) |c| (if (c.data == .number and c.data.number >= 0) @intFromFloat(c.data.number) else 0) else 0;
+        const card_index = cardOf(&req);
         const date = if (req.get("date")) |d| (if (d.data == .string) d.data.string else "1970-01-01") else "1970-01-01";
         try y.exprapi.writeEval(gpa, arena, w, getAssets(), set, field, src, .{ .card = card_index, .date = date, .now = clock.now, .utc_offset = clock.utc_offset });
         return 0;
@@ -780,7 +801,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
             return 1;
         };
         const set_name = if (req.get("set")) |s| (if (s.data == .string) s.data.string else "") else "";
-        const card_index: usize = if (req.get("card")) |c| (if (c.data == .number and c.data.number >= 0) @intFromFloat(c.data.number) else 0) else 0;
+        const card_index = cardOf(&req);
         const date = if (req.get("date")) |d| (if (d.data == .string) d.data.string else "1970-01-01") else "1970-01-01";
         const set = try resolveSet(arena, &req, &proj, set_name, &diags) orelse {
             try w.writeAll("{\"error\":\"unknown set\"}");
@@ -799,7 +820,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
             return 1;
         };
         const set_name = if (req.get("set")) |s| (if (s.data == .string) s.data.string else "") else "";
-        const card_index: usize = if (req.get("card")) |c| (if (c.data == .number and c.data.number >= 0) @intFromFloat(c.data.number) else 0) else 0;
+        const card_index = cardOf(&req);
         const date = if (req.get("date")) |d| (if (d.data == .string) d.data.string else "1970-01-01") else "1970-01-01";
         const marks = if (req.get("crop_marks")) |p| (p.data == .bool and p.data.bool) else false;
         const set = try resolveSet(arena, &req, &proj, set_name, &diags) orelse {
@@ -881,7 +902,7 @@ fn handle(arena: std.mem.Allocator, req_text: []const u8) !i32 {
             return 1;
         };
         const set_name = if (req.get("set")) |s| (if (s.data == .string) s.data.string else "") else "";
-        const card_index: usize = if (req.get("card")) |c| (if (c.data == .number and c.data.number >= 0) @intFromFloat(c.data.number) else 0) else 0;
+        const card_index = cardOf(&req);
         const date = if (req.get("date")) |d| (if (d.data == .string) d.data.string else "1970-01-01") else "1970-01-01";
         const set = try resolveSet(arena, &req, &proj, set_name, &diags) orelse {
             try w.writeAll("{\"error\":\"unknown set\"}");
