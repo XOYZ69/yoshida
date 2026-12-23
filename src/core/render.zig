@@ -3100,10 +3100,9 @@ const Ctx = struct {
     /// visible child's bounds with room for strokes, glyphs and effects,
     /// turned by the child's rotation. A child group counts with its own
     /// bounds and what its children draw (their effects and rotation
-    /// included, through every level); a repeated child group, whose
-    /// children are only known per iteration, counts as the whole plane
-    /// (infinite sides, which `plainGroupBox` cuts to the canvas). Null
-    /// when no child is visible.
+    /// included, through every level; a repeated one in each iteration).
+    /// Null when no child is visible; a NaN side gives the whole plane
+    /// (infinite sides, which `plainGroupBox` cuts to the canvas).
     fn childrenExtent(ctx: *Ctx, gi: usize) Failed!?[4]f64 {
         const l = &ctx.d.layers[gi];
         const inf = std.math.inf(f64);
@@ -3113,13 +3112,19 @@ const Ctx = struct {
             const child = &ctx.d.layers[ci];
             if (child.parent != gi) continue;
             const list: []const Resolved = if (child.repeat != null) try ctx.repeatInstances(ci) else (try ctx.resolve(ci))[0..1];
-            for (list) |*cr| {
+            // A repeated child group's children differ per iteration: each
+            // is entered in turn, and the group left as it was.
+            const saved: ?Saved = if (child.kind == .group and child.repeat != null) try ctx.saveGroup(ci) else null;
+            defer if (saved) |*sv| ctx.restoreGroup(ci, sv);
+            for (list, 0..) |*cr, k| {
                 if (!cr.visible) continue;
-                if (child.kind == .group and child.repeat != null) return .{ -inf, -inf, inf, inf };
                 var cb: [4]f64 = if (child.kind == .group) .{ cr.left, cr.top, cr.left + cr.w, cr.top + cr.h } else layerBounds(child, cr);
-                if (child.kind == .group) if (try ctx.childrenExtent(ci)) |inner| {
-                    cb = .{ @min(cb[0], inner[0]), @min(cb[1], inner[1]), @max(cb[2], inner[2]), @max(cb[3], inner[3]) };
-                };
+                if (child.kind == .group) {
+                    if (saved != null) ctx.enterIteration(ci, k);
+                    if (try ctx.childrenExtent(ci)) |inner| {
+                        cb = .{ @min(cb[0], inner[0]), @min(cb[1], inner[1]), @max(cb[2], inner[2]), @max(cb[3], inner[3]) };
+                    }
+                }
                 if (child.effects.len > 0) {
                     const g = try ctx.effectGrow(child);
                     cb = .{ cb[0] - g, cb[1] - g, cb[2] + g, cb[3] + g };
@@ -4939,6 +4944,11 @@ test "a translucent or rotated group keeps what grandchildren draw past their gr
         \\      { "id": "inner2", "type": "group", "layers": [
         \\        { "id": "bar", "type": "rect", "rotate": 90, "box": { "x": 340, "y": -100, "w": 280, "h": 10 }, "fill": "#000000" }
         \\      ] }
+        \\    ] },
+        \\    { "id": "g3", "type": "group", "opacity": 0.9, "layers": [
+        \\      { "id": "rep", "type": "group", "repeat": { "count": 2, "index": "k" }, "translate": { "x": "k * 20", "y": 0 }, "layers": [
+        \\        { "id": "dot", "type": "rect", "box": { "x": 20, "y": 270, "w": 10, "h": 10 }, "fill": "#FF0000", "effects": [{ "type": "shadow", "x": 300, "y": 0, "blur": 0, "color": "#0000FF" }] }
+        \\      ] }
         \\    ] }
         \\  ] }
     , .{}, null)).?;
@@ -4952,6 +4962,9 @@ test "a translucent or rotated group keeps what grandchildren draw past their gr
     // The bar turned down around its corner: x = 330 to 340, y = -100 to 180.
     const bar = pixel(&b, 335, 50);
     try std.testing.expect(bar[0] < 10000 and bar[1] < 10000);
+    // The shadow of the second iteration of a repeated group: x = 340 to 350.
+    const rep = pixel(&b, 345, 275);
+    try std.testing.expect(rep[2] > 60000 and rep[0] < 20000);
 }
 
 /// Renders `design` with a 2 x 1 picture "p.png" (red, blue) and "p.svg"
