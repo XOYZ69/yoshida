@@ -27,6 +27,12 @@ export type FolderHost = {
 	readonly project: Project;
 	/** Adds files to the project (linking: those only the folder has). */
 	addFiles: (list: [string, Uint8Array][]) => Promise<void>;
+	/**
+	 * Before a reload replaces the project: keeps what it had (a snapshot)
+	 * and resolves to false when the reload must not go ahead (no snapshot
+	 * could be kept and the user said no).
+	 */
+	beforeReplace?: () => Promise<boolean>;
 	/** Replaces the project with the folder's files. */
 	replaceFiles: (files: Map<string, Uint8Array>) => Promise<void>;
 	save: () => Promise<void>;
@@ -267,6 +273,13 @@ export class FolderSync {
 				this.notice = { kind: "permission" };
 				return;
 			}
+			if (this.#host.beforeReplace && !(await this.#host.beforeReplace())) {
+				this.#p.say(
+					`Not reloaded from ${link.name}: the project's files stay as they are.`,
+				);
+				return;
+			}
+			if (link !== this.link) return;
 			const { files: f, sigs } = await link.read();
 			if (link !== this.link) return;
 			this.dirty = new Set();

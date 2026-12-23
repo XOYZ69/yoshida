@@ -11,7 +11,7 @@
 //
 // All projects of this browser back up as one zip of .yoshida files.
 import { unzipSync, type Zippable, zipSync } from "fflate";
-import { EDITOR_DATA_DIR, type Files, slug } from "../project.ts";
+import { EDITOR_DATA_DIR, type Files, readZip, slug } from "../project.ts";
 
 /** A picture of an approved card as a backup carries it (approved.ts, ApprovedPicture). */
 export type PictureData = {
@@ -174,21 +174,24 @@ export function projectsInZip(
 		files.some((n) => n !== "index.json" && !inner.includes(n))
 	)
 		return null;
-	const all = unzipSync(data);
-	let titles: Record<string, string> = {};
+	// Names checked and sizes bounded before anything is unpacked.
+	const all = readZip(data);
+	const titles = new Map<string, string>();
 	try {
 		const idx = JSON.parse(new TextDecoder().decode(all["index.json"]));
-		titles = Object.fromEntries(
-			(idx?.projects ?? []).map((p: { file: string; name: string }) => [
-				p.file,
-				p.name,
-			]),
-		);
+		// From elsewhere: only a string name for a string file counts.
+		for (const p of Array.isArray(idx?.projects) ? idx.projects : [])
+			if (
+				typeof p?.file === "string" &&
+				typeof p?.name === "string" &&
+				p.name.trim()
+			)
+				titles.set(p.file, p.name.slice(0, 200));
 	} catch {
 		// No index: names from the files.
 	}
 	return inner.map((n) => ({
-		name: titles[n] ?? n.replace(/\.yoshida$/i, ""),
+		name: titles.get(n) ?? n.replace(/\.yoshida$/i, ""),
 		data: all[n],
 	}));
 }

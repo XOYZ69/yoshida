@@ -8,7 +8,8 @@
 // snapshots of a project with large images cost the images once. Snapshots
 // are bounded: at most SNAPSHOTS_PER_PROJECT per project, the newest kept,
 // and at most SNAPSHOT_BYTES of stored files across all projects, the
-// oldest dropped first.
+// oldest dropped first but never the newest of a project (which can leave
+// the bound exceeded). Taking and pruning are one transaction.
 import type { Files } from "../project";
 
 export type SnapshotMeta = {
@@ -84,17 +85,21 @@ export function storedBytes(
 }
 
 /**
- * Which snapshots to delete: beyond `perProject` per project, the oldest;
- * then, while the stored files are over `bytes`, the oldest of all. `keep`
- * (the one just taken) is never deleted.
+ * Which snapshots to delete: `count`, beyond `perProject` per project, the
+ * oldest; `bytes`, while the stored files are over `bytes`, the oldest of
+ * all. `keep` (the one just taken) and the newest snapshot of each project
+ * are never deleted for the bytes, so one large project cannot take every
+ * other project's snapshots; the bound is then left exceeded.
  */
-export function prunePlan(
+export function planPrune(
 	snaps: readonly Pick<SnapshotMeta, "id" | "project" | "at" | "files">[],
 	keep = "",
 	perProject = SNAPSHOTS_PER_PROJECT,
 	bytes = SNAPSHOT_BYTES,
-): string[] {
-	const gone = new Set<string>();
+): { count: string[]; bytes: string[] } {
+	const count: string[] = [];
+	const byBytes: string[] = [];
+	const newest = new Set<string>();
 	const byProject = new Map<string, (typeof snaps)[number][]>();
 	for (const s of snaps) {
 		const l = byProject.get(s.project) ?? [];
@@ -103,18 +108,26 @@ export function prunePlan(
 	}
 	for (const l of byProject.values()) {
 		l.sort((a, b) => b.at - a.at);
+		newest.add(l[0].id);
 		l.forEach((s, i) => {
-			if (i >= perProject && s.id !== keep) gone.add(s.id);
+			if (i >= perProject && s.id !== keep) count.push(s.id);
 		});
 	}
+	const gone = new Set(count);
 	const left = snaps.filter((s) => !gone.has(s.id)).sort((a, b) => a.at - b.at);
 	while (storedBytes(left) > bytes) {
-		const at = left.findIndex((s) => s.id !== keep);
+		const at = left.findIndex((s) => s.id !== keep && !newest.has(s.id));
 		if (at < 0) break;
-		gone.add(left[at].id);
+		byBytes.push(left[at].id);
 		left.splice(at, 1);
 	}
-	return [...gone];
+	return { count, bytes: byBytes };
+}
+
+/** Every snapshot planPrune deletes. */
+export function prunePlan(...a: Parameters<typeof planPrune>): string[] {
+	const p = planPrune(...a);
+	return [...p.count, ...p.bytes];
 }
 
 // ------------------------------------------------------------ storage
@@ -156,6 +169,29 @@ function done(tx: IDBTransaction): Promise<void> {
 	});
 }
 
+/**
+ * Runs `fn` in one read-write transaction on both stores and resolves once
+ * the transaction is committed; aborts it when `fn` throws.
+ */
+async function writing<T>(fn: (tx: IDBTransaction) => Promise<T>): Promise<T> {
+	const db = await open();
+	const tx = db.transaction([SNAPS, BLOBS], "readwrite");
+	const finished = done(tx);
+	try {
+		const out = await fn(tx);
+		await finished;
+		return out;
+	} catch (e) {
+		try {
+			tx.abort();
+		} catch {
+			// Already over.
+		}
+		await finished.catch(() => {});
+		throw e;
+	}
+}
+
 const newId = () =>
 	globalThis.crypto?.randomUUID?.() ??
 	`${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -190,7 +226,13 @@ export async function snapshotUsage(): Promise<{
 /**
  * Keeps the files as a snapshot of `project`. When the newest snapshot of
  * the project holds the same files, that one is returned and nothing is
- * stored. Then prunes to the bounds.
+ * stored. Then prunes to the bounds; `dropped` are the snapshots deleted for
+ * the bytes bound (other projects' included), for the caller to tell.
+ *
+ * The check, the files, the snapshot and the pruning are one transaction,
+ * so a take or delete in another tab cannot delete a stored file this
+ * snapshot counts on between the check and the write, nor the files of a
+ * snapshot its prune has not seen.
  */
 export async function takeSnapshot(
 	project: string,
@@ -198,7 +240,7 @@ export async function takeSnapshot(
 	files: Files,
 	reason: string,
 	now = Date.now(),
-): Promise<{ meta: SnapshotMeta; fresh: boolean }> {
+): Promise<{ meta: SnapshotMeta; fresh: boolean; dropped: SnapshotMeta[] }> {
 	const list: SnapshotMeta["files"] = [];
 	const data = new Map<string, Uint8Array>();
 	let size = 0;
@@ -208,47 +250,52 @@ export async function takeSnapshot(
 		data.set(h, d);
 		size += d.byteLength;
 	}
-	const db = await open();
-	const last = (await listSnapshots(project))[0];
-	if (last && sameFiles(last.files, list)) return { meta: last, fresh: false };
-	const meta: SnapshotMeta = {
-		id: newId(),
-		project,
-		name,
-		at: now,
-		reason,
-		files: list,
-		size,
-		count: list.length,
-	};
-	const have = new Set(
-		(await req(db.transaction(BLOBS).objectStore(BLOBS).getAllKeys())).map(
-			String,
-		),
-	);
-	const tx = db.transaction([SNAPS, BLOBS], "readwrite");
-	for (const [h, d] of data) if (!have.has(h)) tx.objectStore(BLOBS).put(d, h);
-	tx.objectStore(SNAPS).put(meta);
-	await done(tx);
-	await prune(meta.id);
-	return { meta, fresh: true };
+	return writing(async (tx) => {
+		const mine = (await req(
+			tx.objectStore(SNAPS).index("project").getAll(project),
+		)) as SnapshotMeta[];
+		const last = mine.sort((a, b) => b.at - a.at)[0];
+		if (last && sameFiles(last.files, list))
+			return { meta: last, fresh: false, dropped: [] };
+		const meta: SnapshotMeta = {
+			id: newId(),
+			project,
+			name,
+			at: now,
+			reason,
+			files: list,
+			size,
+			count: list.length,
+		};
+		const have = new Set(
+			(await req(tx.objectStore(BLOBS).getAllKeys())).map(String),
+		);
+		for (const [h, d] of data)
+			if (!have.has(h)) tx.objectStore(BLOBS).put(d, h);
+		tx.objectStore(SNAPS).put(meta);
+		return { meta, fresh: true, dropped: await pruneIn(tx, meta.id) };
+	});
 }
 
-/** Deletes what prunePlan picks and the stored files no snapshot uses any more. */
-async function prune(keep = "") {
-	const db = await open();
-	const all = await allSnapshots(db);
-	const gone = new Set(prunePlan(all, keep));
+/**
+ * Deletes what planPrune picks and the stored files no snapshot uses any
+ * more, in `tx` (read-write on both stores). Resolves to the snapshots
+ * deleted for the bytes bound.
+ */
+async function pruneIn(tx: IDBTransaction, keep = ""): Promise<SnapshotMeta[]> {
+	const snaps = tx.objectStore(SNAPS);
+	const blobs = tx.objectStore(BLOBS);
+	const all = (await req(snaps.getAll())) as SnapshotMeta[];
+	const plan = planPrune(all, keep);
+	const gone = new Set([...plan.count, ...plan.bytes]);
 	const used = new Set<string>();
 	for (const s of all)
 		if (!gone.has(s.id)) for (const [, h] of s.files) used.add(h);
-	const keys = (
-		await req(db.transaction(BLOBS).objectStore(BLOBS).getAllKeys())
-	).map(String);
-	const tx = db.transaction([SNAPS, BLOBS], "readwrite");
-	for (const id of gone) tx.objectStore(SNAPS).delete(id);
-	for (const k of keys) if (!used.has(k)) tx.objectStore(BLOBS).delete(k);
-	await done(tx);
+	const keys = (await req(blobs.getAllKeys())).map(String);
+	for (const id of gone) snaps.delete(id);
+	for (const k of keys) if (!used.has(k)) blobs.delete(k);
+	const byBytes = new Set(plan.bytes);
+	return all.filter((s) => byBytes.has(s.id));
 }
 
 /** The files of a snapshot; throws when one is missing (storage cleared under it). */
@@ -273,28 +320,21 @@ export async function loadSnapshot(
 }
 
 export async function deleteSnapshot(id: string): Promise<void> {
-	const db = await open();
-	const tx = db.transaction(SNAPS, "readwrite");
-	tx.objectStore(SNAPS).delete(id);
-	await done(tx);
-	await prune();
+	await writing(async (tx) => {
+		tx.objectStore(SNAPS).delete(id);
+		await pruneIn(tx);
+	});
 }
 
 /** Deletes every snapshot of a project deleted from this browser. */
 export async function forgetSnapshots(project: string): Promise<void> {
 	try {
-		const db = await open();
-		const ids = await req(
-			db
-				.transaction(SNAPS)
-				.objectStore(SNAPS)
-				.index("project")
-				.getAllKeys(project),
-		);
-		const tx = db.transaction(SNAPS, "readwrite");
-		for (const id of ids) tx.objectStore(SNAPS).delete(id);
-		await done(tx);
-		await prune();
+		await writing(async (tx) => {
+			const snaps = tx.objectStore(SNAPS);
+			for (const id of await req(snaps.index("project").getAllKeys(project)))
+				snaps.delete(id);
+			await pruneIn(tx);
+		});
 	} catch {
 		// Nothing kept.
 	}

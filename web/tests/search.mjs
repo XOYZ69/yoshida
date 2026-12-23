@@ -7,12 +7,15 @@
 // and where a match leads (card, layer and field, params, line).
 //
 //   node --experimental-strip-types tests/search.mjs
+
+import { spawnSync } from "node:child_process";
 import {
 	checkChange,
 	coreJsonError,
 	fileProblem,
 } from "../src/lib/search/check.ts";
 import {
+	changedSince,
 	compile,
 	csvCellAt,
 	decodeText,
@@ -20,6 +23,7 @@ import {
 	expand,
 	jsonPathAt,
 	kindOf,
+	matchesIn,
 	planReplace,
 	searchFiles,
 	spotAt,
@@ -349,20 +353,33 @@ ok("compile: bad regex", "error" in compile(q({ text: "(", regex: true })));
 	eq("strings: readable", fileProblem("lang/en.strings.json", strings), null);
 	eq(
 		"strings: a text changes",
-		checkChange("lang/en.strings.json", strings, strings.replace("Apple", "Pear")),
+		checkChange(
+			"lang/en.strings.json",
+			strings,
+			strings.replace("Apple", "Pear"),
+		),
 		{ ok: true },
 	);
 	ok(
 		"strings: refused when lang no longer names the file",
-		!checkChange("lang/en.strings.json", strings, strings.replace('"en"', '"de"')).ok,
+		!checkChange(
+			"lang/en.strings.json",
+			strings,
+			strings.replace('"en"', '"de"'),
+		).ok,
 	);
 	ok(
 		"strings: refused when a field is renamed",
-		!checkChange("lang/en.strings.json", strings, strings.replace('"designs"', '"design"')).ok,
+		!checkChange(
+			"lang/en.strings.json",
+			strings,
+			strings.replace('"designs"', '"design"'),
+		).ok,
 	);
 	ok(
 		"strings: refused when a text is no text",
-		!checkChange("lang/en.strings.json", strings, strings.replace('"Hi"', "1")).ok,
+		!checkChange("lang/en.strings.json", strings, strings.replace('"Hi"', "1"))
+			.ok,
 	);
 	eq(
 		"strings: another file named like one is plain JSON",
@@ -438,6 +455,138 @@ ok("compile: bad regex", "error" in compile(q({ text: "(", regex: true })));
 		"line",
 	);
 	eq("spot: other file", spotAt("yoshida.json", "{}", 0, 1, 1).kind, "line");
+}
+
+// ------------------------------------------------------------ review fixes
+
+{
+	// An empty match before a character outside the BMP (an emoji is two
+	// UTF-16 units) must step past the whole character, not into it: in u
+	// mode the search would go back to the same place for ever. Run in a
+	// child so a hang fails the test instead of the run.
+	const code = `
+		import { compile, matchesIn, searchFiles } from "./src/lib/search/find.ts";
+		const q = (o) => ({ text: "", replace: "", regex: true, caseSensitive: false, wholeWord: false, kinds: [], ...o });
+		const a = matchesIn("😀x\\n😀", compile(q({ text: "^" })).re, q({ text: "^" }));
+		const b = matchesIn("😀x😀x", compile(q({ text: "x*" })).re, q({ text: "x*" })).map((m) => m.start);
+		const c = searchFiles(new Map([["a.md", new TextEncoder().encode("😀 😀")]]), q({ text: "(?:)" })).total;
+		console.log(JSON.stringify([a.length, b, c]));
+	`;
+	const r = spawnSync(
+		process.execPath,
+		["--experimental-strip-types", "--input-type=module", "-e", code],
+		{ timeout: 5000, encoding: "utf8" },
+	);
+	eq(
+		"empty match before an emoji: no endless loop",
+		r.error?.code ??
+			(r.stdout.trim().split("\n").at(-1) || r.stderr.slice(0, 300)),
+		JSON.stringify([0, [2, 5], 0]),
+	);
+}
+{
+	// One file with more matches than the limit is reported capped.
+	const files = new Map([["a.md", enc("aaaaaa")]]);
+	const r = searchFiles(files, q({ text: "a" }), 3);
+	ok(
+		"one file over the limit is capped",
+		r.capped && r.total === 3,
+		JSON.stringify([r.capped, r.total]),
+	);
+	const exact = searchFiles(
+		new Map([["a.md", enc("aaa")]]),
+		q({ text: "a" }),
+		3,
+	);
+	ok("exactly the limit is not capped", !exact.capped && exact.total === 3);
+}
+{
+	// Exclusions were made against the files as they were: a changed file
+	// is named, so its unticked matches are not replaced by offset.
+	const a = enc("one");
+	const b = enc("two");
+	const marked = new Map([
+		["a.md", a],
+		["b.md", b],
+	]);
+	eq(
+		"unchanged files",
+		changedSince(
+			marked,
+			new Map([
+				["a.md", a],
+				["b.md", b],
+			]),
+		),
+		[],
+	);
+	eq(
+		"same bytes, new array: unchanged",
+		changedSince(
+			marked,
+			new Map([
+				["a.md", enc("one")],
+				["b.md", b],
+			]),
+		),
+		[],
+	);
+	eq(
+		"a changed and a deleted file",
+		changedSince(marked, new Map([["a.md", enc("ONE")]])),
+		["a.md", "b.md"],
+	);
+}
+{
+	// CRLF applies to the typed text only, not to what was captured.
+	const text = "x\r\na\nb";
+	const m = /(a\nb)/.exec(text);
+	eq(
+		"expand: CRLF leaves captured line ends",
+		expand({ regex: true, replace: "[$1]\\n" }, m, true),
+		"[a\nb]\r\n",
+	);
+	eq(
+		"expand: $& keeps its line ends",
+		expand({ regex: true, replace: "$&" }, m, true),
+		"a\nb",
+	);
+	const m2 = /b/.exec("abc");
+	eq(
+		"expand: $` and $'",
+		expand({ regex: true, replace: "[$`|$']" }, m2, false),
+		"[a|c]",
+	);
+	eq(
+		"expand: $<x> without named groups is literal",
+		expand({ regex: true, replace: "$<x>" }, m2, false),
+		"abc".replace(/b/, "$<x>").slice(1, -1),
+	);
+	eq(
+		"expand: $<x> with other named groups is empty",
+		expand({ regex: true, replace: "[$<x>]" }, /(?<y>b)/.exec("abc"), false),
+		"[]",
+	);
+	eq(
+		"expand: as String.replace",
+		["$`", "$'", "$<y>", "$<", "$0", "$01", "$00", "$9"].map((r) =>
+			expand({ regex: true, replace: r }, /(?<y>b)/.exec("abc"), false),
+		),
+		["$`", "$'", "$<y>", "$<", "$0", "$01", "$00", "$9"].map((r) =>
+			"abc".replace(/(?<y>b)/, r).slice(1, -1),
+		),
+	);
+	const files = new Map([["notes.md", enc("x\r\na\nb\r\n")]]);
+	const plan = planReplace(
+		files,
+		q({ text: "(a\\nb)", regex: true, replace: "<$1>" }),
+	);
+	eq(
+		"replace: a captured lone LF stays LF in a CRLF file",
+		new TextDecoder().decode(plan.changes[0]?.data),
+		"x\r\n<a\nb>\r\n",
+	);
+	void matchesIn;
 }
 
 console.log(failed ? `\n${failed} failed` : "\nall passed");

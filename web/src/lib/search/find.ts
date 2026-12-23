@@ -122,34 +122,74 @@ export const usesCrlf = (text: string) => {
 
 /**
  * The replacement for one match. Plain mode: the text as typed. Regex mode:
- * $1, $<name>, $& and $$ as in JavaScript, and \n, \t and \\ as escapes.
- * With CRLF line ends, a line break becomes CRLF.
+ * $1, $<name>, $&, $`, $' and $$ as in JavaScript, and \n, \t and \\ as
+ * escapes. With CRLF line ends, a line break of the typed text becomes CRLF;
+ * what the match captured keeps its own line ends.
  */
 export function expand(
 	q: Pick<Query, "regex" | "replace">,
 	m: RegExpExecArray,
 	crlf: boolean,
 ): string {
-	let out = q.replace;
-	if (q.regex) {
-		out = out.replace(
-			/\$(\$|&|<([^>]*)>|(\d{1,2}))|\\([nt\\])/g,
-			(all, what, name, num, esc) => {
-				if (esc) return esc === "n" ? "\n" : esc === "t" ? "\t" : "\\";
-				if (what === "$") return "$";
-				if (what === "&") return m[0];
-				if (name !== undefined) return m.groups?.[name] ?? "";
-				let k = Number(num);
-				// $12 with one group is $1 then "2", as in String.replace.
-				if (k >= m.length && num.length === 2) {
-					k = Number(num[0]);
-					return k > 0 && k < m.length ? (m[k] ?? "") + num[1] : all;
-				}
-				return k > 0 && k < m.length ? (m[k] ?? "") : all;
-			},
-		);
+	const typed = (s: string) => (crlf ? s.replace(/\r?\n/g, "\r\n") : s);
+	if (!q.regex) return typed(q.replace);
+	const input = m.input ?? "";
+	const end = m.index + m[0].length;
+	let out = "";
+	let lit = "";
+	const put = (captured: string) => {
+		out += typed(lit) + captured;
+		lit = "";
+	};
+	const re = /\$(\$|&|`|'|<([^>]*)>|(\d{1,2}))|\\([nt\\])/g;
+	let at = 0;
+	for (let t = re.exec(q.replace); t; t = re.exec(q.replace)) {
+		const [all, what, name, num, esc] = t;
+		lit += q.replace.slice(at, t.index);
+		at = t.index + all.length;
+		if (esc) lit += esc === "n" ? "\n" : esc === "t" ? "\t" : "\\";
+		else if (what === "$") lit += "$";
+		else if (what === "&") put(m[0]);
+		else if (what === "`") put(input.slice(0, m.index));
+		else if (what === "'") put(input.slice(end));
+		else if (name !== undefined) {
+			// Without named groups $<name> is literal; with them an unknown one is empty.
+			if (m.groups) put(m.groups[name] ?? "");
+			else lit += all;
+		} else {
+			let k = Number(num);
+			// $12 with one group is $1 then "2", as in String.replace.
+			if (k >= m.length && num.length === 2) {
+				k = Number(num[0]);
+				if (k > 0 && k < m.length) {
+					put(m[k] ?? "");
+					lit += num[1];
+				} else lit += all;
+			} else if (k > 0 && k < m.length) put(m[k] ?? "");
+			else lit += all;
+		}
 	}
-	return crlf ? out.replace(/\r?\n/g, "\r\n") : out;
+	lit += q.replace.slice(at);
+	put("");
+	return out;
+}
+
+/**
+ * The files of `marked` (the bytes they had when something was noted about
+ * them, e.g. unticked matches) that are changed or gone in `files`.
+ */
+export function changedSince(
+	marked: ReadonlyMap<string, Uint8Array>,
+	files: ReadonlyMap<string, Uint8Array>,
+): string[] {
+	const out: string[] = [];
+	for (const [p, was] of marked) {
+		const now = files.get(p);
+		if (now === was) continue;
+		if (!now || now.length !== was.length || now.some((b, i) => b !== was[i]))
+			out.push(p);
+	}
+	return out.sort();
 }
 
 export type Match = {
@@ -219,7 +259,10 @@ export function matchesIn(
 	re.lastIndex = 0;
 	for (let m = re.exec(text); m; m = re.exec(text)) {
 		if (m[0] === "") {
-			re.lastIndex++;
+			// Past the whole character: in u mode a step into the middle of a
+			// surrogate pair goes back to its start, and the same empty match.
+			const c = text.codePointAt(re.lastIndex) ?? 0;
+			re.lastIndex += re.unicode && c > 0xffff ? 2 : 1;
 			continue;
 		}
 		starts ??= lineStarts(text);
@@ -287,8 +330,9 @@ export function searchFiles(
 			if (wanted) res.skipped.push({ path, why: d.error });
 			continue;
 		}
-		const ms = matchesIn(d.text, c.re, q, limit);
-		byKind[kind] += ms.length;
+		// One more than the limit, so a file over it alone is seen as capped.
+		const ms = matchesIn(d.text, c.re, q, limit + 1);
+		byKind[kind] += Math.min(ms.length, limit);
 		if (!wanted || !ms.length) continue;
 		const left = limit - res.total;
 		if (left <= 0) {

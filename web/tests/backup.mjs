@@ -5,7 +5,7 @@
 // "Open project file", and a backup of many projects.
 //
 //   node --experimental-strip-types tests/backup.mjs
-import { unzipSync } from "fflate";
+import { unzipSync, zipSync } from "fflate";
 import {
 	backupName,
 	backupZip,
@@ -17,12 +17,17 @@ import {
 } from "../src/lib/backup/archive.ts";
 import {
 	contentKey,
+	planPrune,
 	prunePlan,
 	restoreDiff,
 	sameFiles,
 	storedBytes,
 } from "../src/lib/backup/snapshots.ts";
-import { filesFromZip, projectZip } from "../src/lib/project.ts";
+import {
+	filesFromInput,
+	filesFromZip,
+	projectZip,
+} from "../src/lib/project.ts";
 
 let failed = 0;
 const ok = (name, cond, extra = "") => {
@@ -58,11 +63,23 @@ const enc = (s) => new TextEncoder().encode(s);
 		prunePlan(list, "", 20, 165).sort(),
 		["a1", "a2"],
 	);
-	eq("the new one is never dropped", prunePlan(list, "b1", 20, 10).sort(), [
-		"a1",
-		"a2",
-		"a3",
-	]);
+	eq(
+		"the new one and the newest of each project are never dropped",
+		prunePlan(list, "b1", 20, 10).sort(),
+		["a1", "a2"],
+	);
+	// One large project must not take every other project's snapshots.
+	const huge = [
+		snap("c1", "C", 1, [["c", "hc", 40]]),
+		snap("c2", "C", 2, [["c", "hc2", 40]]),
+		snap("d1", "D", 3, [["d", "hd", 30]]),
+		snap("e1", "E", 4, [["big", "hbig", 1000]]),
+	];
+	eq(
+		"bytes: the newest of each project stays, the rest go oldest first",
+		planPrune(huge, "e1", 20, 500),
+		{ count: [], bytes: ["c1"] },
+	);
 	ok("same files", sameFiles(list[0].files, [["d.json", "h1", 10], big]));
 	ok("not the same files", !sameFiles(list[0].files, list[1].files));
 }
@@ -195,6 +212,94 @@ const enc = (s) => new TextEncoder().encode(s);
 		"backup name",
 		backupName("My Game", new Date(2026, 11, 3)),
 		"my-game-backup-2026-12-03.yoshida",
+	);
+}
+
+// ------------------------------------------------------------ archives from elsewhere
+
+{
+	const z = (o) =>
+		zipSync(Object.fromEntries(Object.entries(o).map(([k, v]) => [k, enc(v)])));
+	const r = filesFromZip(
+		z({
+			"p/yoshida.json": "{}",
+			"p/docs/out": "a file named out",
+			"p/notes/.yoshida": "a file named .yoshida",
+			"p/out/x.png": "render output",
+			"p/node_modules/a.js": "x",
+		}),
+	);
+	eq(
+		"only folders are skipped by name, not files",
+		[...r.files.keys()].sort(),
+		["docs/out", "notes/.yoshida", "yoshida.json"],
+	);
+	const picked = (rel) => {
+		const f = new File(["x"], rel.split("/").at(-1));
+		Object.defineProperty(f, "webkitRelativePath", { value: rel });
+		return f;
+	};
+	const fromInput = await filesFromInput(
+		["p/yoshida.json", "p/docs/out", "p/out/x.png", "p/.git/HEAD"].map(picked),
+	);
+	eq(
+		"a picked folder: only folders are skipped by name",
+		[...fromInput.files.keys()].sort(),
+		["docs/out", "yoshida.json"],
+	);
+	const throws = (name, f) => {
+		try {
+			f();
+			ok(name, false, "did not throw");
+		} catch (e) {
+			ok(name, true, e.message);
+		}
+	};
+	for (const bad of [
+		"/abs.json",
+		"C:/x.json",
+		"p/a\\b.json",
+		"p//x.json",
+		"p/./x.json",
+		"p/../x.json",
+	])
+		throws(`refused: ${bad}`, () =>
+			filesFromZip(z({ "p/yoshida.json": "{}", [bad]: "x" })),
+		);
+	throws("refused: unpacks to more than the bound", () =>
+		filesFromZip(z({ "p/a.json": "x".repeat(100) }), { maxBytes: 50 }),
+	);
+	throws("refused: more files than the bound", () =>
+		filesFromZip(z({ "p/a": "1", "p/b": "2", "p/c": "3" }), { maxFiles: 2 }),
+	);
+	const inner = projectsZip([
+		{
+			name: "One",
+			data: projectZip("one", new Map([["yoshida.json", enc("{}")]])),
+			updated: 0,
+		},
+		{
+			name: "Two",
+			data: projectZip("two", new Map([["yoshida.json", enc("{}")]])),
+			updated: 0,
+		},
+	]);
+	const all = unzipSync(inner);
+	all["index.json"] = enc(
+		JSON.stringify({
+			format: 1,
+			kind: "yoshida-projects",
+			projects: [
+				{ file: "one.yoshida", name: 5 },
+				{ file: "two.yoshida", name: { x: 1 } },
+				{ file: { y: 1 }, name: "Three" },
+			],
+		}),
+	);
+	eq(
+		"index names that are not strings: names from the files",
+		projectsInZip(zipSync(all))?.map((p) => p.name),
+		["one", "two"],
 	);
 }
 

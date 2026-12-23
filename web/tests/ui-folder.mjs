@@ -146,6 +146,48 @@ await p.click('[data-testid="folder-notice"] button:has-text("Keep project versi
 await waitDisk((d) => !d["yoshida.json"].includes("Second outside edit"));
 ok("keeping the project version overwrites the outside change", true);
 
+// A reload when no snapshot can be kept asks first; No leaves the project as it is.
+await p.waitForTimeout(800);
+await putOnDisk("yoshida.json", `${JSON.stringify({ ...manifest, name: "Third outside edit" }, null, 2)}\n`);
+await p.evaluate(() => window.dispatchEvent(new Event("focus")));
+await p.waitForSelector('[data-testid="folder-notice"]', { timeout: 10000 });
+await p.evaluate(() => {
+	const real = IDBDatabase.prototype.transaction;
+	IDBDatabase.prototype.transaction = function (stores, ...rest) {
+		if (window.__noSnapshots && [].concat(stores).includes("snapshots") && rest[0] === "readwrite")
+			throw new DOMException("storage is full", "QuotaExceededError");
+		return real.call(this, stores, ...rest);
+	};
+	window.__noSnapshots = true;
+});
+await p.click('[data-testid="folder-notice"] button:has-text("Reload from folder")');
+const ask = p.locator('[role=dialog]:has-text("without a snapshot")');
+ok(
+	"a reload without a snapshot asks first",
+	await ask.waitFor({ timeout: 8000 }).then(
+		() => true,
+		() => false,
+	),
+);
+if (await ask.count()) {
+	await ask.locator('button:has-text("Cancel")').click();
+	await p.waitForTimeout(500);
+	ok(
+		"Cancel: not reloaded, the notice stays",
+		(await p.$('[data-testid="folder-notice"]')) !== null &&
+			/Not reloaded/.test(await p.textContent(".status")),
+		await p.textContent(".status"),
+	);
+	await p.click('[data-testid="folder-notice"] button:has-text("Reload from folder")');
+	await ask.waitFor({ timeout: 8000 });
+	await ask.locator('button:has-text("Reload anyway")').click();
+	await p.waitForSelector('[data-testid="folder-notice"]', { state: "detached" });
+	ok("Reload anyway reloads", true);
+}
+await p.evaluate(() => {
+	window.__noSnapshots = false;
+});
+
 // The link survives a reload of the page.
 await p.waitForTimeout(800);
 await p.reload();

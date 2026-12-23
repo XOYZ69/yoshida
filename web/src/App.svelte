@@ -2145,9 +2145,20 @@
 			}
 			project.edit(next);
 		},
+		beforeReplace: async () => {
+			// What the editor had goes away: kept as a snapshot first, and
+			// when that fails the user decides.
+			if (!project.files.size) return true;
+			const why = await backups.take("before reloading from the linked folder");
+			if (!why) return true;
+			return confirmAction({
+				title: `Reload from '${sync.link?.name ?? "the folder"}' without a snapshot?`,
+				message: `No snapshot of the project could be kept: ${why}. Reloading replaces the project's files in ${hostWord()} with the folder's, and Undo does not take a reload back. Export the project as a .yoshida file first to keep its current state.`,
+				confirm: "Reload anyway",
+				danger: true,
+			});
+		},
 		replaceFiles: async (f) => {
-			// What the editor had goes away: kept as a snapshot first.
-			if (project.files.size) await backups.take("before reloading from the linked folder");
 			project.files = f;
 			resetState("files");
 			await engine.setFiles(f);
@@ -2641,12 +2652,26 @@
 	}
 
 	/** Writes a search's replacements: a snapshot, then one undo step. */
-	async function replaceInProject(plan: ReplacePlan, what: string): Promise<string> {
+	async function replaceInProject(
+		replan: (files: ReadonlyMap<string, Uint8Array>) => ReplacePlan,
+		what: string,
+	): Promise<string> {
 		const blocked = folderBlocked();
 		if (blocked) return `Nothing replaced: ${blocked}`;
-		if (!plan.changes.length) return "Nothing to replace.";
+		if (!replan(project.files).changes.length) return "Nothing to replace.";
 		track("feature", "search.replace");
+		const gen = projectGen;
 		const kept = await backups.take(`before ${what}`);
+		// The files may have changed while the snapshot was kept (an edit, a
+		// change in the linked folder, another project): planned again now.
+		if (gen !== projectGen) return "Nothing replaced: another project was opened.";
+		const blockedNow = folderBlocked();
+		if (blockedNow) return `Nothing replaced: ${blockedNow}`;
+		const plan = replan(project.files);
+		if (!plan.changes.length)
+			return plan.refused.length
+				? `Nothing replaced: ${plan.refused.map((r) => `${r.path} ${r.why}`).join("; ")}.`
+				: "Nothing replaced: the files changed and nothing is left to replace.";
 		const changes = plan.changes.map((c) => ({ path: c.path, data: c.data }));
 		history.recordMany(changes.map((c) => snap(c.path)));
 		await writeFiles(changes);

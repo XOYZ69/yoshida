@@ -30,6 +30,7 @@ import {
 	listSnapshots,
 	loadSnapshot,
 	restoreDiff,
+	SNAPSHOT_BYTES,
 	type SnapshotMeta,
 	snapshotUsage,
 	takeSnapshot,
@@ -130,11 +131,32 @@ const when = (t: number) =>
 		timeStyle: "short",
 	});
 
+/** What a snapshot pushed out of the storage bound: the projects and how many of each. */
+export function droppedLine(
+	dropped: readonly Pick<SnapshotMeta, "project" | "name" | "at">[],
+	current: string,
+): string {
+	const by = new Map<string, { name: string; n: number; oldest: number }>();
+	for (const s of dropped) {
+		const e = by.get(s.project) ?? { name: s.name, n: 0, oldest: s.at };
+		e.n++;
+		e.oldest = Math.min(e.oldest, s.at);
+		by.set(s.project, e);
+	}
+	const parts = [...by].map(
+		([id, e]) =>
+			`${e.n} of ${id === current ? "this project" : `'${e.name}'`} (from ${when(e.oldest)})`,
+	);
+	return `To stay within ${Math.round(SNAPSHOT_BYTES / 1048576)} MB of snapshots in this browser, older snapshots were deleted: ${parts.join(", ")}. The newest snapshot of each project is always kept.`;
+}
+
 export class Backups {
 	list = $state.raw<SnapshotMeta[]>([]);
 	usage = $state.raw<{ count: number; bytes: number } | null>(null);
 	/** The last problem with the browser's storage, shown in the section. */
 	error = $state("");
+	/** Snapshots the last one taken pushed out of the storage bound, said in the section. */
+	dropped = $state("");
 	busy = $state("");
 	/** Backups include what only this browser has. */
 	includeBrowser = $state(true);
@@ -192,6 +214,7 @@ export class Backups {
 		this.list = [];
 		this.#listed = "";
 		this.error = "";
+		this.dropped = "";
 	}
 
 	/**
@@ -204,7 +227,8 @@ export class Backups {
 		if (!files.size) return "";
 		p.id ??= newProjectId();
 		try {
-			await takeSnapshot(p.id, p.name, files, reason);
+			const { dropped } = await takeSnapshot(p.id, p.name, files, reason);
+			if (dropped.length) this.dropped = droppedLine(dropped, p.id);
 			void this.refresh();
 			return "";
 		} catch (e) {
@@ -217,9 +241,12 @@ export class Backups {
 	takeNow = async () => {
 		this.busy = "snapshot";
 		try {
+			this.dropped = "";
 			const why = await this.take("taken by hand");
 			this.#p.say(
-				why ? `No snapshot kept: ${why}.` : "Snapshot kept in this browser.",
+				why
+					? `No snapshot kept: ${why}.`
+					: `Snapshot kept in this browser.${this.dropped ? ` ${this.dropped}` : ""}`,
 			);
 		} finally {
 			this.busy = "";
