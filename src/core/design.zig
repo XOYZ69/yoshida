@@ -1500,14 +1500,15 @@ fn loadImports(l: *Loader, params: *std.ArrayList(json.Node.Field), consts: *std
 
 /// `"consts": { "tile": 170, "gap": "tile / 10" }`: each sees params, the
 /// canvas size and the constants before it. A constant that reads a layer
-/// (`@panel.bounds.right`), and every constant after it, is compiled once the
-/// layers are known (`loadLateConsts`).
+/// (`@panel.bounds.right`), or one that uses such a constant, is compiled
+/// once the layers are known (`loadLateConsts`); the others stay usable by
+/// functions and the canvas wherever they are in the list.
 fn loadConsts(l: *Loader, d: *Design, fields: []const json.Node.Field) Allocator.Error!void {
     if (d.root.get("consts")) |cn| if (!try l.expectObject(cn, "consts")) return;
     var early: std.ArrayList(json.Node.Field) = .empty;
     var late: std.ArrayList(json.Node.Field) = .empty;
     for (fields) |f| {
-        if (late.items.len > 0 or try readsLayer(l, &f.value)) try late.append(l.arena, f) else try early.append(l.arena, f);
+        if (try readsLayer(l, &f.value) or try usesConst(l, &f.value, late.items)) try late.append(l.arena, f) else try early.append(l.arena, f);
     }
     l.late_consts = late.items;
     var consts: std.ArrayList(Const) = .empty;
@@ -1540,6 +1541,25 @@ fn readsLayer(l: *Loader, n: *const Node) Allocator.Error!bool {
     var problem: ?expr.Problem = null;
     const node = expr.parse(l.arena, src, 0, &problem) catch return false;
     return hasLayerRef(l.arena, node);
+}
+
+/// True when a constant's expression names one of `consts` (conservative:
+/// a loop name that hides one counts too).
+fn usesConst(l: *Loader, n: *const Node, consts: []const json.Node.Field) Allocator.Error!bool {
+    if (consts.len == 0) return false;
+    const src = switch (n.data) {
+        .string => |s| s,
+        else => return false,
+    };
+    var problem: ?expr.Problem = null;
+    const node = expr.parse(l.arena, src, 0, &problem) catch return false;
+    return hasName(l.arena, node, consts);
+}
+
+fn hasName(arena: Allocator, n: *const expr.Node, consts: []const json.Node.Field) Allocator.Error!bool {
+    if (n.data == .name) for (consts) |f| if (std.mem.eql(u8, f.key, n.data.name.text)) return true;
+    for (try expr.children(arena, n)) |c| if (try hasName(arena, c, consts)) return true;
+    return false;
 }
 
 fn hasLayerRef(arena: Allocator, n: *const expr.Node) Allocator.Error!bool {
@@ -3472,6 +3492,49 @@ test "a design function may wrap the built-in it hides" {
     try std.testing.expectEqual(@as(usize, 1), diags.items.items.len);
     try std.testing.expectEqual(@as(u16, 1113), diags.items.items[0].code);
     try std.testing.expectEqual(@as(usize, 1), d.functions.len);
+}
+
+test "functions see constants after one that reads a layer, unless they use it" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var diags = diag.List.init(a);
+    const src =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 100, "height": 50 },
+        \\  "consts": { "gap": 4, "edge": "@r.bounds.right", "tile": "gap * 10", "past": "edge + tile", "list": [1, 2] },
+        \\  "functions": { "at": { "args": ["i"], "expr": "i * tile + gap + len(list)" } },
+        \\  "layers": [
+        \\    { "id": "r", "type": "rect", "box": { "x": "at(1)", "y": 0, "w": 10, "h": 10 } },
+        \\    { "id": "s", "type": "rect", "box": { "x": "past", "y": 0, "w": 10, "h": 10 } }
+        \\  ]
+        \\}
+    ;
+    const d = try load(a, &diags, "t.design.json", src);
+    try std.testing.expectEqual(@as(usize, 0), diags.items.items.len);
+    try std.testing.expectEqual(@as(usize, 5), d.consts.len);
+    try std.testing.expectEqualStrings("tile", d.consts[1].name);
+    try std.testing.expect(!d.consts[2].reads_layers);
+    try std.testing.expect(d.consts[3].reads_layers);
+    try std.testing.expect(d.consts[4].reads_layers);
+    try std.testing.expectEqual(@as(usize, 1), d.functions.len);
+
+    // A function cannot use a constant that reads a layer.
+    var diags2 = diag.List.init(a);
+    const bad =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 100, "height": 50 },
+        \\  "consts": { "edge": "@r.bounds.right", "past": "edge + 1" },
+        \\  "functions": { "at": { "args": ["i"], "expr": "i * past" } },
+        \\  "layers": [{ "id": "r", "type": "rect", "box": { "x": 0, "y": 0, "w": 10, "h": 10 } }]
+        \\}
+    ;
+    _ = try load(a, &diags2, "t.design.json", bad);
+    try std.testing.expectEqual(@as(usize, 1), diags2.errorCount());
 }
 
 test "enum fields: names, expressions and misspelt names" {
