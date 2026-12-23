@@ -249,7 +249,11 @@ export function withoutPointer(
 
 // ------------------------------------------------------------- languages
 
-/** The project's languages as written in yoshida.json; null without (or when not an object). */
+/**
+ * The project's languages as written in yoshida.json; null without (or when
+ * not an object). A target listed twice is one language (the core reports
+ * the second).
+ */
 export function languagesOf(
 	doc: JsonObject | null,
 ): { source: string; targets: string[] } | null {
@@ -257,7 +261,7 @@ export function languagesOf(
 	if (!isObj(l)) return null;
 	const source = typeof l.source === "string" ? l.source : "";
 	const targets = Array.isArray(l.targets)
-		? l.targets.filter((t): t is string => typeof t === "string")
+		? [...new Set(l.targets.filter((t): t is string => typeof t === "string"))]
 		: [];
 	return { source, targets };
 }

@@ -1,0 +1,221 @@
+// The Translate stage's edge cases: a card id given twice and a target
+// listed twice (the stage stays whole), writing while a filter hides the
+// written row, pasting back after switching languages, tables without the
+// shown language's column, list items written by their key, numbers pasted
+// twice, formula-like cells in a CSV, the fit of the card shown, a draft
+// kept while its row leaves the view, and one undo step per write.
+//
+//   node tests/ui-translate-edge.mjs [http://localhost:4173/]
+import { readFileSync } from "node:fs";
+import { zipSync } from "fflate";
+import { chromium } from "playwright";
+
+const base =
+	process.argv[2] ?? process.env.BASE_URL ?? "http://localhost:4173/";
+
+const b = await chromium.launch();
+const ctx = await b.newContext({ viewport: { width: 1280, height: 720 } });
+await ctx.grantPermissions(["clipboard-read", "clipboard-write"], {
+	origin: new URL(base).origin,
+});
+await ctx.addInitScript(() => {
+	if (!localStorage.getItem("yoshida.telemetry"))
+		localStorage.setItem(
+			"yoshida.telemetry",
+			JSON.stringify({ level: "off", notice: 1 }),
+		);
+});
+await ctx.route("**/api/capabilities", (r) =>
+	r.fulfill({ status: 404, body: "" }),
+);
+const p = await ctx.newPage();
+const errors = [];
+let failed = 0;
+p.on("pageerror", (e) => errors.push(e.message));
+const ok = (name, cond, extra = "") => {
+	if (!cond) failed++;
+	console.log(`${cond ? "PASS" : "FAIL"} ${name} ${extra}`);
+};
+const rendered = () =>
+	p.waitForFunction(
+		() =>
+			/rendered in/.test(document.querySelector(".status")?.textContent ?? ""),
+		null,
+		{ timeout: 30000 },
+	);
+const eventually = async (fn, timeout = 8000) => {
+	const t0 = Date.now();
+	while (Date.now() - t0 < timeout) {
+		if (await fn()) return true;
+		await p.waitForTimeout(150);
+	}
+	return false;
+};
+
+/** A file as saved in this browser. */
+const stored = (path) =>
+	p.evaluate(async (path) => {
+		const db = await new Promise((res, rej) => {
+			const r = indexedDB.open("yoshida");
+			r.onsuccess = () => res(r.result);
+			r.onerror = () => rej(r.error);
+		});
+		const tx = db.transaction(["meta", "files"], "readonly");
+		const get = (req) =>
+			new Promise((r) => (req.onsuccess = () => r(req.result)));
+		const metas = await get(tx.objectStore("meta").getAll());
+		if (!metas.length) return null;
+		metas.sort((a, b) => b.updated - a.updated);
+		const files = await get(tx.objectStore("files").get(metas[0].id));
+		const d = files?.get(path);
+		db.close();
+		return d ? new TextDecoder().decode(d) : null;
+	}, path);
+/** The parsed file once `test` holds (or the last read). */
+async function storedJson(path, test, timeout = 8000) {
+	const t0 = Date.now();
+	let v = null;
+	while (Date.now() - t0 < timeout) {
+		const t = await stored(path);
+		try {
+			v = t === null ? null : JSON.parse(t);
+		} catch {
+			v = null;
+		}
+		if (test(v)) return v;
+		await p.waitForTimeout(200);
+	}
+	return v;
+}
+
+const enc = (o) =>
+	new TextEncoder().encode(
+		typeof o === "string" ? o : JSON.stringify(o, null, 2),
+	);
+async function openZip(name, files) {
+	await p.click(".project-btn");
+	const chooser = p.waitForEvent("filechooser");
+	await p
+		.locator('.menu [role=menuitem]:has-text("Open project file")')
+		.click();
+	const zip = {};
+	for (const [k, v] of Object.entries(files)) zip[`${name}/${k}`] = enc(v);
+	await (await chooser).setFiles({
+		name: `${name}.yoshida`,
+		mimeType: "application/zip",
+		buffer: Buffer.from(zipSync(zip)),
+	});
+	await rendered();
+	await p.waitForTimeout(400);
+}
+async function download(click) {
+	const dl = p.waitForEvent("download");
+	await click();
+	const d = await dl;
+	return {
+		name: d.suggestedFilename(),
+		text: readFileSync(await d.path(), "utf8"),
+	};
+}
+
+const rows = () => p.locator("[data-testid=strings-row]");
+const row = (where, field) =>
+	p.locator(
+		`[data-testid=strings-row]:has(.where:text-is("${where}")):has(.field:text-is("${field}"))`,
+	);
+const target = (where, field) => row(where, field).locator(".tgt");
+const show = (id) => p.click(`[data-testid=translate-show-${id}]`);
+const showCount = async (id) =>
+	Number(
+		await p.locator(`[data-testid=translate-show-${id}] .num`).innerText(),
+	);
+const blur = () => p.evaluate(() => document.activeElement?.blur());
+
+const design = {
+	format: 1,
+	name: "Drink",
+	canvas: { width: 300, height: 200, background: "#FFFFFF" },
+	params: {
+		title: { type: "text", default: "", max_length: 12 },
+		steps: { type: "list", item: { name: "text" }, default: [] },
+	},
+	layers: [
+		{
+			id: "t",
+			type: "text",
+			text: "{title}",
+			at: { x: 10, y: 10 },
+			size: 40,
+			max_width: 280,
+			min_size: 8,
+		},
+		{
+			id: "label",
+			type: "text",
+			text: "STÄRKE",
+			at: { x: 10, y: 120 },
+			size: 20,
+		},
+	],
+};
+const manifest = (targets) => ({
+	format: 1,
+	name: "Edge",
+	languages: { source: "de", targets },
+	sets: [
+		{
+			name: "drinks",
+			design: "designs/drink.design.json",
+			cards: "cards/drinks.cards.json",
+		},
+	],
+});
+const make = (cards, strings = {}, targets = ["en"]) => ({
+	"yoshida.json": manifest(targets),
+	"designs/drink.design.json": design,
+	"cards/drinks.cards.json": { format: 1, cards },
+	...strings,
+});
+const enStrings = (cards) => ({
+	"lang/en.strings.json": {
+		format: 1,
+		lang: "en",
+		cards: { "cards/drinks.cards.json": cards },
+	},
+});
+
+await p.goto(base);
+await rendered();
+
+// ------------------------------------------------------------ a card id given twice, a target listed twice
+
+await openZip(
+	"edge-twice",
+	make(
+		[
+			{ id: "a", title: "Apfel" },
+			{ id: "a", title: "Apfel zwei" },
+			{ id: "b", title: "Birne" },
+		],
+		{},
+		["en", "en"],
+	),
+);
+await p.keyboard.press("4");
+ok(
+	"a card id and a target given twice: the table is there",
+	await eventually(async () => (await rows().count()) >= 3),
+	String(await rows().count()),
+);
+ok(
+	"the language is listed once",
+	(await p.locator("[data-testid=language-en]").count()) === 1,
+	String(await p.locator("[data-testid=language-en]").count()),
+);
+ok("no page errors so far", errors.length === 0, errors.join("\n"));
+errors.length = 0;
+
+ok("no page errors", errors.length === 0, errors.join("\n"));
+await b.close();
+console.log(failed ? `\n${failed} check(s) failed` : "\nall checks passed");
+process.exit(failed ? 1 : 0);

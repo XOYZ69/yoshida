@@ -5,6 +5,8 @@
 // translation tool, and the rows with their status, problems and filters.
 //
 //   node --experimental-strip-types tests/translate.mjs
+
+import { splitDelimited } from "../src/lib/data/importer.ts";
 import {
 	filterRows,
 	makeRows,
@@ -17,6 +19,7 @@ import {
 	copyLines,
 	entryPointer,
 	holes,
+	languagesOf,
 	planPaste,
 	planTable,
 	readStrings,
@@ -26,7 +29,6 @@ import {
 	withStrings,
 	writeTable,
 } from "../src/lib/translate/strings.ts";
-import { splitDelimited } from "../src/lib/data/importer.ts";
 
 let failed = 0;
 const ok = (name, cond, extra = "") => {
@@ -344,6 +346,32 @@ ok(
 	nextMissing(r2, 2) === 0 &&
 		nextMissing(r2, 0) === 2 &&
 		nextMissing(r2, 0, -1) === 2,
+);
+
+// ------------------------------------------------------------ a card id given twice
+
+const twice = makeRows(
+	[entry({ text: "A" }), entry({ index: 1, text: "A" }), entry({ card: "b" })],
+	{ params: new Map(), diagnostics: [], fit: () => undefined },
+	new Map([["card\u0000cards/c.cards.json\u0000a\u0000title", "B"]]),
+);
+ok(
+	"a card id given twice gives rows of their own keys",
+	new Set(twice.map((r) => r.key)).size === 3,
+	JSON.stringify(twice.map((r) => r.key)),
+);
+ok(
+	"both share the place of their string",
+	twice[0].entry.text === "B" && twice[1].entry.text === "B",
+);
+
+// ------------------------------------------------------------ a target listed twice
+
+ok(
+	"a target listed twice is one language",
+	languagesOf({
+		languages: { source: "de", targets: ["en", "fr", "en"] },
+	}).targets.join() === "en,fr",
 );
 
 console.log(failed ? `\n${failed} check(s) failed` : "\nall passed");

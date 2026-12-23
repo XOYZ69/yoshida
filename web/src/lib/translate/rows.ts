@@ -12,6 +12,11 @@ import {
 } from "./strings.ts";
 
 export type Row = {
+	/**
+	 * The row's own key: the place of its string (`entryKey`), with `#2`,
+	 * `#3`… added for a text whose place another row has already (a card id
+	 * given twice in a file, which the core reports).
+	 */
 	key: string;
 	entry: StringEntry;
 	status: StringStatus;
@@ -54,10 +59,14 @@ export function makeRows(
 		list.push(d.message);
 		byPtr.set(d.path, list);
 	}
+	const seen = new Map<string, number>();
 	return entries.map((raw) => {
-		const key = entryKey(raw);
-		const entry = edits.has(key)
-			? { ...raw, text: edits.get(key) ?? null }
+		const place = entryKey(raw);
+		const n = (seen.get(place) ?? 0) + 1;
+		seen.set(place, n);
+		const key = n === 1 ? place : `${place}\u0000#${n}`;
+		const entry = edits.has(place)
+			? { ...raw, text: edits.get(place) ?? null }
 			: raw;
 		const problems = [...(byPtr.get(entryPointer(entry)) ?? [])];
 		const max = maxLength(entry, src.params);
