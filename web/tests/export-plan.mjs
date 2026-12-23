@@ -1384,6 +1384,15 @@ ok(
 			'{"en/number/8C.png":1,"en_8C.png":2,"number/8C.png":3}',
 		JSON.stringify(out),
 	);
+	const both = {};
+	const paths = new Set(["en/a.png", "en/en/a.png", "de/en/a.png"]);
+	placeFiles(both, { "a.png": 1 }, paths, "en");
+	placeFiles(both, { "en/a.png": 2 }, paths, "en");
+	ok(
+		"languages: also with a set named like a language",
+		JSON.stringify(both) === '{"en/a.png":1,"en/en/a.png":2}',
+		JSON.stringify(both),
+	);
 }
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

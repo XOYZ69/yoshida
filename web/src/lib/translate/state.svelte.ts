@@ -187,7 +187,7 @@ export class TranslateUi {
 		const f = this.fitOf(lang, set);
 		if (f) return f.byCard.get(card) ?? [];
 		const p = this.cards.get(`${lang}\u0000${set}\u0000${card}`);
-		return p && p.files === this.#project.files ? p.problems : undefined;
+		return p && this.#fresh(lang, p.files) ? p.problems : undefined;
 	}
 
 	/** What the preview found for single cards, by `lang\0set\0card`. */
@@ -208,8 +208,10 @@ export class TranslateUi {
 		const keys = (l: Diagnostic[]) => l.map(diagKey).join("\n");
 		if (was?.files === files && keys(was.problems) === keys(problems)) return;
 		const next = new Map(this.cards);
-		// Only the cards of the files as they are now.
-		for (const [k, v] of next) if (v.files !== files) next.delete(k);
+		// Only what still holds: a review or another language's strings change nothing.
+		for (const [k, v] of next)
+			if (!this.#fresh(k.slice(0, k.indexOf("\u0000")), v.files))
+				next.delete(k);
 		next.set(`${lang}\u0000${set}\u0000${card}`, { files, problems });
 		this.cards = next;
 	}

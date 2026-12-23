@@ -903,8 +903,8 @@ export function placeFiles<T>(
 ) {
 	for (const [name, data] of Object.entries(files)) {
 		const inFolder = `${lang}/${name}`;
-		out[lang && !paths.has(name) && paths.has(inFolder) ? inFolder : name] =
-			data;
+		// The folder goes first: a set may be called like the language ("en/x").
+		out[lang && paths.has(inFolder) ? inFolder : name] = data;
 	}
 }
 
