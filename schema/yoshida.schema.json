@@ -10,6 +10,25 @@
     "format": { "const": 1 },
     "name": { "type": "string" },
     "note": { "type": "string" },
+    "languages": {
+      "description": "The languages the cards are made in. Each target has its texts in lang/<code>.strings.json. See https://yoshida.xoyz.dev/docs/translation/",
+      "type": "object",
+      "required": ["source"],
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "description": "The language the designs and card data are written in",
+          "$ref": "#/$defs/lang_code"
+        },
+        "targets": {
+          "description": "The languages the project is translated into, each once and not the source",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/lang_code" }
+        },
+        "note": { "type": "string" }
+      }
+    },
     "utc_offset": {
       "type": "number",
       "minimum": -14,
@@ -74,6 +93,13 @@
           }
         }
       }
+    }
+  },
+  "$defs": {
+    "lang_code": {
+      "type": "string",
+      "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{1,8})*$",
+      "description": "A language code like \"en\", \"de\" or \"pt-BR\""
     }
   }
 }

@@ -132,6 +132,9 @@ path = "docs/expressions-constants-and-functions.md"
 title = "Card Data"
 path = "docs/card-data.md"
 [[group.item]]
+title = "Translation"
+path = "docs/translation.md"
+[[group.item]]
 title = "Rendering Model"
 path = "docs/rendering-model.md"
 [[group.item]]

@@ -30,6 +30,10 @@
               "type": "string",
               "description": "Hash of the card's values (and its id when the design reads card.id) and the design inputs (the design file and the components it includes) when it was reviewed. A different hash turns an approval into 'changed since review'."
             },
+            "look": {
+              "type": "string",
+              "description": "Hash of the card's pixels when it was marked (16 hex digits), when the editor had a render. Where the editor knows the current pixels, they decide instead of hash: the same pixels keep the approval, other pixels (a changed image or font too) make it stale."
+            },
             "by": { "type": "string", "description": "Who set the mark." },
             "at": { "type": "string", "description": "When the mark was set (UTC, to the minute)." },
             "note": { "type": "string", "description": "Format 1 only: read as the first comment." },

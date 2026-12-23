@@ -677,7 +677,7 @@ export const BUILTINS: Record<string, { doc: string; fields: FieldDoc[] }> = {
 };
 
 /**
- * Built-in constants: bare names that are numbers, not objects with fields.
+ * Built-in constants: bare names that are values, not objects with fields.
  * A design param, const or local with the same name takes its place.
  */
 export const CONSTANTS: FieldDoc[] = [
@@ -685,6 +685,11 @@ export const CONSTANTS: FieldDoc[] = [
 		name: "pi",
 		type: "number",
 		doc: "The number pi, 3.14159…, for angles in radians: sin(pi / 2) is 1. A design param, const or local named pi takes its place.",
+	},
+	{
+		name: "lang",
+		type: "text",
+		doc: "The language the card is drawn in, like \"en\" (render --lang); the source language without --lang, \"\" when the project has no languages. A design param, const or local named lang takes its place.",
 	},
 ];
 

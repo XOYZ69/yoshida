@@ -3,12 +3,15 @@
 //!
 //!   GET  /api/capabilities   {"version", "channel", "format", "render", "max_cards", "max_body_mb",
 //!                            "limits": {"layers", "repeat", "canvas", "image_mp", "set_cards"}} (null: unlimited)
-//!   POST /api/render         {"files": {path: base64}, "set", "date", "now", "utc_offset",
+//!   POST /api/render         {"files": {path: base64}, "set", "date", "now", "utc_offset", "lang",
 //!                            "format": "png"|"png16"|"jpg"|"webp"|"pdf"|"svg"}
 //!                            -> application/zip with <set>/<card id>.png (.jpg, .webp, .svg for those formats),
 //!                            application/pdf for "pdf", or 422 with diagnostics
 //!                            "now" is a UTC instant (YYYY-MM-DDTHH:MM:SSZ) and "utc_offset" the hours (-14 to 14)
 //!                            that replace the project's; with neither "date" nor "now" the server's clock is used
+//!                            "lang" draws the cards in that language of the project's "languages" (the strings
+//!                            of lang/<code>.strings.json, like `yoshida render --lang`); a code that is not one
+//!                            of them, or a strings file with errors, answers 422 with the diagnostics
 //!                            Optional: "scale" (1 to 4, pixels per canvas pixel: of the whole image for png and
 //!                            the image pdf, default 1; of the parts that stay pixels for svg and the vector pdf,
 //!                            default 2), "vector" (bool, PDF only: pages drawn as vectors), "crop_marks" (bool,
@@ -668,7 +671,14 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
     }
 
     var diags = y.diag.List.init(arena);
-    const proj = try y.project.load(arena, fs.vfs(), &diags);
+    const proj = switch (try loadProject(arena, fs.vfs(), &doc, &diags)) {
+        .ok => |p| p,
+        .bad => |msg| return jsonError(req, .bad_request, msg),
+        .problems => {
+            std.debug.print("render #{d}: the project has errors in its language, sent the problems back\n", .{req_n});
+            return diagnosticsResponse(arena, req, &diags);
+        },
+    };
     const set = proj.findSet(set_name) orelse {
         std.debug.print("render #{d}: unknown set '{s}'\n", .{ req_n, set_name });
         return jsonError(req, .not_found, "unknown set");
@@ -1069,6 +1079,20 @@ fn validUtcInstant(s: []const u8) bool {
     return day <= std.time.epoch.getDaysInMonth(year, @enumFromInt(month));
 }
 
+/// The project of a render request's files, in its "lang" (a language of
+/// the project's "languages", `lang.apply`) when it has one. `.problems`
+/// when that language cannot be used (not one of the project's, or a
+/// strings file with errors): the diagnostics say why.
+fn loadProject(arena: Allocator, vfs: y.project.Vfs, doc: *const y.json.Node, diags: *y.diag.List) !union(enum) { ok: y.project.Project, bad: []const u8, problems } {
+    const proj = try y.project.load(arena, vfs, diags);
+    const l = doc.get("lang") orelse return .{ .ok = proj };
+    if (l.data != .string or l.data.string.len == 0) return .{ .bad = "\"lang\" must be a language code of the project, like \"en\"" };
+    const before = diags.errorCount();
+    const translated = try y.lang.apply(arena, diags, vfs, &proj, l.data.string, .{});
+    if (diags.errorCount() > before) return .problems;
+    return .{ .ok = translated };
+}
+
 fn diagnosticsResponse(arena: Allocator, req: *std.http.Server.Request, diags: *y.diag.List) !void {
     var aw: Io.Writer.Allocating = .init(arena);
     try aw.writer.writeAll("{\"error\":\"the project has errors\",\"diagnostics\":");
@@ -1344,4 +1368,36 @@ fn telemetryRoute(io: Io, arena: Allocator, cfg: *const Config, req: *std.http.S
 
 test {
     _ = tel;
+}
+
+test "a render request in a language of the project" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var mem = y.project.MemFs.init(std.testing.allocator);
+    defer mem.deinit();
+    try mem.put("yoshida.json",
+        \\{ "format": 1, "name": "t", "languages": { "source": "de", "targets": ["en"] },
+        \\  "sets": [{ "name": "s", "design": "d.design.json", "cards": "c.cards.json" }] }
+    );
+    try mem.put("d.design.json",
+        \\{ "format": 1, "name": "d", "canvas": { "width": 40, "height": 20 },
+        \\  "params": { "title": { "type": "text", "default": "" } },
+        \\  "layers": [ { "id": "t", "type": "text", "text": "{title}", "at": { "x": 0, "y": 0 } } ] }
+    );
+    try mem.put("c.cards.json", "{\"format\":1,\"design\":\"d.design.json\",\"cards\":[{\"id\":\"a\",\"title\":\"Apfel\"}]}");
+    try mem.put("lang/en.strings.json", "{\"format\":1,\"lang\":\"en\",\"cards\":{\"c.cards.json\":{\"a\":{\"title\":\"Apple\"}}}}");
+    const req = struct {
+        fn of(arena: Allocator, text: []const u8) !y.json.Node {
+            return (try y.json.parse(arena, text)).ok;
+        }
+    }.of;
+    var diags = y.diag.List.init(a);
+    const en = try loadProject(a, mem.vfs(), &(try req(a, "{\"lang\":\"en\"}")), &diags);
+    try std.testing.expectEqualStrings("Apple", en.ok.sets[0].cards[0].values[0].?.text);
+    try std.testing.expectEqualStrings("en", en.ok.sets[0].lang);
+    const plain = try loadProject(a, mem.vfs(), &(try req(a, "{}")), &diags);
+    try std.testing.expectEqualStrings("Apfel", plain.ok.sets[0].cards[0].values[0].?.text);
+    try std.testing.expect(try loadProject(a, mem.vfs(), &(try req(a, "{\"lang\":\"xx\"}")), &diags) == .problems);
+    try std.testing.expect(try loadProject(a, mem.vfs(), &(try req(a, "{\"lang\":3}")), &diags) == .bad);
 }

@@ -233,6 +233,8 @@ pub extern fn ystb_nsvg_paint_id(shape: *NSVGshape, stroke: c_int) [*:0]const u8
 /// From image coordinates to the gradient's; null for other paints.
 pub extern fn ystb_nsvg_paint_xform(shape: *NSVGshape, stroke: c_int) ?*const [6]f32;
 pub extern fn ystb_nsvg_bounds(shape: *NSVGshape, xform: *const [6]f32, bounds: *[4]f32) void;
+/// Moves every shape (and gradient or pattern paint) by (dx, dy) image pixels.
+pub extern fn ystb_nsvg_translate(image: *NSVGimage, dx: f32, dy: f32) void;
 pub extern fn ystb_nsvg_draw_range(r: *NSVGrasterizer, image: *NSVGimage, first: ?*NSVGshape, end: ?*NSVGshape, scale: f32, dst: [*]u8, w: c_int, h: c_int, stride: c_int) void;
 pub extern fn ystb_nsvg_draw_part(r: *NSVGrasterizer, image: *NSVGimage, shape: *NSVGshape, stroke: c_int, solid: c_int, scale: f32, dst: [*]u8, w: c_int, h: c_int, stride: c_int) void;
 

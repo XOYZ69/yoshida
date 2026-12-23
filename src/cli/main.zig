@@ -11,7 +11,8 @@ const usage =
     \\Usage:
     \\  yoshida check  <project>...  [--set NAME] [--card ID] [--format text|json]
     \\                            [--now YYYY-MM-DDTHH:MM:SSZ] [--utc-offset HOURS]
-    \\  yoshida render <project>  [--set NAME] [--card ID] [--out DIR]
+    \\                            [--lang CODE]
+    \\  yoshida render <project>  [--set NAME] [--card ID] [--out DIR] [--lang CODE]
     \\                            [--date YYYY-MM-DD] [--now YYYY-MM-DDTHH:MM:SSZ]
     \\                            [--utc-offset HOURS] [--16bit] [--preview]
     \\                            [--offline] [--pdf] [--crop-marks] [--svg]
@@ -66,6 +67,12 @@ const usage =
     \\        render.date, render.time). Without --now or --date it is the
     \\        current UTC time; --date alone pins the local date at midnight.
     \\        --utc-offset (-14 to 14 hours) replaces the project's utc_offset.
+    \\lang    --lang CODE draws the cards in that language of the project's
+    \\        "languages": the strings of lang/CODE.strings.json replace the
+    \\        source texts, and render writes into <out>/CODE/. check --lang
+    \\        also gives a hint for every text without a string; check
+    \\        without --lang checks every strings file and evaluates the
+    \\        cards in each of those languages too.
     \\fmt     rewrites JSON files in the canonical layout; --check only lists
     \\        the files that are not formatted (exit status 1 if any).
     \\        check and fmt take several projects (or files) in one run.
@@ -115,6 +122,7 @@ const Args = struct {
     margin: ?[]const u8 = null,
     back: ?[]const u8 = null,
     duplex: ?[]const u8 = null,
+    lang: ?[]const u8 = null,
 };
 
 pub fn main(init: std.process.Init) !u8 {
@@ -245,7 +253,14 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
         disk.log = err;
     }
     var diags = y.diag.List.init(arena);
-    const proj = try y.project.load(arena, disk.vfs(), &diags);
+    var proj = try y.project.load(arena, disk.vfs(), &diags);
+    // --lang: the texts of that language in place of the source texts;
+    // check also lists the texts that have none. Without it, check reads
+    // the strings file of every language for its own problems.
+    var translations: []const y.lang.Translation = &.{};
+    if (args.lang) |code| {
+        proj = try y.lang.apply(arena, &diags, disk.vfs(), &proj, code, .{ .hints = !is_render });
+    } else if (!is_render) translations = try y.lang.checkAll(arena, &diags, disk.vfs(), &proj);
 
     var rendered: usize = 0;
     var written: Written = .{ .arena = arena };
@@ -259,24 +274,19 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
     var checked_cards: usize = 0;
     if (!is_render and diags.errorCount() == 0) {
         // Errors that depend on card data (layer limit, missing images,
-        // indexes out of range) only show up while a card is evaluated.
+        // indexes out of range) only show up while a card is evaluated:
+        // in the source language, then in every language with strings.
         var assets = y.render.Assets.init(gpa, disk.vfs());
         defer assets.deinit();
-        for (proj.sets) |*set| {
-            if (args.set) |s| if (!std.mem.eql(u8, s, set.name)) continue;
-            if (!set.ok) continue;
-            for (set.cards, 0..) |card, i| {
-                if (args.card) |cid| if (!std.mem.eql(u8, cid, card.id)) continue;
-                var bmp = (try y.render.renderCard(gpa, &assets, set, i, .{ .date = date, .now = now, .utc_offset = utc_offset, .dry = true }, &diags)) orelse continue;
-                bmp.deinit(gpa);
-                checked_cards += 1;
-            }
-        }
+        const opts: y.render.Options = .{ .date = date, .now = now, .utc_offset = utc_offset, .dry = true };
+        checked_cards = try checkCards(gpa, arena, &assets, &proj, translations, args.set, args.card, opts, &diags);
     }
     // An exit status that ends the render early; the manifest is still written.
     const early: ?u8 = render: {
         if (!is_render or diags.errorCount() > 0) break :render null;
-        const out_root = args.out orelse try std.fs.path.join(arena, &.{ args.project.?, "out" });
+        const out_base = args.out orelse try std.fs.path.join(arena, &.{ args.project.?, "out" });
+        // One folder per language, so languages do not overwrite each other.
+        const out_root = if (args.lang) |code| try std.fs.path.join(arena, &.{ out_base, code }) else out_base;
         var assets = y.render.Assets.init(gpa, disk.vfs());
         defer assets.deinit();
         var matched_set = args.set == null;
@@ -652,7 +662,7 @@ fn parseArgs(arena: Allocator, argv: []const [:0]const u8) !Args {
             if (i + 1 >= argv.len) return error.MissingOptionValue;
             i += 1;
             const v = argv[i];
-            if (std.mem.eql(u8, name, "set")) a.set = v else if (std.mem.eql(u8, name, "card")) a.card = v else if (std.mem.eql(u8, name, "out")) a.out = v else if (std.mem.eql(u8, name, "date")) a.date = v else if (std.mem.eql(u8, name, "now")) a.now = v else if (std.mem.eql(u8, name, "utc-offset")) a.utc_offset = v else if (std.mem.eql(u8, name, "scale")) a.scale = v else if (std.mem.eql(u8, name, "quality")) a.quality = v else if (std.mem.eql(u8, name, "background")) a.background = v else if (std.mem.eql(u8, name, "sheet")) a.sheet = v else if (std.mem.eql(u8, name, "sheet-last")) a.sheet_last = v else if (std.mem.eql(u8, name, "manifest")) a.manifest = v else if (std.mem.eql(u8, name, "page")) a.page = v else if (std.mem.eql(u8, name, "gap")) a.gap = v else if (std.mem.eql(u8, name, "margin")) a.margin = v else if (std.mem.eql(u8, name, "back")) a.back = v else if (std.mem.eql(u8, name, "duplex")) a.duplex = v else if (std.mem.eql(u8, name, "format")) {
+            if (std.mem.eql(u8, name, "set")) a.set = v else if (std.mem.eql(u8, name, "card")) a.card = v else if (std.mem.eql(u8, name, "out")) a.out = v else if (std.mem.eql(u8, name, "date")) a.date = v else if (std.mem.eql(u8, name, "now")) a.now = v else if (std.mem.eql(u8, name, "utc-offset")) a.utc_offset = v else if (std.mem.eql(u8, name, "scale")) a.scale = v else if (std.mem.eql(u8, name, "quality")) a.quality = v else if (std.mem.eql(u8, name, "background")) a.background = v else if (std.mem.eql(u8, name, "sheet")) a.sheet = v else if (std.mem.eql(u8, name, "sheet-last")) a.sheet_last = v else if (std.mem.eql(u8, name, "manifest")) a.manifest = v else if (std.mem.eql(u8, name, "page")) a.page = v else if (std.mem.eql(u8, name, "gap")) a.gap = v else if (std.mem.eql(u8, name, "margin")) a.margin = v else if (std.mem.eql(u8, name, "back")) a.back = v else if (std.mem.eql(u8, name, "duplex")) a.duplex = v else if (std.mem.eql(u8, name, "lang")) a.lang = v else if (std.mem.eql(u8, name, "format")) {
                 if (std.mem.eql(u8, v, "json")) a.json = true else if (!std.mem.eql(u8, v, "text")) return error.UnknownFormat;
             } else return error.UnknownOption;
         } else if (std.mem.eql(u8, s, "-h")) {
@@ -667,6 +677,33 @@ fn parseArgs(arena: Allocator, argv: []const [:0]const u8) !Args {
     a.paths = paths.items;
     if (paths.items.len > 1 and !(std.mem.eql(u8, a.command, "check") or std.mem.eql(u8, a.command, "fmt"))) return error.TooManyArguments;
     return a;
+}
+
+/// Evaluates the cards of `proj` without drawing them (`yoshida check`),
+/// then those of each translation; returns the cards of `proj` checked.
+/// A problem of a translation is told with its language ("in 'en': ...");
+/// one the source language has too is not repeated.
+fn checkCards(gpa: std.mem.Allocator, arena: std.mem.Allocator, assets: *y.render.Assets, proj: *const y.project.Project, translations: []const y.lang.Translation, only_set: ?[]const u8, only_card: ?[]const u8, opts: y.render.Options, diags: *y.diag.List) !usize {
+    var checked: usize = 0;
+    for (0..translations.len + 1) |ti| {
+        const p = if (ti == 0) proj else &translations[ti - 1].project;
+        const before = diags.items.items.len;
+        for (p.sets) |*set| {
+            if (only_set) |s| if (!std.mem.eql(u8, s, set.name)) continue;
+            if (!set.ok) continue;
+            for (set.cards, 0..) |card, i| {
+                if (only_card) |cid| if (!std.mem.eql(u8, cid, card.id)) continue;
+                var bmp = (try y.render.renderCard(gpa, assets, set, i, opts, diags)) orelse continue;
+                bmp.deinit(gpa);
+                if (ti == 0) checked += 1;
+            }
+        }
+        if (ti == 0) continue;
+        // What is new in this language (`add` drops what the source
+        // language has too) gets the language in front.
+        for (diags.items.items[before..]) |*d| d.message = try std.fmt.allocPrint(arena, "in '{s}': {s}", .{ translations[ti - 1].code, d.message });
+    }
+    return checked;
 }
 
 /// Card `index` of `set` written once into `w` for a print layout page: as
@@ -1475,4 +1512,34 @@ test "the manifest lists written files relative to its folder" {
     try std.testing.expectEqualStrings("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", &m.entries.items[0].sha256);
     try std.testing.expectEqualStrings("forge.png", m.entries.items[1].path);
     try std.testing.expectEqualStrings("../elsewhere/x.pdf", m.entries.items[2].path);
+}
+
+test "check evaluates the cards in every language with strings" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var mem = y.project.MemFs.init(std.testing.allocator);
+    defer mem.deinit();
+    try mem.put("yoshida.json",
+        \\{ "format": 1, "name": "t", "languages": { "source": "de", "targets": ["en"] },
+        \\  "sets": [{ "name": "s", "design": "d.design.json", "cards": "c.cards.json" }] }
+    );
+    try mem.put("d.design.json",
+        \\{ "format": 1, "name": "d", "canvas": { "width": 40, "height": 20 },
+        \\  "params": { "steps": { "type": "list", "item": { "name": "text" }, "default": [] } },
+        \\  "layers": [ { "id": "label", "type": "text", "text": "{steps[0].name}", "at": { "x": 0, "y": 0 } } ] }
+    );
+    try mem.put("c.cards.json", "{\"format\":1,\"design\":\"d.design.json\",\"cards\":[{\"id\":\"a\",\"steps\":[{\"name\":\"Eins\"}]}]}");
+    // Compiles, but the second step is out of range when the card is drawn.
+    try mem.put("lang/en.strings.json", "{\"format\":1,\"lang\":\"en\",\"designs\":{\"d.design.json\":{\"label.text\":\"{steps[1].name}\"}}}");
+    var diags = y.diag.List.init(a);
+    const proj = try y.project.load(a, mem.vfs(), &diags);
+    const translations = try y.lang.checkAll(a, &diags, mem.vfs(), &proj);
+    try std.testing.expectEqual(@as(usize, 0), diags.errorCount());
+    var assets = y.render.Assets.init(std.testing.allocator, mem.vfs());
+    defer assets.deinit();
+    const checked = try checkCards(std.testing.allocator, a, &assets, &proj, translations, null, null, .{ .date = "2026-01-01", .dry = true }, &diags);
+    try std.testing.expectEqual(@as(usize, 1), checked);
+    try std.testing.expectEqual(@as(usize, 1), diags.errorCount());
+    try std.testing.expect(std.mem.startsWith(u8, diags.items.items[diags.items.items.len - 1].message, "in 'en': "));
 }

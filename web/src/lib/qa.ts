@@ -7,6 +7,12 @@
 // values (and its id when the design reads `card.id`) plus the design inputs
 // (see `designFingerprint`). Renamed or moved cards keep their review (`reconcileQa`). When the hash no
 // longer matches, the approval counts as stale ("changed since review").
+//
+// An approval may also keep the card's look: a hash of its pixels from the
+// core (the "look" request of the engine). Where the editor has the current
+// look of a card, the look decides instead of the text hash, so a design
+// refactor that draws the same card keeps its approval, and a changed image
+// or font (not in the text hash) makes it stale.
 
 import { formatJson } from "./project.ts";
 
@@ -40,6 +46,8 @@ export type QaEntry = {
 	hash: string;
 	/** The hash without the card id, when the design shows the id: how a renamed card is found again. Left out when it equals `hash`. */
 	content?: string;
+	/** The look hash (pixels) of the card when it was marked, when the editor had it. */
+	look?: string;
 	/** Who set the mark and when. */
 	by?: string;
 	at?: string;
@@ -193,10 +201,23 @@ function fileInfo(bytes: Uint8Array): FileInfo {
 export function cardHash(
 	card: { id: string; values: Record<string, unknown> },
 	inputs: DesignInputs,
+	lang?: string,
 ): string {
-	return hashText(
-		`${inputs.print}\0${stableJson(inputs.usesId ? [card.id, card.values] : [card.values])}`,
-	);
+	// A card in a language of the project (`lang`, with its values and the
+	// design's print in that language) hashes the language too, so that
+	// approving it in one language does not approve it in another. Without
+	// a language the hash is the one it always was.
+	const values = stableJson(inputs.usesId ? [card.id, card.values] : [card.values]);
+	return hashText(lang ? `${inputs.print}\0lang:${lang}\0${values}` : `${inputs.print}\0${values}`);
+}
+
+/**
+ * The key of a set's reviews in qa.json: the set's key, or for a project
+ * with languages `key#lang` for every language but the source, so each
+ * language is reviewed on its own and the source keeps the reviews it had.
+ */
+export function qaKey(setKey: string, lang?: string, source?: string): string {
+	return lang && lang !== source ? `${setKey}#${lang}` : setKey;
 }
 
 /** The hash of the card without its id: what stays the same when the card is renamed. */
@@ -246,11 +267,14 @@ export const openComments = (entry: QaEntry | undefined): QaComment[] =>
 /**
  * The status of a card, given its entry (if any) and its current hash. Open
  * comments mean "needs changes"; once they are resolved, the mark decides.
+ * With the card's current `look` and an approval that kept one, the look
+ * decides: same pixels, still approved.
  */
-export function statusOf(entry: QaEntry | undefined, hash: string): QaStatus {
+export function statusOf(entry: QaEntry | undefined, hash: string, look?: string): QaStatus {
 	if (!entry) return "unreviewed";
 	if (openComments(entry).length || entry.status === "needs-changes") return "needs-changes";
 	if (!entry.status) return "unreviewed";
+	if (look && entry.look) return entry.look === look ? "approved" : "stale";
 	return entry.hash === hash ? "approved" : "stale";
 }
 
@@ -308,6 +332,7 @@ export function parseQa(text: string | undefined): QaDoc {
 			if (!mark && !comments.length) continue;
 			const entry: QaEntry = { hash: typeof x.hash === "string" ? x.hash : "" };
 			if (str(x.content)) entry.content = x.content;
+			if (str(x.look)) entry.look = x.look;
 			if (mark) entry.status = mark;
 			if (str(x.by)) entry.by = x.by;
 			if (str(x.at)) entry.at = x.at;
@@ -327,11 +352,12 @@ export function writeQa(doc: QaDoc): string {
 		if (!ids.length) continue;
 		cards[key] = {};
 		for (const id of ids) {
-			const { status, hash, content, by, at, comments } = byId[id];
+			const { status, hash, content, look, by, at, comments } = byId[id];
 			cards[key][id] = {
 				...(status ? { status } : {}),
 				hash,
 				...(content && content !== hash ? { content } : {}),
+				...(status && look ? { look } : {}),
 				...(status && by ? { by } : {}),
 				...(status && at ? { at } : {}),
 				...(comments?.length ? { comments } : {}),
@@ -356,7 +382,8 @@ function put(doc: QaDoc, key: string, id: string, entry: QaEntry | undefined): Q
 
 /**
  * The document after recording a mark: `mark` null removes the mark and keeps
- * the comments. The hash is that of the card as reviewed now.
+ * the comments. The hash is that of the card as reviewed now, `look` its
+ * look hash when the editor has it.
  */
 export function withMark(
 	doc: QaDoc,
@@ -366,6 +393,7 @@ export function withMark(
 	hash: string,
 	stamp: QaStamp = {},
 	content?: string,
+	look?: string,
 ): QaDoc {
 	const old = doc.cards[key]?.[id];
 	const entry: QaEntry = { hash: mark ? hash : (old?.hash ?? hash) };
@@ -373,6 +401,7 @@ export function withMark(
 	if (c && c !== entry.hash) entry.content = c;
 	if (mark) {
 		entry.status = mark;
+		if (look) entry.look = look;
 		if (stamp.by) entry.by = stamp.by;
 		if (stamp.at) entry.at = stamp.at;
 	}

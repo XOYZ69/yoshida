@@ -114,7 +114,8 @@ Typed constants work in designs and in [definitions files](@/docs/params.md#shar
 A constant may read a layer, such as `"edge": "@frame.bounds.right + gap"`, so a number is named once and used wherever it is needed:
 
 - The constant is worked out where it is used, in the same frame as the layer that uses it, so it follows `translate` and layouts like a direct `@frame...` would.
-- **Every constant after the first one that reads a layer is handled the same way**, so keep constants that only use numbers above it.
+- A constant that uses such a constant is handled the same way. Constants that do neither stay ordinary constants, wherever they are in the list.
+- A constant that reads a layer also sees the ordinary constants below it.
 - These constants can be used by layers, but not by `functions` and not by `canvas` (a function cannot read layers, and the canvas comes before them).
 - A layer that reads the constant must not be one the constant reads, even through other layers: that cycle is error 3004 when the card is drawn.
 

@@ -1536,6 +1536,7 @@ let newFunction = $state("");
         </div>
         <Field label="fit" kind="enum" optional value={ownVal(['fit'])} fallback={String(effVal(['fit']) ?? 'fill')} options={['fill', 'contain', 'cover']} onchange={(v) => set(['fit'], v)} />
         <Field label="smoothing" kind="enum" optional value={ownVal(['smoothing'])} fallback={String(effVal(['smoothing']) ?? 'bilinear')} options={['bilinear', 'nearest']} onchange={(v) => set(['smoothing'], v)} />
+        <Field label="flip" kind="enum" optional value={ownVal(['flip'])} fallback={String(effVal(['flip']) ?? 'none')} options={['none', 'x', 'y', 'both']} title="Mirror the picture: x left to right, y top to bottom" onchange={(v) => set(['flip'], v)} />
         <Field label="tint" kind="color" optional value={ownVal(['tint'])} fallback={effVal(['tint'])} placeholder="none" bindings={colorParams} error={errorAt(['tint'])} path={pathOf(['tint'])} title="Recolours the picture: every pixel takes this color and keeps its alpha; an SVG that uses currentColor gets it there instead" onchange={(v) => set(['tint'], v)} />
         {#if effVal(['tint']) !== undefined}
           <Field label="tint_strength" kind="number" min={0} max={1} optional value={ownVal(['tint_strength'])} fallback={effVal(['tint_strength']) ?? 1} bindings={numberParams} error={errorAt(['tint_strength'])} path={pathOf(['tint_strength'])} title="0 to 1: how much of the tint (not for currentColor SVGs)" onchange={(v) => set(['tint_strength'], v)} />

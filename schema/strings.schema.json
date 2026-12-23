@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yoshida.local/schema/v1/strings.schema.json",
+  "title": "yoshida strings of one language (format 1)",
+  "description": "lang/<code>.strings.json: the texts of a project in one of its target languages, see https://yoshida.xoyz.dev/docs/translation/. A text without a string here is drawn in the source language.",
+  "type": "object",
+  "required": ["format", "lang"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "format": { "const": 1 },
+    "lang": {
+      "type": "string",
+      "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{1,8})*$",
+      "description": "The language of the file; must match <code> in its name"
+    },
+    "note": { "type": "string" },
+    "cards": {
+      "description": "Card texts: card file (the design file for a set without card data), then card id, then field to text. A text param is keyed by its name, a text field of a list item by param.<index>.field or param.<key>.field (the key is the item's first text field in the source language).",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    },
+    "designs": {
+      "description": "The text of text layers: design or component file the layer is written in, then \"<layer id>.text\" to text. The text is a template like the source, with {expressions}.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.text$" },
+        "additionalProperties": { "type": "string" }
+      }
+    }
+  }
+}

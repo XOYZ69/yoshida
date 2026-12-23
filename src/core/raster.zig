@@ -56,6 +56,19 @@ pub const Bitmap = struct {
         b.* = undefined;
     }
 
+    /// A hash of what the bitmap looks like: its size and its pixels, so two
+    /// renders that differ in any pixel (almost surely) differ here, and
+    /// equal pixels always give the same hash. The review (`qa.json`) keeps
+    /// it so a change of a design that draws the same card does not count as
+    /// an edit. Not cryptographic.
+    pub fn lookHash(b: *const Bitmap) u64 {
+        var h = std.hash.Wyhash.init(0x796f736869646131);
+        h.update(std.mem.asBytes(&b.w));
+        h.update(std.mem.asBytes(&b.h));
+        h.update(std.mem.sliceAsBytes(b.px));
+        return h.final();
+    }
+
     pub fn fill(b: *Bitmap, p: Paint) void {
         const v = [4]u16{ q16(p[0]), q16(p[1]), q16(p[2]), q16(p[3]) };
         var i: usize = 0;
@@ -191,7 +204,7 @@ pub fn compositeRotated(dst: *Bitmap, src: *const Bitmap, angle: f32, pivot_x: f
         max_x = @max(max_x, x);
         max_y = @max(max_y, y);
     }
-    const r = dst.clip(@intFromFloat(@floor(min_x)), @intFromFloat(@floor(min_y)), @intFromFloat(@ceil(max_x)), @intFromFloat(@ceil(max_y))) orelse return;
+    const r = dst.clip(pxFloor(min_x), pxFloor(min_y), pxCeil(max_x), pxCeil(max_y)) orelse return;
     dst.touch(r);
     const op = std.math.clamp(opacity, 0, 1);
     const sw: i32 = @intCast(src.w);
@@ -241,12 +254,25 @@ pub const StrokeStyle = struct {
     dash: []const f32 = &.{},
 };
 
+/// Pixel coordinates as whole numbers, for clipping: rounded down (up),
+/// with values far outside any bitmap (and NaN) kept to +-2^30 instead of
+/// overflowing the cast.
+fn pxFloor(v: f32) i32 {
+    return @intFromFloat(clampf(@floor(v), -px_lim, px_lim));
+}
+
+fn pxCeil(v: f32) i32 {
+    return @intFromFloat(clampf(@ceil(v), -px_lim, px_lim));
+}
+
+const px_lim: f32 = 1 << 30;
+
 /// Rounded rectangle via a signed distance field. Covers rect and ellipse
 /// (ellipse uses an approximate distance).
 pub fn drawShape(b: *Bitmap, kind: enum { rect, ellipse }, x: f32, y: f32, w: f32, h: f32, radius: f32, fill: ?Paint, stroke: ?StrokeStyle) void {
     const sw = if (stroke) |s| s.width else 0;
     const m = sw / 2 + 1;
-    const r = b.clip(@intFromFloat(@floor(x - m)), @intFromFloat(@floor(y - m)), @intFromFloat(@ceil(x + w + m)), @intFromFloat(@ceil(y + h + m))) orelse return;
+    const r = b.clip(pxFloor(x - m), pxFloor(y - m), pxCeil(x + w + m), pxCeil(y + h + m)) orelse return;
     const hw = w / 2;
     const hh = h / 2;
     const cx = x + hw;
@@ -256,8 +282,8 @@ pub fn drawShape(b: *Bitmap, kind: enum { rect, ellipse }, x: f32, y: f32, w: f3
     // the fill and out of the stroke's reach: those spans are filled flat.
     const inset = rad + sw / 2 + 1.5;
     const flat = kind == .rect and hw > inset and hh > inset;
-    const sx0: i32 = if (flat) @max(r[0], @as(i32, @intFromFloat(@ceil(cx - (hw - inset) - 0.5)))) else r[2];
-    const sx1: i32 = if (flat) @min(r[2], @as(i32, @intFromFloat(@floor(cx + (hw - inset) - 0.5))) + 1) else r[2];
+    const sx0: i32 = if (flat) @max(r[0], pxCeil(cx - (hw - inset) - 0.5)) else r[2];
+    const sx1: i32 = if (flat) @min(r[2], pxFloor(cx + (hw - inset) - 0.5) + 1) else r[2];
     var py = r[1];
     while (py < r[3]) : (py += 1) {
         const fy = @as(f32, @floatFromInt(py)) + 0.5 - cy;
@@ -328,7 +354,7 @@ pub fn fillPolygon(gpa: Allocator, b: *Bitmap, pts: []const [2]f32, p: Paint) Al
         miny = @min(miny, q[1]);
         maxy = @max(maxy, q[1]);
     }
-    const r = b.clip(@intFromFloat(@floor(minx)), @intFromFloat(@floor(miny)), @intFromFloat(@ceil(maxx)), @intFromFloat(@ceil(maxy))) orelse return;
+    const r = b.clip(pxFloor(minx), pxFloor(miny), pxCeil(maxx), pxCeil(maxy)) orelse return;
     const width: usize = @intCast(r[2] - r[0]);
     const cov = try gpa.alloc(f32, width);
     defer gpa.free(cov);
@@ -527,7 +553,7 @@ pub fn strokePolyline(b: *Bitmap, pts: []const [2]f32, closed: bool, s: StrokeSt
             acc += @sqrt((c[0] - a[0]) * (c[0] - a[0]) + (c[1] - a[1]) * (c[1] - a[1]));
         }
     }
-    const r = b.clip(@intFromFloat(@floor(minx - m)), @intFromFloat(@floor(miny - m)), @intFromFloat(@ceil(maxx + m)), @intFromFloat(@ceil(maxy + m))) orelse return;
+    const r = b.clip(pxFloor(minx - m), pxFloor(miny - m), pxCeil(maxx + m), pxCeil(maxy + m)) orelse return;
     // Row by row, only the segments that pass within `m` of the row are
     // tested, and only over the x range where they can reach a pixel.
     var spans: [512]Span = undefined;
@@ -592,8 +618,8 @@ const Span = struct {
 /// nearest of the segments in `only` (all segments when null).
 fn strokeRow(b: *Bitmap, pts: []const [2]f32, nseg: usize, py: i32, fy: f32, x0: f32, x1: f32, only: ?[]const Span, s: StrokeStyle, hw: f32, dashed: bool, starts: *const [2048]f32, period: f32) void {
     const m = hw + 1;
-    var px: i32 = @intFromFloat(@floor(x0));
-    const end: i32 = @intFromFloat(@ceil(x1));
+    var px: i32 = pxFloor(x0);
+    const end: i32 = pxCeil(x1);
     while (px < end) : (px += 1) {
         const fx = @as(f32, @floatFromInt(px)) + 0.5;
         var best: f32 = 1e9;
@@ -727,6 +753,22 @@ pub const Image = struct {
         gpa.free(img.px);
     }
 
+    /// A copy of the pixels x, y, w, h (inside the image), mirrored left to
+    /// right with `flip_x` and top to bottom with `flip_y`.
+    pub fn part(img: *const Image, gpa: Allocator, x: u32, y: u32, w: u32, h: u32, flip_x: bool, flip_y: bool) Allocator.Error!Image {
+        std.debug.assert(x + w <= img.w and y + h <= img.h and w > 0 and h > 0);
+        const px = try gpa.alloc(u16, @as(usize, w) * h * 4);
+        for (0..h) |row| {
+            const sy = y + (if (flip_y) h - 1 - row else row);
+            const from = img.px[(@as(usize, sy) * img.w + x) * 4 ..][0 .. @as(usize, w) * 4];
+            const to = px[row * w * 4 ..][0 .. @as(usize, w) * 4];
+            if (!flip_x) {
+                @memcpy(to, from);
+            } else for (0..w) |col| @memcpy(to[col * 4 ..][0..4], from[(w - 1 - col) * 4 ..][0..4]);
+        }
+        return .{ .w = w, .h = h, .px = px };
+    }
+
     /// Builds from straight-alpha 16-bit RGBA.
     pub fn fromStraight(gpa: Allocator, w: u32, h: u32, straight: []const u16) Allocator.Error!Image {
         const px = try gpa.alloc(u16, @as(usize, w) * h * 4);
@@ -793,7 +835,7 @@ pub fn drawImage(gpa: Allocator, b: *Bitmap, img: *Image, dx: f32, dy: f32, dw: 
     const cx1 = @min(dx + dw, clip_rect[2]);
     const cy1 = @min(dy + dh, clip_rect[3]);
     if (cx1 <= cx0 or cy1 <= cy0) return;
-    const r = b.clip(@intFromFloat(@floor(cx0)), @intFromFloat(@floor(cy0)), @intFromFloat(@ceil(cx1)), @intFromFloat(@ceil(cy1))) orelse return;
+    const r = b.clip(pxFloor(cx0), pxFloor(cy0), pxCeil(cx1), pxCeil(cy1)) orelse return;
     const sxk = @as(f32, @floatFromInt(src.w)) / dw;
     const syk = @as(f32, @floatFromInt(src.h)) / dh;
     // The source column of every destination column is the same on every row:
@@ -875,10 +917,10 @@ pub fn drawImage(gpa: Allocator, b: *Bitmap, img: *Image, dx: f32, dy: f32, dw: 
 
 /// Grey checkerboard used in previews for images that are missing.
 pub fn drawPlaceholder(b: *Bitmap, x: f32, y: f32, w: f32, h: f32) void {
-    const r = b.clip(@intFromFloat(@floor(x)), @intFromFloat(@floor(y)), @intFromFloat(@ceil(x + w)), @intFromFloat(@ceil(y + h))) orelse return;
+    const r = b.clip(pxFloor(x), pxFloor(y), pxCeil(x + w), pxCeil(y + h)) orelse return;
     const light = paint(.{ .r = 52000, .g = 52000, .b = 52000, .a = 65535 }, 1);
     const dark = paint(.{ .r = 38000, .g = 38000, .b = 38000, .a = 65535 }, 1);
-    const cell: i32 = @max(8, @as(i32, @intFromFloat(@min(w, h) / 8)));
+    const cell: i32 = @max(8, @as(i32, @intFromFloat(clampf(@min(w, h) / 8, 0, px_lim))));
     var py = r[1];
     while (py < r[3]) : (py += 1) {
         var px = r[0];
@@ -995,6 +1037,56 @@ pub fn tintReplace(b: *Bitmap, c: Color, strength: f32) void {
 
 /// Multiplies every pixel of `b` by the coverage of `mask` (a bitmap of
 /// the same position and size).
+/// `maskBy` with the mask `drawShape(mask, .rect, x, y, w, h, radius,
+/// white, null)` would draw, without drawing it: the same pixels come out,
+/// but the inside of the rounded box, which the mask keeps as it is, is
+/// skipped. Pixels outside the shape's reach are cleared.
+pub fn maskRoundRect(b: *Bitmap, x: f32, y: f32, w: f32, h: f32, radius: f32) void {
+    const white = paint(Color.white, 1);
+    const bx1 = b.x + @as(i32, @intCast(b.w));
+    const r = b.clip(pxFloor(x - 1), pxFloor(y - 1), pxCeil(x + w + 1), pxCeil(y + h + 1)) orelse {
+        @memset(b.px, 0);
+        return;
+    };
+    const hw = w / 2;
+    const hh = h / 2;
+    const cx = x + hw;
+    const cy = y + hh;
+    const rad = std.math.clamp(radius, 0, @min(hw, hh));
+    // As in drawShape: pixels this far inside every edge are fully covered.
+    const inset = rad + 1.5;
+    const flat = hw > inset and hh > inset;
+    const sx0: i32 = if (flat) @max(r[0], pxCeil(cx - (hw - inset) - 0.5)) else r[2];
+    const sx1: i32 = if (flat) @min(r[2], pxFloor(cx + (hw - inset) - 0.5) + 1) else r[2];
+    var py = b.y;
+    while (py < b.y + @as(i32, @intCast(b.h))) : (py += 1) {
+        const row = b.px[@as(usize, @intCast(py - b.y)) * b.w * 4 ..][0 .. b.w * 4];
+        if (py < r[1] or py >= r[3]) {
+            @memset(row, 0);
+            continue;
+        }
+        @memset(row[0 .. @as(usize, @intCast(r[0] - b.x)) * 4], 0);
+        @memset(row[@as(usize, @intCast(r[2] - b.x)) * 4 .. @as(usize, @intCast(bx1 - b.x)) * 4], 0);
+        const fy = @as(f32, @floatFromInt(py)) + 0.5 - cy;
+        const row_flat = flat and @abs(fy) <= hh - inset and sx0 < sx1;
+        var px = r[0];
+        while (px < r[2]) : (px += 1) {
+            if (row_flat and px == sx0) {
+                px = sx1 - 1;
+                continue;
+            }
+            const fx = @as(f32, @floatFromInt(px)) + 0.5 - cx;
+            const cov = clampf(0.5 - sdRoundBox(fx, fy, hw, hh, rad), 0, 1);
+            var q = [4]u16{ 0, 0, 0, 0 };
+            if (cov > 0) blendAt(&q, white, cov);
+            const m: u32 = q[3];
+            if (m == 65535) continue;
+            const o = row[@as(usize, @intCast(px - b.x)) * 4 ..][0..4];
+            inline for (0..4) |k| o[k] = @intCast((@as(u32, o[k]) * m + 32767) / 65535);
+        }
+    }
+}
+
 pub fn maskBy(b: *Bitmap, mask: *const Bitmap) void {
     std.debug.assert(b.x == mask.x and b.y == mask.y and b.w == mask.w and b.h == mask.h);
     var i: usize = 0;
@@ -1505,6 +1597,30 @@ fn webpFromPixels(gpa: Allocator, w: u32, h: u32, px: []const u8, channels: u8, 
     return gpa.dupe(u8, data.?[0..len]);
 }
 
+test "maskRoundRect gives the pixels of drawShape and maskBy" {
+    const gpa = std.testing.allocator;
+    var prng = std.Random.DefaultPrng.init(7);
+    const rnd = prng.random();
+    const boxes = [_][5]f32{
+        .{ 3.3, 2.7, 80.4, 50.2, 12.5 }, .{ 0, 0, 90, 60, 30 },      .{ -5.5, 4.25, 120, 40, 8 },
+        .{ 10, 10, 6, 6, 2 },            .{ 1.5, 1.5, 70, 55, 0.5 }, .{ 20, -30, 40, 200, 100 },
+    };
+    for (boxes) |bx| {
+        var a = try Bitmap.init(gpa, -3, 2, 96, 64);
+        defer a.deinit(gpa);
+        for (a.px) |*v| v.* = rnd.int(u16);
+        var b = try Bitmap.init(gpa, -3, 2, 96, 64);
+        defer b.deinit(gpa);
+        @memcpy(b.px, a.px);
+        var mask = try Bitmap.init(gpa, a.x, a.y, a.w, a.h);
+        defer mask.deinit(gpa);
+        drawShape(&mask, .rect, bx[0], bx[1], bx[2], bx[3], bx[4], paint(Color.white, 1), null);
+        maskBy(&a, &mask);
+        maskRoundRect(&b, bx[0], bx[1], bx[2], bx[3], bx[4]);
+        try std.testing.expectEqualSlices(u16, a.px, b.px);
+    }
+}
+
 test "jpeg over a background" {
     const c = @import("c.zig");
     const gpa = std.testing.allocator;
@@ -1921,4 +2037,25 @@ test "composite walks only the drawn part" {
     try std.testing.expect(ink[0] <= 10 and ink[1] <= 12 and ink[2] >= 15 and ink[3] >= 16);
     composite(&dst, &src);
     try std.testing.expectEqualSlices(u16, src.px, dst.px);
+}
+
+test "shapes, images and masks far off the bitmap do not overflow the pixel cast" {
+    const gpa = std.testing.allocator;
+    var b = try Bitmap.init(gpa, 0, 0, 20, 10);
+    defer b.deinit(gpa);
+    const red = paint(Color{ .r = 65535, .g = 0, .b = 0, .a = 65535 }, 1);
+    const line: StrokeStyle = .{ .paint = red, .width = 2 };
+    for ([_]f32{ 3e9, -3e9, 1e30, -3e38, std.math.nan(f32) }) |v| {
+        drawShape(&b, .rect, v, 0, @abs(v) * 2, 5, 4, red, line);
+        drawShape(&b, .ellipse, 0, v, 5, @abs(v), 0, red, null);
+        maskRoundRect(&b, v, 0, @abs(v) * 2, 5, 3);
+        drawPlaceholder(&b, v, 0, @abs(v), @abs(v));
+        strokePolyline(&b, &.{ .{ v, 1 }, .{ -v, 2 } }, false, line);
+        var img = try Image.fromStraight(gpa, 1, 1, &.{ 65535, 0, 0, 65535 });
+        defer img.deinit(gpa);
+        try drawImage(gpa, &b, &img, v, 0, @abs(v) * 2, 5, .{ -3e38, -3e38, 3e38, 3e38 }, true, 1);
+    }
+    // A rect from -3e9 to 3e9 covers the bitmap.
+    drawShape(&b, .rect, -3e9, 0, 6e9, 10, 0, red, null);
+    try std.testing.expectEqual(@as(u16, 65535), b.px[(5 * 20 + 10) * 4]);
 }

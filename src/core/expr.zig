@@ -162,7 +162,7 @@ pub const Node = struct {
         /// A param, loop name, function argument or design constant; the
         /// checker sets `konst` when the name is a constant, and `pi` when it is
         /// the built-in constant `pi` (a design name called `pi` hides it).
-        name: struct { text: []const u8, konst: ?usize = null, pi: bool = false },
+        name: struct { text: []const u8, konst: ?usize = null, pi: bool = false, lang: bool = false },
         builtin: Builtin,
         /// `@id.path` or `@id[index].path` (one iteration of a repeated layer).
         layer_ref: struct { id: []const u8, path: []const []const u8, index: ?*Node = null },
@@ -1065,6 +1065,7 @@ pub const Checker = struct {
                 const name = nm.text;
                 nm.konst = null;
                 nm.pi = false;
+                nm.lang = false;
                 var i = s.locals.len;
                 while (i > 0) {
                     i -= 1;
@@ -1078,6 +1079,11 @@ pub const Checker = struct {
                 if (std.mem.eql(u8, name, "pi")) {
                     nm.pi = true;
                     return .number;
+                }
+                // The language the card is drawn in (a design name hides it).
+                if (std.mem.eql(u8, name, "lang")) {
+                    nm.lang = true;
+                    return .text;
                 }
                 var names: std.ArrayList([]const u8) = .empty;
                 for (s.locals) |l| try names.append(s.arena, l.name);
@@ -1651,6 +1657,9 @@ pub const Env = struct {
     render_time: []const u8 = "00:00:00",
     /// UTC instant of the render, `YYYY-MM-DDTHH:MM:SSZ`.
     render_now: []const u8 = "1970-01-01T00:00:00Z",
+    /// The language the card is drawn in (`lang`): a code of the project's
+    /// `languages`, "" when it has none.
+    lang: []const u8 = "",
     axis: Axis = .none,
     ctx: *anyopaque,
     /// Params and loop names.
@@ -1701,6 +1710,7 @@ pub const Env = struct {
             },
             .name => |nm| {
                 if (nm.pi) return .{ .number = std.math.pi };
+                if (nm.lang) return .{ .text = env.lang };
                 if (nm.konst) |ki| return (env.constValue orelse return env.fail(3002, n, "constants are not available here"))(env.ctx, ki);
                 return env.lookup(env.ctx, nm.text) orelse env.fail(3002, n, "unknown name");
             },
@@ -2632,6 +2642,22 @@ test "pi is a number unless the design names something pi" {
     try testing.expect((try testCheck(a, "pi * 2", &plain)) == .number);
     const named: Scope = .{ .arena = a, .params = &.{.{ .name = "pi", .ty = .text }}, .layers = null };
     try testing.expect((try testCheck(a, "pi", &named)) == .text);
+}
+
+test "lang is the language of the render, unless the design names something lang" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const plain: Scope = .{ .arena = a, .params = &.{}, .layers = null };
+    try testing.expect((try testCheck(a, "lang == 'en'", &plain)) == .bool);
+    const named: Scope = .{ .arena = a, .params = &.{.{ .name = "lang", .ty = .number }}, .layers = null };
+    try testing.expect((try testCheck(a, "lang + 1", &named)) == .number);
+    var problem: ?Problem = null;
+    const n = try parse(a, "upper(lang)", 0, &problem);
+    var c: Checker = .{ .scope = &plain, .problem = &problem };
+    _ = try c.check(n);
+    var env: Env = .{ .arena = a, .canvas_w = 1, .canvas_h = 1, .card_id = "x", .render_index = 0, .render_date = "2026-01-01", .lang = "pt-BR", .ctx = undefined, .lookup = undefined, .layerRef = undefined, .avgColor = undefined };
+    try testing.expectEqualStrings("PT-BR", (try env.eval(n)).text);
 }
 
 test "round and fmt agree on ties" {
