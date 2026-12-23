@@ -2,9 +2,12 @@
 // A floating window: drag the title bar to move it, the corner to resize
 // it. Its place and size are remembered per `key` in this browser. With
 // `fit`, its height follows its content (up to the window's bottom edge)
-// and the corner only changes the width.
-import type { Snippet } from "svelte";
+// and the corner only changes the width. The right and bottom edges resize
+// too; double-click the corner for the default size.
+import { type Snippet, untrack } from "svelte";
+import { layoutResets } from "../state/layout.svelte";
 import { dragFrom, loadPref, savePref } from "./drag";
+import Grip from "./Grip.svelte";
 
 let {
 	key,
@@ -87,19 +90,40 @@ function move(e: PointerEvent) {
 	);
 }
 
-function resize(e: PointerEvent) {
+function sizeTo(nw: number, nh: number) {
+	w = nw;
+	if (!fit) h = nh;
+	clamp();
+}
+
+/** Resizes from the right or the bottom edge. */
+function edge(e: PointerEvent, axis: "x" | "y") {
 	const w0 = w;
 	const h0 = h;
 	dragFrom(
 		e,
-		(dx, dy) => {
-			w = w0 + dx;
-			if (!fit) h = h0 + dy;
-			clamp();
-		},
+		(dx, dy) => (axis === "x" ? sizeTo(w0 + dx, h0) : sizeTo(w0, h0 + dy)),
 		remember,
 	);
 }
+
+/** The default size, in the default place. */
+function home() {
+	w = Math.min(width, vw() - 16);
+	h = Math.min(height, vh() - 16);
+	x = Math.max(8, (vw() - w) / 2);
+	y = Math.max(8, (vh() - h) / 3);
+	clamp();
+}
+
+// "Reset layout" in the settings moves open windows back too.
+let resets = layoutResets();
+$effect(() => {
+	const n = layoutResets();
+	if (n === resets) return;
+	resets = n;
+	untrack(home);
+});
 
 function maximize() {
 	if (w >= vw() - 40 && h >= vh() - 40) {
@@ -127,7 +151,9 @@ function maximize() {
     <button class="x" title="Close (Esc)" aria-label="Close" onclick={onclose}>×</button>
   </div>
   <div class="body">{@render children()}</div>
-  <div class="grip" role="presentation" title="Drag to resize" onpointerdown={resize}></div>
+  <div class="edge right" role="presentation" onpointerdown={(e) => edge(e, 'x')}></div>
+  {#if !fit}<div class="edge bottom" role="presentation" onpointerdown={(e) => edge(e, 'y')}></div>{/if}
+  <Grip size={() => ({ w, h })} widthOnly={fit} onresize={sizeTo} onreset={() => sizeTo(width, height)} ondone={remember} />
 </div>
 
 <style>
@@ -177,15 +203,19 @@ function maximize() {
     display: flex;
     flex-direction: column;
   }
-  .grip {
+  .edge {
     position: absolute;
-    right: 0;
-    bottom: 0;
-    width: 16px;
-    height: 16px;
-    cursor: nwse-resize;
+    z-index: 2;
     touch-action: none;
-    background: linear-gradient(135deg, transparent 50%, var(--muted) 50%, var(--muted) 56%, transparent 56%, transparent 70%, var(--muted) 70%, var(--muted) 76%, transparent 76%);
-    opacity: 0.6;
+  }
+  .edge.right {
+    inset: 0 0 16px auto;
+    width: 4px;
+    cursor: ew-resize;
+  }
+  .edge.bottom {
+    inset: auto 16px 0 0;
+    height: 4px;
+    cursor: ns-resize;
   }
 </style>

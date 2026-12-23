@@ -7,17 +7,20 @@
 // The card picked is the editor's current card (the place), so the large
 // view is the main preview's picture and the review controls are the same
 // as in Design and Data.
+
 import { untrack } from "svelte";
 import DataPreview from "../data/DataPreview.svelte";
 import type { CardInfo } from "../engine";
 import type { Files } from "../project";
+import { textOf } from "../project";
 import type { Go } from "../projectstage/go";
 import type { ProjectStageUi } from "../projectstage/state.svelte";
 import { needsReview, QA_FILE } from "../qa";
-import { textOf } from "../project";
+import { Panel, sidePanels, winH } from "../state/layout.svelte";
 import type { Project } from "../state/project.svelte";
 import type { Review } from "../state/review.svelte";
 import { overlay } from "../ui/overlay.svelte";
+import PanelSplit from "../ui/PanelSplit.svelte";
 import QaControl from "../ui/QaControl.svelte";
 import { cardSlot } from "./approved";
 import CardDiff from "./CardDiff.svelte";
@@ -406,6 +409,21 @@ const why = $derived.by(() => {
 		return `${current.open} open comment${current.open === 1 ? "" : "s"} to address.`;
 	return "";
 });
+
+// ---------------------------------------------------------------- panels
+
+const panels = sidePanels(
+	"review",
+	{ size: 210, min: 160 },
+	{ size: 320, min: 220 },
+	300,
+);
+/** The marks and comments under the preview: half the panel until dragged. */
+const reviewH = new Panel("review.marks", {
+	size: null,
+	min: 80,
+	room: () => winH() - 290,
+});
 </script>
 
 <svelte:window onkeydown={onkey} />
@@ -433,7 +451,7 @@ const why = $derived.by(() => {
     <label class="tog" title="After A or N, go to the next card the filters keep"><input type="checkbox" checked={ui.advance} onchange={(e) => { ui.advance = e.currentTarget.checked; ui.save(); }} data-testid="review-advance" /> Next after a mark</label>
   </div>
 
-  <div class="body">
+  <div class="body" style:--left={panels.left.css()} style:--right={panels.right.css()}>
     <aside class="left" aria-label="Filters and export">
       <h3>Status</h3>
       <ul class="list" role="radiogroup" aria-label="Status">
@@ -491,6 +509,7 @@ const why = $derived.by(() => {
         </div>
       </div>
     </aside>
+    <PanelSplit panel={panels.left} label="Filters width" />
 
     <div class="centre">
       {#if ui.view === 'grid'}
@@ -504,6 +523,7 @@ const why = $derived.by(() => {
       {/if}
     </div>
 
+    <PanelSplit panel={panels.right} label="Current card width" after />
     <aside class="right" aria-label="Current card">
       <div class="rhead">
         <span class="mono cid" data-testid="review-current">{project.currentCard?.id ?? '–'}</span>
@@ -514,8 +534,9 @@ const why = $derived.by(() => {
       </div>
       {#if ui.view === 'grid'}
         <div class="pv"><DataPreview {image} {stale} label={project.currentCard?.id ?? 'the card'} /></div>
+        <PanelSplit panel={reviewH} axis="y" label="Review height" after />
       {/if}
-      <div class="rbody">
+      <div class="rbody" style:flex={ui.view === 'grid' && reviewH.px !== null ? `0 0 ${reviewH.px}px` : undefined}>
         {#if current && project.currentCard}
           {#if why}
             <p class="why" class:stale={current.status === 'stale'} data-testid="review-why">{why}
@@ -647,13 +668,12 @@ const why = $derived.by(() => {
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: 210px minmax(0, 1fr) 320px;
+    grid-template-columns: var(--left) 1px minmax(0, 1fr) 1px var(--right);
   }
   .left {
     display: flex;
     flex-direction: column;
     min-height: 0;
-    border-right: 1px solid var(--line);
     overflow: hidden;
   }
   h3 {
@@ -717,7 +737,7 @@ const why = $derived.by(() => {
     box-shadow: none;
   }
   .sw.approved {
-    background: light-dark(#2a7d3f, #5fd17b);
+    background: var(--ok);
     box-shadow: none;
   }
   .sw.stale {
@@ -782,7 +802,7 @@ const why = $derived.by(() => {
     display: flex;
     flex-direction: column;
     min-height: 0;
-    border-left: 1px solid var(--line);
+    min-width: 0;
   }
   .rhead {
     display: flex;
@@ -817,9 +837,9 @@ const why = $derived.by(() => {
     flex: 1 1 50%;
     min-height: 140px;
     display: flex;
-    border-bottom: 1px solid var(--line);
   }
   .rbody {
+    box-sizing: border-box;
     flex: 1 1 50%;
     min-height: 0;
     overflow: auto;

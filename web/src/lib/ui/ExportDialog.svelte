@@ -4,58 +4,61 @@
 // that ends in one action, and the export's progress window follows it.
 // A format's settings show only while the format is chosen, so the dialog
 // stays short.
-import ColorPicker from "./ColorPicker.svelte";
+
 import { hostWord, isDesktop } from "../desktop.ts";
-import Icon from "./Icon.svelte";
-import Select from "./Select.svelte";
 import {
+	clampScale,
+	cleanGrid,
+	cleanLast,
+	cleanMm,
+	cleanQuality,
 	type DesignOutput,
+	defaultExportSettings,
+	designOutputs,
+	dpiRange,
 	type ExportFormat,
 	type ExportSettings,
-	type SheetFormat,
-	WEBP_MAX_SIDE,
-	sheetFormatLabels,
+	estimateSizes,
+	type FormatSample,
+	fallbackSample,
+	fitScale,
+	followsDpi,
+	formatDpi,
+	formatEstimate,
+	formatLabels,
+	formatMm,
+	formatScale,
+	formatSize,
 	MAX_GAP,
 	MAX_MARGIN,
 	MAX_PAPER,
 	MAX_SCALE,
 	MAX_SHEET_GRID,
-	MIN_PAPER,
-	cleanMm,
-	PAPER_OPTIONS,
-	printSummary,
 	MAX_SIDE,
-	cleanGrid,
-	cleanLast,
-	parseBack,
-	sheetProblem,
+	MIN_PAPER,
 	MIN_SCALE,
+	PAPER_OPTIONS,
 	type PlanSet,
-	type FormatSample,
+	parseBack,
+	planExport,
+	planSummary,
+	printSummary,
 	type SampleRequest,
 	type SampleSet,
 	SCALE_STEP,
-	estimateSizes,
-	fallbackSample,
-	formatEstimate,
-	formatSize,
+	type SheetFormat,
 	sampleScale,
+	sheetFormatLabels,
+	sheetProblem,
 	sizeBreakdown,
 	spreadCards,
-	clampScale,
-	cleanQuality,
-	defaultExportSettings,
-	designOutputs,
-	dpiRange,
-	fitScale,
-	followsDpi,
-	formatDpi,
-	formatLabels,
-	formatMm,
-	formatScale,
-	planExport,
-	planSummary,
+	WEBP_MAX_SIDE,
 } from "../exportPlan";
+import { Panel, winH, winW } from "../state/layout.svelte";
+import ColorPicker from "./ColorPicker.svelte";
+import Grip from "./Grip.svelte";
+import Icon from "./Icon.svelte";
+import Select from "./Select.svelte";
 
 let {
 	initial,
@@ -113,6 +116,17 @@ if (s.scope !== "all" && !sets.find((x) => x.name === current)?.ok)
 	if (own?.back) s.sheetBack = own.back;
 }
 let box: HTMLDivElement | undefined = $state();
+// As wide as it was dragged, and as high as its form until dragged.
+const sizeW = new Panel("export.width", {
+	size: null,
+	min: 420,
+	room: () => winW() - 32,
+});
+const sizeH = new Panel("export.height", {
+	size: null,
+	min: 280,
+	room: () => winH() - Math.min(winH() * 0.1, 80) - 16,
+});
 /** The dpi field's text while it is typed in; otherwise it shows the dpi the resolution gives. */
 let dpiText = $state<string | null>(null);
 /** With only vector formats the resolution is one line until it is opened. */
@@ -161,7 +175,9 @@ const unavailable = $derived<Partial<Record<ExportFormat, string>>>(
 const formats = $derived(s.formats.filter((f) => !unavailable[f]));
 const chosen = (f: ExportFormat) => formats.includes(f);
 /** The print layout's back: a set without errors, else none. */
-const backName = $derived(okSets.some((x) => x.name === s.printBack) ? s.printBack : "");
+const backName = $derived(
+	okSets.some((x) => x.name === s.printBack) ? s.printBack : "",
+);
 const backOptions = $derived([
 	{ value: "", label: "None" },
 	...okSets.map((x) => ({ value: x.name, label: x.label })),
@@ -191,7 +207,9 @@ function setLastKind(v: string) {
 /** The back of a "back" last cell: its design and card ("" for its first). */
 const sheetBack = $derived(parseBack(s.sheetBack));
 const backSetOptions = $derived(
-	okSets.filter((x) => x.cards.length).map((x) => ({ value: x.name, label: x.label })),
+	okSets
+		.filter((x) => x.cards.length)
+		.map((x) => ({ value: x.name, label: x.label })),
 );
 const backCardOptions = $derived([
 	{ value: "", label: "First card" },
@@ -566,7 +584,15 @@ const sampleKeys = $derived.by(() => {
 $effect(() => {
 	void version;
 	const out = sampleOut;
-	if (!sample || !out?.size || !refSet || !sampleCards.length || !formats.length || inflight) return;
+	if (
+		!sample ||
+		!out?.size ||
+		!refSet ||
+		!sampleCards.length ||
+		!formats.length ||
+		inflight
+	)
+		return;
 	const keys = sampleKeys;
 	const todo = formats.filter((f) => !samples.has(keys[f]));
 	if (!todo.length) return;
@@ -836,7 +862,7 @@ $effect(() => {
 
 <div class="backdrop" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && onclose()}>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div bind:this={box} class="dialog" role="dialog" aria-modal="true" aria-labelledby="export-title" tabindex="-1" {onkeydown}>
+  <div bind:this={box} class="dialog" role="dialog" aria-modal="true" aria-labelledby="export-title" tabindex="-1" style:width={sizeW.px === null ? undefined : `${sizeW.px}px`} style:height={sizeH.css()} {onkeydown}>
     <h2 id="export-title">Export</h2>
 
     <!-- The color under a JPEG or WebP: always one for JPEG (white to start
@@ -1148,6 +1174,7 @@ $effect(() => {
       <button type="button" class="ghost" onclick={onclose}>Cancel</button>
       <button type="button" class="primary" onclick={submit} aria-disabled={!canExport} aria-describedby="export-summary">Export</button>
     </div>
+    <Grip centred size={() => ({ w: box!.offsetWidth, h: box!.offsetHeight })} onresize={(w, h) => { sizeW.set(w); sizeH.set(Math.min(sizeH.max, h)); }} onreset={() => { sizeW.reset(); sizeH.reset(); }} ondone={sizeW.save} />
   </div>
 </div>
 
@@ -1166,6 +1193,7 @@ $effect(() => {
     box-sizing: border-box;
   }
   .dialog {
+    position: relative;
     width: min(660px, calc(100vw - 32px));
     max-height: calc(100vh - min(10vh, 80px) - 16px);
     max-height: calc(100dvh - min(10vh, 80px) - 16px);

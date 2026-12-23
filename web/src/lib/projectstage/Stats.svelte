@@ -3,9 +3,12 @@
 // kind, designs with their layers and cards, asset files no file names)
 // and what it costs to render, measured per design on demand in the
 // render worker.
+
 import { textOf } from "../project";
+import { Panel, winW } from "../state/layout.svelte";
 import type { Project } from "../state/project.svelte";
 import Icon from "../ui/Icon.svelte";
+import PanelSplit from "../ui/PanelSplit.svelte";
 import type { Go } from "./go";
 import type { ProjectStageUi } from "./state.svelte";
 import {
@@ -95,6 +98,12 @@ const shown = $derived.by(() => {
 });
 const pct = (n: number, of: number) =>
 	of ? `${Math.max(1, (n / of) * 100)}%` : "0";
+
+const sideW = new Panel("project.stats", {
+	size: 330,
+	min: 220,
+	room: () => winW() - 380,
+});
 </script>
 
 <div class="stats" data-testid="project-stats">
@@ -109,7 +118,7 @@ const pct = (n: number, of: number) =>
     <div class="tile" title="Measured designs: the median render time per card times their cards"><b data-testid="project-render-total">{estimateAll.measured ? formatMs(estimateAll.ms) : '–'}</b><span>to render {estimateAll.measured ? `${estimateAll.measured} of ${designs.length} designs` : 'every card'}</span></div>
   </div>
 
-  <div class="cols">
+  <div class="cols" style:grid-template-columns="minmax(0, 1fr) 1px {sideW.css()}">
     <section class="designs">
       <div class="head">
         <h3>Designs</h3>
@@ -168,6 +177,7 @@ const pct = (n: number, of: number) =>
       {#if ui.memory}<p class="foot">Render engine memory: {formatBytes(ui.memory)} (the most any render needed so far; it never shrinks).</p>{/if}
     </section>
 
+    <PanelSplit panel={sideW} label="Files width" after />
     <div class="side">
       <section>
         <div class="head"><h3>Files by kind</h3></div>
@@ -233,7 +243,6 @@ const pct = (n: number, of: number) =>
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 330px;
   }
   .designs {
     min-height: 0;
@@ -248,7 +257,6 @@ const pct = (n: number, of: number) =>
   .side {
     min-height: 0;
     overflow: auto;
-    border-left: 1px solid var(--line);
     display: flex;
     flex-direction: column;
   }

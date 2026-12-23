@@ -11,6 +11,8 @@ export type FontsTarget = {
 // The Fonts window: find, preview, upload and import fonts, and use them
 // in the design. "In project" lists the font files of the project (offline);
 // "Google Fonts" browses the bundled catalog once the user allows it.
+import { Panel } from "../state/layout.svelte";
+import PanelSplit from "../ui/PanelSplit.svelte";
 import { tick } from "svelte";
 import { hostWord } from "../desktop.ts";
 import type { Files } from "../project";
@@ -495,6 +497,13 @@ function onKey(e: KeyboardEvent) {
 
 const licenseTag = (kind: string) =>
 	kind === "OFL" ? "OFL" : kind === "APACHE2" ? "Apache" : kind === "UFL" ? "UFL" : kind === "restricted" ? "" : "License";
+
+let mainW = $state(0);
+const listW = new Panel("fonts.list", {
+	size: null,
+	min: 200,
+	room: () => (mainW || 880) - 300,
+});
 </script>
 
 <Window key="fonts" {title} width={880} height={580} minWidth={640} minHeight={420} {onclose}>
@@ -546,7 +555,7 @@ const licenseTag = (kind: string) =>
       </div>
     </div>
 
-    <div class="main">
+    <div class="main" bind:clientWidth={mainW} style:grid-template-columns="{listW.css('minmax(240px, 42%)')} 1px minmax(0, 1fr)">
       {#if tab === 'google' && google !== 'allowed'}
         <div class="consent" role="region" aria-label="Google Fonts">
           <h3>Use Google Fonts?</h3>
@@ -607,6 +616,7 @@ const licenseTag = (kind: string) =>
           {/if}
         </div>
 
+        <PanelSplit panel={listW} label="Font list width" />
         <div class="detail">
           {#if tab === 'project' && projectCur}
             {@const fam = faces[projectCur.path]}
@@ -753,12 +763,10 @@ const licenseTag = (kind: string) =>
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: minmax(240px, 42%) 1fr;
   }
   .list {
     position: relative;
     overflow-y: auto;
-    border-right: 1px solid var(--line);
     outline: none;
   }
   .list:focus-visible {

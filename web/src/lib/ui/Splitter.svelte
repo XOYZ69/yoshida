@@ -1,7 +1,8 @@
 <script lang="ts">
 // Drag handle between two panels. `size` is the panel's current size in
 // px; `sign` is -1 when dragging towards the start makes it bigger (a
-// panel on the right or at the bottom). Double-click resets.
+// panel on the right or at the bottom). Arrow keys resize too, Home and End
+// go to the ends, double-click or Enter resets.
 import { dragFrom } from "./drag";
 
 let {
@@ -10,6 +11,7 @@ let {
 	sign = 1,
 	min = 120,
 	max = 1200,
+	now = null,
 	label,
 	onresize,
 	onreset,
@@ -20,6 +22,8 @@ let {
 	sign?: 1 | -1;
 	min?: number;
 	max?: number;
+	/** The size for screen readers; null when it has none of its own. */
+	now?: number | null;
 	label: string;
 	onresize: (px: number) => void;
 	onreset: () => void;
@@ -44,10 +48,16 @@ function key(e: KeyboardEvent) {
 	const step = e.shiftKey ? 40 : 10;
 	const less = axis === "x" ? "ArrowLeft" : "ArrowUp";
 	const more = axis === "x" ? "ArrowRight" : "ArrowDown";
-	if (e.key !== less && e.key !== more) return;
+	if (e.key === "Enter") onreset();
+	else if (e.key === "Home") onresize(min);
+	else if (e.key === "End") onresize(max);
+	else if (e.key === less || e.key === more) {
+		const d = (e.key === more ? step : -step) * sign;
+		onresize(Math.max(min, Math.min(max, size() + d)));
+	} else return;
+	// The keys are the splitter's: they do not move a layer or a card too.
 	e.preventDefault();
-	const d = (e.key === more ? step : -step) * sign;
-	onresize(Math.max(min, Math.min(max, size() + d)));
+	e.stopPropagation();
 	ondone?.();
 }
 </script>
@@ -59,8 +69,11 @@ function key(e: KeyboardEvent) {
   role="separator"
   aria-orientation={axis === 'x' ? 'vertical' : 'horizontal'}
   aria-label={label}
+  aria-valuenow={now ?? undefined}
+  aria-valuemin={min}
+  aria-valuemax={max}
   tabindex="0"
-  title="{label}: drag to resize, double-click to reset"
+  title="{label}: drag or use the arrow keys to resize, double-click to reset"
   onpointerdown={down}
   ondblclick={() => {
     onreset();

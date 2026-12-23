@@ -7,14 +7,17 @@
 //
 // The card under the cursor is the editor's current card (the place), so
 // the address bar, Ctrl+K and the other stages follow it.
+
 import { onDestroy, tick, untrack } from "svelte";
 import type { Param, SetInfo } from "../engine";
 import { cardIdRe } from "../project";
 import { needsReview, type QaStatus, statusLabel } from "../qa";
+import { Panel, sidePanels, winH } from "../state/layout.svelte";
 import type { Project } from "../state/project.svelte";
 import type { Review } from "../state/review.svelte";
 import Icon from "../ui/Icon.svelte";
 import { confirmAction, overlay } from "../ui/overlay.svelte";
+import PanelSplit from "../ui/PanelSplit.svelte";
 import QaControl from "../ui/QaControl.svelte";
 import Select from "../ui/Select.svelte";
 import {
@@ -601,7 +604,9 @@ function runImport(
 		const plan = planImport(src, map, params, f, opts);
 		if (plan.blocked) throw new Error(plan.blocked);
 		if (plan.counts.removed)
-			snapshot?.(`before an import into ${path} that deletes ${plan.counts.removed} card${plan.counts.removed === 1 ? "" : "s"}`);
+			snapshot?.(
+				`before an import into ${path} that deletes ${plan.counts.removed} card${plan.counts.removed === 1 ? "" : "s"}`,
+			);
 		applyImport(f, plan, map);
 		return plan.counts;
 	});
@@ -762,13 +767,33 @@ const groups = $derived.by(() => {
 	return out;
 });
 
+// ---------------------------------------------------------------- panels
+
+const panels = sidePanels(
+	"data",
+	{ size: 176, min: 120 },
+	{ size: 300, min: 200 },
+	360,
+);
+/** The list editor under the grid, and the review under the preview: as high as their content until dragged. */
+const drawerH = new Panel("data.list", {
+	size: null,
+	min: 120,
+	room: () => winH() - 260,
+});
+const reviewH = new Panel("data.review", {
+	size: null,
+	min: 60,
+	room: () => winH() - 240,
+});
+
 const editable = (row: number) => !!file && rowOk(file, row);
 const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
 </script>
 
 <svelte:window onkeydown={onkey} />
 
-<section class="data" class:nopreview={!ui.preview || importing} data-testid="stage-data" aria-label="Data">
+<section class="data" class:nopreview={!ui.preview || importing} data-testid="stage-data" aria-label="Data" style:--rail={panels.left.css()} style:--side={panels.right.css()}>
   <nav class="rail" aria-label="Sets">
     <h3>Sets</h3>
     <ul data-testid="data-sets">
@@ -785,6 +810,7 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
       {/each}
     </ul>
   </nav>
+  <PanelSplit panel={panels.left} label="Sets list width" />
 
   <div class="main" role="presentation" {ondragover} {ondrop}>
     {#if !set}
@@ -877,7 +903,8 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
           onscroll={(top) => (sv.scroll = top)}
           {say} />
         {#if listParam && cursorRow >= 0 && cursorRow < count}
-          <div class="drawer" bind:this={drawer} data-testid="list-drawer">
+          <PanelSplit panel={drawerH} axis="y" label="List editor height" after />
+          <div class="drawer" class:sized={drawerH.px !== null} style:height={drawerH.css()} bind:this={drawer} data-testid="list-drawer">
             <div class="dhead">
               <b class="mono">{ids[cursorRow]}</b>
               <span class="tabs" role="tablist" aria-label="List params">
@@ -916,6 +943,7 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
   </div>
 
   {#if ui.preview && !importing}
+    <PanelSplit panel={panels.right} label="Preview width" after />
     <aside class="side" aria-label="Current card">
       <div class="shead">
         <span class="mono">{project.currentCard?.id ?? '–'}</span>
@@ -923,7 +951,8 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
       </div>
       <DataPreview {image} {stale} label={project.currentCard?.id ?? 'the card'} />
       {#if project.currentCard && set && path}
-        <div class="qa">
+        <PanelSplit panel={reviewH} axis="y" label="Review height" after />
+        <div class="qa" class:sized={reviewH.px !== null} style:height={reviewH.css()}>
           <QaControl
             card={`${project.setName}\u0000${project.cardIndex}\u0000${project.currentCard.id}`}
             status={review.statuses[project.cardIndex] ?? 'unreviewed'}
@@ -965,18 +994,17 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
     z-index: 5;
     min-height: 0;
     display: grid;
-    grid-template-columns: 176px minmax(0, 1fr) 300px;
+    grid-template-columns: var(--rail) 1px minmax(0, 1fr) 1px var(--side);
     grid-template-rows: minmax(0, 1fr) 22px;
     background: var(--bg);
     font-size: 13px;
   }
   .data.nopreview {
-    grid-template-columns: 176px minmax(0, 1fr);
+    grid-template-columns: var(--rail) 1px minmax(0, 1fr);
   }
   .rail {
     min-height: 0;
     overflow: auto;
-    border-right: 1px solid var(--line);
     background: var(--bg-bar);
   }
   h3 {
@@ -1066,6 +1094,14 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
       display: none;
     }
   }
+  /* Panels dragged wide, or a small window: the buttons take a second row. */
+  @container (max-width: 560px) {
+    .tools {
+      height: auto;
+      flex-wrap: wrap;
+      padding: 3px 6px;
+    }
+  }
   .tools button {
     font-size: 12px;
     padding: 2px 8px;
@@ -1140,8 +1176,11 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
     min-height: 120px;
     display: flex;
     flex-direction: column;
-    border-top: 1px solid var(--line-strong);
     background: var(--bg);
+  }
+  .drawer.sized,
+  .qa.sized {
+    max-height: none;
   }
   .dhead {
     display: flex;
@@ -1184,7 +1223,7 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
     min-height: 0;
     display: flex;
     flex-direction: column;
-    border-left: 1px solid var(--line);
+    min-width: 0;
   }
   .shead {
     display: flex;
@@ -1203,8 +1242,8 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
     flex: none;
     max-height: 45%;
     overflow: auto;
-    border-top: 1px solid var(--line);
     padding: 6px 8px;
+    box-sizing: border-box;
   }
   .foot {
     grid-column: 1 / -1;

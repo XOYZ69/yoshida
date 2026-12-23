@@ -8,19 +8,28 @@
 // Strings are written to lang/<code>.strings.json through the editor's
 // write path, one undo step each; a strings file the core cannot read is
 // never rewritten.
+
 import type { Engine, StringEntry } from "../engine";
 import { download, MANIFEST, textOf } from "../project";
 import type { Go } from "../projectstage/go";
 import { readManifest } from "../projectstage/manifest";
 import { statusLabel } from "../qa";
+import { Panel, sidePanels, winH } from "../state/layout.svelte";
 import type { Project } from "../state/project.svelte";
 import type { Review } from "../state/review.svelte";
 import { overlay } from "../ui/overlay.svelte";
+import PanelSplit from "../ui/PanelSplit.svelte";
 import QaBadge from "../ui/QaBadge.svelte";
 import Languages from "./Languages.svelte";
-import { filterRows, makeRows, progress as progressOf, type Row, statusCounts } from "./rows";
-import type { StatusFilter, TranslateUi } from "./state.svelte";
+import {
+	filterRows,
+	makeRows,
+	progress as progressOf,
+	type Row,
+	statusCounts,
+} from "./rows";
 import StringsTable from "./StringsTable.svelte";
+import type { StatusFilter, TranslateUi } from "./state.svelte";
 import {
 	copyLines,
 	entryKey,
@@ -82,23 +91,34 @@ const langs = $derived.by(() => {
 	const m = project.files.get(MANIFEST);
 	const l = m ? languagesOf(readManifest(textOf(m)).doc) : null;
 	return l && validCode(l.source)
-		? { source: l.source, targets: l.targets.filter((t) => validCode(t) && t !== l.source) }
+		? {
+				source: l.source,
+				targets: l.targets.filter((t) => validCode(t) && t !== l.source),
+			}
 		: null;
 });
-const lang = $derived(langs?.targets.includes(project.lang) ? project.lang : (langs?.targets[0] ?? ""));
+const lang = $derived(
+	langs?.targets.includes(project.lang)
+		? project.lang
+		: (langs?.targets[0] ?? ""),
+);
 // The place shows the language too (#/translate/…?lang=en).
 $effect(() => {
 	if (project.lang !== lang) project.lang = lang;
 });
 const path = $derived(lang ? stringsPath(lang) : "");
-const strings = $derived(lang ? readStrings(lang, project.files.get(path)) : null);
+const strings = $derived(
+	lang ? readStrings(lang, project.files.get(path)) : null,
+);
 const locked = $derived(strings?.error ?? "");
 
 $effect(() => {
 	const check = project.check;
 	if (check && lang) void ui.load(lang, check);
 });
-const result = $derived(ui.result && (ui.result.lang ?? "") === lang ? ui.result : null);
+const result = $derived(
+	ui.result && (ui.result.lang ?? "") === lang ? ui.result : null,
+);
 
 /** Strings written here and not yet read back from the core, by `entryKey`. */
 let edits = $state.raw(new Map<string, string | null>());
@@ -110,15 +130,27 @@ $effect(() => {
 // ------------------------------------------------------------ rows
 
 const params = $derived(new Map(project.sets.map((s) => [s.name, s.params])));
-const fileDiags = $derived((result?.diagnostics ?? []).filter((d) => d.file === path));
+const fileDiags = $derived(
+	(result?.diagnostics ?? []).filter((d) => d.file === path),
+);
 const rows = $derived(
 	makeRows(
 		result?.entries ?? [],
-		{ params, diagnostics: fileDiags, fit: (set, card) => ui.cardFit(lang, set, card) },
+		{
+			params,
+			diagnostics: fileDiags,
+			fit: (set, card) => ui.cardFit(lang, set, card),
+		},
 		edits,
 	),
 );
-const filter = $derived({ set: ui.set, status: ui.status, query: ui.query, designs: ui.designs, free: ui.free });
+const filter = $derived({
+	set: ui.set,
+	status: ui.status,
+	query: ui.query,
+	designs: ui.designs,
+	free: ui.free,
+});
 const shown = $derived(ui.status === "unused" ? [] : filterRows(rows, filter));
 const tallies = $derived(statusCounts(rows, filter));
 const unused = $derived(fileDiags.filter((d) => d.code === 1123));
@@ -133,7 +165,8 @@ function select(key: string) {
 	const e = r.entry;
 	// The card is the place: Design, Data and Review show it too.
 	if (e.kind === "card") {
-		if (e.set !== project.setName || e.index !== project.cardIndex) goToCard(e.set, e.index);
+		if (e.set !== project.setName || e.index !== project.cardIndex)
+			goToCard(e.set, e.index);
 	} else if (e.set !== project.setName) goToCard(e.set, null);
 }
 
@@ -141,27 +174,45 @@ function select(key: string) {
 const target = $derived.by(() => {
 	const e = sel?.entry;
 	if (e?.kind === "card") return { set: e.set, card: e.index };
-	const set = e?.set ?? (project.sets.some((s) => s.name === project.setName) ? project.setName : project.sets[0]?.name);
+	const set =
+		e?.set ??
+		(project.sets.some((s) => s.name === project.setName)
+			? project.setName
+			: project.sets[0]?.name);
 	if (!set) return null;
 	return { set, card: set === project.setName ? project.cardIndex : 0 };
 });
-const targetCard = $derived(target ? project.sets.find((s) => s.name === target.set)?.cards[target.card] : undefined);
+const targetCard = $derived(
+	target
+		? project.sets.find((s) => s.name === target.set)?.cards[target.card]
+		: undefined,
+);
 
 /** The card the preview draws, as TranslatePreview keys its renders. */
-const targetKey = $derived(target ? [target.set, target.card, lang, targetCard?.id ?? ""].join("\u0000") : "");
+const targetKey = $derived(
+	target
+		? [target.set, target.card, lang, targetCard?.id ?? ""].join("\u0000")
+		: "",
+);
 let fitOf = $state.raw<{ key: string; fit: Fit } | null>(null);
 /** What the language does to the card shown; null until it is rendered (never the card before's). */
 const fit = $derived(fitOf && fitOf.key === targetKey ? fitOf.fit : null);
 function onfit(f: Fit, files: typeof project.files, key: string) {
 	fitOf = { key, fit: f };
-	if (key === targetKey && target && targetCard) ui.keepCard(lang, target.set, targetCard.id, files, f.problems);
+	if (key === targetKey && target && targetCard)
+		ui.keepCard(lang, target.set, targetCard.id, files, f.problems);
 }
 
 // ------------------------------------------------------------ writing
 
 let bulk = 0;
 /** Writes strings of language `code` (the shown one, or the one copied for a translation tool). */
-function writeStrings(code: string, changes: StringChange[], key: string, what: string) {
+function writeStrings(
+	code: string,
+	changes: StringChange[],
+	key: string,
+	what: string,
+) {
 	if (!code || !changes.length) return;
 	const file = stringsPath(code);
 	try {
@@ -185,17 +236,32 @@ function writeOne(r: Row, value: string | null) {
 		// Each write is its own undo step: they are whole actions (an edit
 		// written, a string removed), never a run of keystrokes to merge.
 		`strings:${lang}:${++bulk}`,
-		value === null ? `Removed the ${lang} string of ${r.entry.card ?? r.entry.file} ${r.entry.key}: the source text is drawn.` : `Wrote the ${lang} string of ${r.entry.card ?? r.entry.file} ${r.entry.key}.`,
+		value === null
+			? `Removed the ${lang} string of ${r.entry.card ?? r.entry.file} ${r.entry.key}: the source text is drawn.`
+			: `Wrote the ${lang} string of ${r.entry.card ?? r.entry.file} ${r.entry.key}.`,
 	);
 }
 
-function writeMany(code: string, changes: { entry: StringEntry; text: string | null }[], what: string) {
-	writeStrings(code, changes, `strings:${code}:bulk:${++bulk}`, `Wrote ${what} into ${stringsPath(code)}.`);
+function writeMany(
+	code: string,
+	changes: { entry: StringEntry; text: string | null }[],
+	what: string,
+) {
+	writeStrings(
+		code,
+		changes,
+		`strings:${code}:bulk:${++bulk}`,
+		`Wrote ${what} into ${stringsPath(code)}.`,
+	);
 }
 
 function removeUnused(pointer: string) {
 	try {
-		write(path, withoutPointer(lang, project.files.get(path), pointer), `strings:${lang}:unused:${++bulk}`);
+		write(
+			path,
+			withoutPointer(lang, project.files.get(path), pointer),
+			`strings:${lang}:unused:${++bulk}`,
+		);
 		project.say(`Removed the string at ${pointer} from ${path}.`);
 	} catch (err) {
 		project.say(`Not removed: ${(err as Error).message}`);
@@ -207,7 +273,11 @@ function removeUnused(pointer: string) {
 function exportTable(d: "," | "\t") {
 	const list = shown.map((r) => r.entry);
 	const ext = d === "," ? "csv" : "tsv";
-	download(`${project.name || "project"}-${lang}.${ext}`, new TextEncoder().encode(writeTable(list, lang, d)), d === "," ? "text/csv" : "text/tab-separated-values");
+	download(
+		`${project.name || "project"}-${lang}.${ext}`,
+		new TextEncoder().encode(writeTable(list, lang, d)),
+		d === "," ? "text/csv" : "text/tab-separated-values",
+	);
 	project.say(`Exported ${list.length} text(s) as ${ext.toUpperCase()}.`);
 }
 
@@ -217,16 +287,29 @@ let transfer = $state<"table" | "paste" | null>(null);
  * numbers pasted back find them and go into that language's strings, also
  * after another language is shown.
  */
-let copied = $state.raw<{ lang: string; entries: StringEntry[] }>({ lang: "", entries: [] });
-const pasteInto = $derived(langs?.targets.includes(copied.lang) ? copied.lang : "");
-const pasteLocked = $derived(pasteInto ? readStrings(pasteInto, project.files.get(stringsPath(pasteInto))).error : "");
-const missing = $derived(shown.filter((r) => r.status === "missing").map((r) => r.entry));
+let copied = $state.raw<{ lang: string; entries: StringEntry[] }>({
+	lang: "",
+	entries: [],
+});
+const pasteInto = $derived(
+	langs?.targets.includes(copied.lang) ? copied.lang : "",
+);
+const pasteLocked = $derived(
+	pasteInto
+		? readStrings(pasteInto, project.files.get(stringsPath(pasteInto))).error
+		: "",
+);
+const missing = $derived(
+	shown.filter((r) => r.status === "missing").map((r) => r.entry),
+);
 
 async function copyMissing() {
 	copied = { lang, entries: missing };
 	try {
 		await navigator.clipboard.writeText(copyLines(missing));
-		project.say(`Copied ${missing.length} text(s) as numbered lines: translate them, then paste the result back.`);
+		project.say(
+			`Copied ${missing.length} text(s) as numbered lines: translate them, then paste the result back.`,
+		);
 	} catch {
 		project.say("The browser did not allow copying; use Export table instead.");
 	}
@@ -234,13 +317,19 @@ async function copyMissing() {
 
 // ------------------------------------------------------------ fit
 
-const fitSets = $derived(ui.set ? [ui.set] : project.sets.filter((s) => s.ok).map((s) => s.name));
-const fitDone = $derived(fitSets.length > 0 && fitSets.every((s) => ui.fitOf(lang, s)));
+const fitSets = $derived(
+	ui.set ? [ui.set] : project.sets.filter((s) => s.ok).map((s) => s.name),
+);
+const fitDone = $derived(
+	fitSets.length > 0 && fitSets.every((s) => ui.fitOf(lang, s)),
+);
 
 // ------------------------------------------------------------ review in the language
 
 const langReview = $derived(
-	sel?.entry.kind === "card" && lang ? review.langReview(sel.entry.set, sel.entry.index, lang) : null,
+	sel?.entry.kind === "card" && lang
+		? review.langReview(sel.entry.set, sel.entry.index, lang)
+		: null,
 );
 
 // ------------------------------------------------------------ keys
@@ -249,14 +338,20 @@ function onkey(e: KeyboardEvent) {
 	if (e.defaultPrevented || overlay.dialog || overlay.menu) return;
 	const t = e.target as HTMLElement | null;
 	if (t?.closest('[role="dialog"]')) return;
-	const typing = !!t?.closest("input:not([type=checkbox]), textarea, select, [contenteditable]");
+	const typing = !!t?.closest(
+		"input:not([type=checkbox]), textarea, select, [contenteditable]",
+	);
 	const mod = e.ctrlKey || e.metaKey;
 	const k = e.key.toLowerCase();
 	if (mod && !e.altKey && !typing && (k === "z" || k === "y")) {
 		e.preventDefault();
 		const again = k === "y" || e.shiftKey;
 		const paths = again ? redo() : undo();
-		project.say(paths?.length ? `${again ? "Redid" : "Undid"} a change to ${paths.join(", ")}.` : `Nothing to ${again ? "redo" : "undo"}.`);
+		project.say(
+			paths?.length
+				? `${again ? "Redid" : "Undid"} a change to ${paths.join(", ")}.`
+				: `Nothing to ${again ? "redo" : "undo"}.`,
+		);
 	}
 }
 
@@ -268,8 +363,24 @@ const FILTERS: { id: StatusFilter; label: string }[] = [
 	{ id: "problems", label: "Problems" },
 	{ id: "unused", label: "Unused strings" },
 ];
-const countOf = (id: StatusFilter) => (id === "unused" ? unused.length : tallies[id]);
+const countOf = (id: StatusFilter) =>
+	id === "unused" ? unused.length : tallies[id];
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
+
+// ---------------------------------------------------------------- panels
+
+const panels = sidePanels(
+	"translate",
+	{ size: 210, min: 150 },
+	{ size: 340, min: 240 },
+	320,
+);
+/** The details under the preview: as high as their content until dragged. */
+const detailsH = new Panel("translate.details", {
+	size: null,
+	min: 40,
+	room: () => winH() - 240,
+});
 </script>
 
 <svelte:window onkeydown={onkey} />
@@ -306,7 +417,7 @@ const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
         <button disabled={exportBusy || !project.currentSet} onclick={() => exporter.exportPdf(lang)} title="Every card of the set in {lang} in one PDF" data-testid="export-lang-pdf">PDF</button>
       </span>
     </div>
-    <div class="body">
+    <div class="body" style:--left={panels.left.css()} style:--right={panels.right.css()}>
       <aside class="left">
         <h3>Languages</h3>
         <Languages files={project.files} {text} {write} {lang} {progress} onpick={(c) => (project.lang = c)} />
@@ -341,6 +452,7 @@ const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
           <p class="help">{fitDone ? 'Checked: the problems are in the table.' : 'Not checked for the files as they are.'}</p>
         </div>
       </aside>
+      <PanelSplit panel={panels.left} label="Languages and sets width" />
 
       <div class="center">
         {#if locked}
@@ -370,11 +482,13 @@ const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
         {/if}
       </div>
 
+      <PanelSplit panel={panels.right} label="Preview width" after />
       <aside class="right">
         {#if target}
           <TranslatePreview {engine} files={project.files} set={target.set} card={target.card} cardId={targetCard?.id ?? ''} {lang} source={langs.source} {idle} {onfit} />
         {/if}
-        <div class="details" data-testid="translate-details">
+        {#if target}<PanelSplit panel={detailsH} axis="y" label="Text details height" after />{/if}
+        <div class="details" class:sized={detailsH.px !== null} style:height={detailsH.css()} data-testid="translate-details">
           {#if sel}
             {@const r = sel}
             {@const e = r.entry}
@@ -518,12 +632,11 @@ const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: 210px minmax(0, 1fr) 340px;
+    grid-template-columns: var(--left) 1px minmax(0, 1fr) 1px var(--right);
   }
   .left {
     min-height: 0;
     overflow: auto;
-    border-right: 1px solid var(--line);
   }
   h3 {
     margin: 8px 10px 2px;
@@ -606,14 +719,17 @@ const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
     min-height: 0;
     display: flex;
     flex-direction: column;
-    border-left: 1px solid var(--line);
+    min-width: 0;
   }
   .details {
     flex: none;
     max-height: 52%;
     overflow: auto;
-    border-top: 1px solid var(--line);
+    box-sizing: border-box;
     padding-bottom: 6px;
+  }
+  .details.sized {
+    max-height: none;
   }
   dl {
     display: grid;
@@ -668,7 +784,7 @@ const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
     text-decoration: none;
   }
   .ok {
-    color: light-dark(#2a7d3f, #5fd17b);
+    color: var(--ok);
   }
   .bad {
     color: var(--err);

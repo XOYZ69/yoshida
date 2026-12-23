@@ -2,6 +2,7 @@
 // Draws the dialog requested through askText / confirmAction.
 
 import { dragFrom } from "./drag";
+import Grip from "./Grip.svelte";
 import { overlay } from "./overlay.svelte";
 
 let input: HTMLInputElement | undefined = $state();
@@ -26,16 +27,18 @@ function moveBy(e: PointerEvent) {
 	});
 }
 
-function resizeBy(e: PointerEvent) {
+function resizeTo(w: number, h: number) {
 	if (!box) return;
 	const r = box.getBoundingClientRect();
-	const [x0, y0] = [dx, dy];
-	dragFrom(e, (mx, my) => {
-		size = { w: Math.max(300, r.width + mx), h: Math.max(140, r.height + my) };
-		// Centred layout: keep the top-left corner where it was.
-		dx = x0 + (size.w - r.width) / 2;
-		dy = y0 + (size.h - r.height) / 2;
-	});
+	size = { w: Math.max(300, w), h: Math.max(140, h) };
+	// Centred layout: keep the top-left corner where it was.
+	dx += (size.w - r.width) / 2;
+	dy += (size.h - r.height) / 2;
+}
+
+function resetSize() {
+	size = null;
+	dx = dy = 0;
 }
 
 $effect(() => {
@@ -62,8 +65,7 @@ function close(result: string | boolean | null) {
 		if (typeof result === "string")
 			cur.checks?.forEach((c, i) => (c.checked = checked[i] ?? c.checked));
 		cur.resolve(typeof result === "string" ? result : null);
-	}
-	else cur.resolve(result === "alt" ? "alt" : result === true);
+	} else cur.resolve(result === "alt" ? "alt" : result === true);
 }
 
 function submit() {
@@ -124,7 +126,7 @@ function onkeydown(e: KeyboardEvent) {
         {#if d.kind === 'confirm' && d.alt}<button onclick={() => close('alt')}>{d.alt}</button>{/if}
         <button bind:this={okButton} class="primary" class:danger={d.kind === 'confirm' && d.danger} onclick={submit}>{d.confirm}</button>
       </div>
-      <div class="grip" role="presentation" onpointerdown={resizeBy}></div>
+      <Grip size={() => { const r = box!.getBoundingClientRect(); return { w: r.width, h: r.height }; }} onresize={resizeTo} onreset={resetSize} />
     </div>
   </div>
 {/if}
@@ -168,15 +170,6 @@ function onkeydown(e: KeyboardEvent) {
   }
   .msg {
     overflow: auto;
-  }
-  .grip {
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    width: 14px;
-    height: 14px;
-    cursor: nwse-resize;
-    touch-action: none;
   }
   .actions {
     margin-top: auto !important;

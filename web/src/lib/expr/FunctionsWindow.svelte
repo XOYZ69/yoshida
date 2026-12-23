@@ -4,14 +4,17 @@
 // can be copied. Functions are grouped by what they work on (GROUPS below).
 // The second tab lists the built-in names, keywords and operators; the
 // functions this design defines are listed last, under "This design".
+
 import { onDestroy, onMount } from "svelte";
+import { Panel } from "../state/layout.svelte";
+import PanelSplit from "../ui/PanelSplit.svelte";
 import Window from "../ui/Window.svelte";
 import {
 	BUILTINS,
 	CHEATSHEET,
 	CONSTANTS,
-	FUNCTIONS,
 	type FnDoc,
+	FUNCTIONS,
 	fnSignature,
 	KEYWORDS,
 } from "./catalog";
@@ -54,7 +57,10 @@ const GROUPS: [title: string, names: string[]][] = [
 			"wrap",
 		],
 	],
-	["Trigonometry", ["sin", "cos", "tan", "asin", "acos", "atan2", "deg", "rad"]],
+	[
+		"Trigonometry",
+		["sin", "cos", "tan", "asin", "acos", "atan2", "deg", "rad"],
+	],
 	[
 		"Text",
 		[
@@ -76,17 +82,7 @@ const GROUPS: [title: string, names: string[]][] = [
 	],
 	[
 		"Lists",
-		[
-			"len",
-			"has",
-			"get",
-			"index_of",
-			"sum",
-			"avg",
-			"count",
-			"join",
-			"last",
-		],
+		["len", "has", "get", "index_of", "sum", "avg", "count", "join", "last"],
 	],
 	[
 		"Dates and times",
@@ -256,6 +252,13 @@ async function copy(text: string) {
 	timer = setTimeout(() => (copied = ""), 1400);
 }
 onDestroy(() => clearTimeout(timer));
+
+let mainW = $state(0);
+const indexW = new Panel("functions.groups", {
+	size: 149,
+	min: 90,
+	room: () => (mainW || 700) - 220,
+});
 </script>
 
 <Window key="functions" title="Functions" width={720} height={560} minWidth={340} {onclose}>
@@ -277,13 +280,14 @@ onDestroy(() => clearTimeout(timer));
     </div>
 
     {#if tab === 'functions'}
-      <div class="main">
+      <div class="main" bind:clientWidth={mainW}>
         {#if index.length}
-          <nav class="index" aria-label="Groups">
+          <nav class="index" aria-label="Groups" style:--index-w={indexW.css()}>
             {#each index as g}
               <button onclick={() => jump(g.id)}>{g.title}<span class="count">{g.count}</span></button>
             {/each}
           </nav>
+          <PanelSplit panel={indexW} label="Groups width" />
         {/if}
 
         <div class="list" bind:this={listEl}>
@@ -381,12 +385,12 @@ onDestroy(() => clearTimeout(timer));
   }
   .index {
     flex: none;
-    width: 136px;
+    width: var(--index-w);
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     padding: 8px 6px;
     overflow-y: auto;
-    border-right: 1px solid var(--line);
   }
   .index button {
     all: unset;
@@ -544,6 +548,9 @@ onDestroy(() => clearTimeout(timer));
   @container (max-width: 520px) {
     .main {
       flex-direction: column;
+    }
+    .main > :global(.edge) {
+      display: none;
     }
     .index {
       flex-direction: row;

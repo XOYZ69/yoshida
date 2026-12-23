@@ -6,7 +6,9 @@
 // the file as it was.
 import { onMount, tick } from "svelte";
 import type { Param } from "../engine";
+import { Panel, winW } from "../state/layout.svelte";
 import Icon from "../ui/Icon.svelte";
+import PanelSplit from "../ui/PanelSplit.svelte";
 import Select, { type Option } from "../ui/Select.svelte";
 import { type CardsFile, cardCount } from "./cardsfile";
 import {
@@ -381,6 +383,13 @@ const summaryParts = $derived.by(() => {
 function plural(n: number, one: string, many = `${one}s`) {
 	return `${n.toLocaleString()} ${n === 1 ? one : many}`;
 }
+
+let bodyW = $state(0);
+const columnsW = new Panel("data.import", {
+	size: 300,
+	min: 200,
+	room: () => (bodyW || winW()) - 260,
+});
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -471,7 +480,7 @@ function plural(n: number, one: string, many = `${one}s`) {
       </div>
     </div>
   {:else}
-    <div class="body">
+    <div class="body" bind:clientWidth={bodyW} style:grid-template-columns="{columnsW.css()} 1px minmax(0, 1fr)">
       <aside class="side" aria-label="Columns">
         <h4>Columns <span class="muted">→ params</span></h4>
         <ul class="cols" data-testid="import-map">
@@ -522,6 +531,7 @@ function plural(n: number, one: string, many = `${one}s`) {
           <p class="note">{[raw?.note, ...source.notes].filter(Boolean).join(' ')}</p>
         {/if}
       </aside>
+      <PanelSplit panel={columnsW} label="Columns width" />
 
       <div class="prev">
         <div class="filters" role="radiogroup" aria-label="Show">
@@ -686,12 +696,10 @@ function plural(n: number, one: string, many = `${one}s`) {
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: 300px minmax(0, 1fr);
   }
   .side {
     min-height: 0;
     overflow: auto;
-    border-right: 1px solid var(--line);
     background: var(--bg-bar);
     padding-bottom: 8px;
   }
@@ -940,7 +948,7 @@ function plural(n: number, one: string, many = `${one}s`) {
     color: var(--muted);
   }
   .s-new .st {
-    color: var(--tag-green);
+    color: var(--ok);
   }
   .s-changed .st {
     color: var(--accent);

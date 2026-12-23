@@ -212,7 +212,7 @@
 	import { Autosave } from "./lib/state/autosave.svelte";
 	import { FolderSync } from "./lib/state/folder.svelte";
 	import { History, type Snapshot } from "./lib/state/history.svelte";
-	import { layoutDefaults, PanelLayout } from "./lib/state/layout.svelte";
+	import { DesignPanels } from "./lib/state/layout.svelte";
 	import {
 		deleteProject,
 		formatAge,
@@ -287,7 +287,7 @@
 		Run,
 	} from "./lib/ui/progress.svelte";
 	import Select from "./lib/ui/Select.svelte";
-	import Splitter from "./lib/ui/Splitter.svelte";
+	import PanelSplit from "./lib/ui/PanelSplit.svelte";
 	import TooltipHost from "./lib/ui/TooltipHost.svelte";
 	import Window from "./lib/ui/Window.svelte";
 	import JumpPalette from "./lib/ui/JumpPalette.svelte";
@@ -578,16 +578,11 @@
 		savePref(dragKey, { mode: m });
 	}
 
-	const panels = new PanelLayout(() => mode);
+	const panels = new DesignPanels();
+	/** The problems panel has a height for each of the two views. */
+	const bottomPanel = $derived(mode === "build" ? panels.bottom : panels.codeBottom);
 	let appEl: HTMLDivElement | undefined = $state();
 	/** Current size of a grid area, for a splitter that starts dragging. */
-	function areaSize(sel: string, axis: "x" | "y") {
-		const el = appEl?.querySelector(sel) as HTMLElement | null;
-		if (!el) return 0;
-		const r = el.getBoundingClientRect();
-		return axis === "x" ? r.width : r.height;
-	}
-
 	const fileList = $derived(
 		[...project.files.keys()].filter((p) => !isKeep(p)).sort(),
 	);
@@ -4647,8 +4642,6 @@
 <svelte:document onvisibilitychange={onHide} />
 <svelte:window
 	onfocus={sync.check}
-	bind:innerWidth={panels.winW}
-	bind:innerHeight={panels.winH}
 	onkeydown={onKey}
 	onkeydowncapture={onKeyCapture}
 	oncopy={(e) => onCopy(e)}
@@ -5020,7 +5013,7 @@
 				index={project.cardIndex}
 				height={Math.max(
 					60,
-					Math.min(panels.sizes.cardList, currentSet.cards.length * 34 + 8),
+					Math.min(panels.cardList.px ?? 0, currentSet.cards.length * 34 + 8),
 				)}
 				onpick={(i) => {
 					project.cardIndex = i;
@@ -5030,17 +5023,7 @@
 			/>
 			{#if currentSet.cards.length > 3}
 				<div class="list-split">
-					<Splitter
-						axis="y"
-						label="Card list height"
-						size={() => panels.sizes.cardList}
-						min={80}
-						max={2000}
-						onresize={(px) => (panels.sizes.cardList = px)}
-						onreset={() =>
-							(panels.sizes.cardList = layoutDefaults.cardList)}
-						ondone={panels.save}
-					/>
+					<PanelSplit panel={panels.cardList} axis="y" label="Card list height" />
 				</div>
 			{/if}
 			{@render cardTools()}
@@ -5148,12 +5131,13 @@
 	<div
 		bind:this={appEl}
 		class="app"
-		style:--left-w="{panels.leftW}px"
-		style:--right-w="{panels.rightW}px"
-		style:--bottom-h="{panels.bottomH}px"
-		style:--files-w="{panels.filesW}px"
-		style:--preview-w={panels.previewW ? `${panels.previewW}px` : "minmax(320px, 1fr)"}
+		style:--left-w={panels.left.css()}
+		style:--right-w={panels.right.css()}
+		style:--bottom-h={bottomPanel.css()}
+		style:--files-w={panels.files.css()}
+		style:--preview-w={panels.preview.css("minmax(320px, 1fr)")}
 		class:build={mode === "build"}
+		class:covered={project.stage !== "design"}
 		class:dropping
 		ondragover={onDragOver}
 		ondragleave={(e) => {
@@ -5417,16 +5401,7 @@
 				{/if}
 			</aside>
 			<div class="split-l" data-testid="nav-splitter">
-				<Splitter
-					axis="x"
-					label="Left panel width"
-					size={() => areaSize(".left", "x")}
-					min={200}
-					max={panels.sideRoom - panels.rightW}
-					onresize={(px) => (panels.sizes.left = px)}
-					onreset={() => (panels.sizes.left = layoutDefaults.left)}
-					ondone={panels.save}
-				/>
+				<PanelSplit panel={panels.left} label="Left panel width" />
 			</div>
 
 			<main class="center">
@@ -5587,17 +5562,7 @@
 			</main>
 
 			<div class="split-r">
-				<Splitter
-					axis="x"
-					sign={-1}
-					label="Right panel width"
-					size={() => areaSize(".right", "x")}
-					min={260}
-					max={panels.sideRoom - panels.leftW}
-					onresize={(px) => (panels.sizes.right = px)}
-					onreset={() => (panels.sizes.right = layoutDefaults.right)}
-					ondone={panels.save}
-				/>
+				<PanelSplit panel={panels.right} label="Right panel width" after />
 			</div>
 			<aside class="right" data-testid="inspector-panel">
 				<div class="tabs tabbar" role="tablist">
@@ -5711,16 +5676,7 @@
 			</aside>
 
 			<div class="split-f">
-				<Splitter
-					axis="x"
-					label="Files panel width"
-					size={() => areaSize(".files", "x")}
-					min={200}
-					max={panels.sideRoom - (panels.previewW ?? 320)}
-					onresize={(px) => (panels.sizes.files = px)}
-					onreset={() => (panels.sizes.files = layoutDefaults.files)}
-					ondone={panels.save}
-				/>
+				<PanelSplit panel={panels.files} label="Files panel width" />
 			</div>
 			<main class="editor-pane">
 				<div class="pane-title">{selected ?? "No file"}</div>
@@ -5773,17 +5729,7 @@
 			</main>
 
 			<div class="split-p">
-				<Splitter
-					axis="x"
-					sign={-1}
-					label="Preview width"
-					size={() => areaSize(".preview-pane", "x")}
-					min={260}
-					max={panels.sideRoom - panels.filesW}
-					onresize={(px) => (panels.sizes.preview = px)}
-					onreset={() => (panels.sizes.preview = null)}
-					ondone={panels.save}
-				/>
+				<PanelSplit panel={panels.preview} label="Preview width" after />
 			</div>
 			<section class="preview-pane">
 				<div class="pane-title row">{@render previewBar()}</div>
@@ -5811,23 +5757,7 @@
 		{/if}
 
 		<div class="split-b">
-			<Splitter
-				axis="y"
-				sign={-1}
-				label="Problems panel height"
-				size={() => areaSize(".problems-pane", "y")}
-				min={60}
-				max={panels.bottomMax}
-				onresize={(px) =>
-					mode === "build"
-						? (panels.sizes.bottom = px)
-						: (panels.sizes.codeBottom = px)}
-				onreset={() =>
-					mode === "build"
-						? (panels.sizes.bottom = layoutDefaults.bottom)
-						: (panels.sizes.codeBottom = layoutDefaults.codeBottom)}
-				ondone={panels.save}
-			/>
+			<PanelSplit panel={bottomPanel} axis="y" label="Problems panel height" after />
 		</div>
 		<footer class="problems-pane" data-testid="problems-panel">
 			<Problems
@@ -6915,6 +6845,13 @@
 		.app.build {
 			grid-template-areas: "top" "center" "left" "right" "problems";
 			grid-template-rows: auto 60vh auto auto 240px;
+		}
+		/* Another stage fills the window: Design's stacked panels behind it
+		   must not make the page as tall as they are. */
+		.app.covered {
+			height: 100vh;
+			overflow: hidden;
+			grid-template-rows: auto minmax(0, 1fr) 0 0 0;
 		}
 		.files,
 		.left,
