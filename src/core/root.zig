@@ -25,6 +25,7 @@ pub const api = @import("api.zig");
 pub const exprapi = @import("exprapi.zig");
 pub const fmt = @import("fmt.zig");
 pub const pdf = @import("pdf.zig");
+pub const pdf_vector = @import("pdf_vector.zig");
 pub const qa = @import("qa.zig");
 pub const print = @import("print.zig");
 pub const qr = @import("qr.zig");
