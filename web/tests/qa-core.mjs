@@ -304,7 +304,19 @@ cases["languages, a set without cards, two sets with the same cards"] =
 			a: { status: "approved", hash: now("c.cards.json#en", "a").hash },
 			b: { status: "approved", hash: "old" },
 		},
-		"c.cards.json#fr": { b: { status: "needs-changes", hash: "x" } },
+		// Pinned comments of a language: open ones need changes, resolved ones do not.
+		"c.cards.json#fr": {
+			a: {
+				status: "approved",
+				hash: now("c.cards.json#fr", "a").hash,
+				comments: [{ id: "c1", text: "done", x: 10, y: 20, resolved: true }],
+			},
+			b: {
+				status: "approved",
+				hash: now("c.cards.json#fr", "b").hash,
+				comments: [{ id: "c1", text: "open", x: 10, y: 20 }],
+			},
+		},
 		alone: {
 			[now("alone").id]: { status: "approved", hash: now("alone").hash },
 		},

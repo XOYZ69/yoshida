@@ -217,10 +217,7 @@ ok(
 	"A approves in German",
 	await eventually(async () => (await status(0)) === "approved"),
 );
-ok(
-	"the diff is not offered in German",
-	await id("review-view-diff").isDisabled(),
-);
+ok("the diff is offered in German", await id("review-view-diff").isEnabled());
 await p.screenshot({ path: `${shots}/review-lang-grid.png` });
 await p.locator("[data-testid=review-lang] button").click();
 await p.locator('[role=option]:has-text("en")').click();
@@ -310,6 +307,178 @@ await p.keyboard.press("Escape");
 ok(
 	"Esc is back to the grid",
 	await eventually(async () => (await thumbs.count()) === 3),
+);
+
+// ------------------------------------------------------------ pins of a language
+const langButton = p.locator("[data-testid=review-lang] button");
+const choose = async (c) => {
+	await langButton.click();
+	await p.locator(`[role=option]:has-text("${c}")`).click();
+};
+const blur = () => p.evaluate(() => document.activeElement?.blur());
+const panel = p.locator("[data-testid=stage-review] aside.right");
+const pins = id("review-pin");
+await choose("de");
+await thumbs.first().click();
+await panel.locator("[data-rendered=true]").waitFor();
+await blur();
+await p.keyboard.press("p");
+await id("review-pin-catch").waitFor();
+await p.keyboard.press("Escape");
+ok(
+	"P waits for a click, Esc cancels",
+	(await id("review-pin-catch").count()) === 0 && (await thumbs.count()) === 3,
+);
+await p.keyboard.press("p");
+/** Clicks the card at a share of its width and height. */
+const placeAt = async (fx, fy) => {
+	const at = await id("review-pin-catch").boundingBox();
+	await p.mouse.click(at.x + at.width * fx, at.y + at.height * fy);
+};
+await placeAt(0.5, 0.25);
+ok(
+	"a click pins German's comment",
+	await eventually(async () => (await pins.count()) === 1),
+);
+await blur();
+/** Where the pin is, as shares of the card's picture. */
+const pinShare = async (within) => {
+	const a = await within.locator("[data-testid=review-pin]").boundingBox();
+	const c = await within.locator("canvas").boundingBox();
+	return [
+		(a.x + a.width / 2 - c.x) / c.width,
+		(a.y + a.height / 2 - c.y) / c.height,
+	];
+};
+const near = ([x, y], fx, fy) =>
+	Math.abs(x - fx) < 0.02 && Math.abs(y - fy) < 0.02;
+ok("where it was clicked", near(await pinShare(panel), 0.5, 0.25));
+await p.screenshot({ path: `${shots}/review-lang-pin.png` });
+await choose("en");
+ok(
+	"English does not have it",
+	await eventually(async () => (await pins.count()) === 0),
+);
+await blur();
+await p.keyboard.press("Enter");
+await tile("de").locator("[data-testid=review-pin]").waitFor();
+ok("only German's tile has it in the large view", (await pins.count()) === 1);
+ok("at the same spot", near(await pinShare(tile("de")), 0.5, 0.25));
+await tile("en").getByLabel("New comment").fill("Too big");
+await p.keyboard.press("Enter");
+await tile("en").getByRole("button", { name: "Pin", exact: true }).click();
+ok(
+	"only the language pinned waits for the click",
+	(await id("review-pin-catch").count()) === 1 &&
+		(await tile("en").locator("[data-testid=review-pin-catch]").count()) === 1,
+);
+await placeAt(0.25, 0.75);
+ok(
+	"the source is pinned in Review too",
+	await eventually(
+		async () =>
+			(await tile("en").locator("[data-testid=review-pin]").count()) === 1,
+	),
+);
+ok("where it was clicked too", near(await pinShare(tile("en")), 0.25, 0.75));
+await p.screenshot({ path: `${shots}/review-lang-pins-large.png` });
+await tile("de").getByRole("button", { name: "Resolve", exact: true }).click();
+
+// ------------------------------------------------------------ before and after in a language
+ok(
+	"German is approved again",
+	await eventually(async () =>
+		/Approved/.test(await tile("de").locator(".qa").innerText()),
+	),
+);
+await blur();
+await p.waitForFunction(
+	() =>
+		!/keeping/.test(
+			document.querySelector("[data-testid=review-summary]")?.textContent ?? "",
+		),
+);
+await p.keyboard.press("4");
+await id("stage-translate").waitFor();
+await p.locator("[data-testid=strings-row]", { hasText: "Apple" }).click();
+const text = p.getByLabel("String in de");
+await text.fill("Birne");
+await text.press("Tab");
+await p.waitForTimeout(500);
+await blur();
+await p.keyboard.press("5");
+await id("stage-review").waitFor();
+await p.keyboard.press("g");
+ok("the language is still English", /en/.test(await langButton.innerText()));
+ok(
+	"English is as it was",
+	await eventually(async () => (await status(0)) === "needs-changes"),
+	await status(0),
+);
+await choose("de");
+ok(
+	"German changed since its approval",
+	await eventually(async () => (await status(0)) === "stale"),
+	await status(0),
+);
+await thumbs.first().click();
+await blur();
+await p.keyboard.press("d");
+const diff = id("review-diff");
+const ready = () =>
+	eventually(
+		async () => (await diff.getAttribute("data-state")) === "ready",
+		20000,
+	);
+ok("the before and after of German is ready", await ready());
+ok(
+	"pixels changed",
+	/pixels changed/.test(await id("review-diff-summary").innerText()),
+);
+const reasons = await id("review-diff-why").innerText();
+ok(
+	"it names the translation that changed, and nothing else",
+	/Translations changed/.test(reasons) &&
+		/title\s*"Apfel" → "Birne"/.test(reasons) &&
+		!/Card values changed|design changed/.test(reasons),
+	reasons,
+);
+await p.screenshot({ path: `${shots}/review-lang-diff.png` });
+await p.keyboard.press("l");
+ok(
+	"French, never approved, says it has no approval",
+	await eventually(async () => (await id("review-diff-none").count()) === 1),
+);
+await p.keyboard.press("Shift+L");
+ok("and German is compared again", await ready());
+
+// ------------------------------------------------------------ the Card picker follows the language
+await p.keyboard.press("2");
+const card = p.locator('.picker[aria-label="Card shown in the preview"]');
+await card.waitFor();
+ok(
+	"the Card picker has German's status and names it",
+	/Changed since approval/.test(
+		await card.locator(".qa").getAttribute("title"),
+	) && (await id("card-picker-lang").innerText()) === "de",
+	await card.innerText(),
+);
+ok(
+	"German's pins are not on the source card in Design",
+	(await p.locator(".design-stage button.pin").count()) === 1,
+);
+await p.screenshot({ path: `${shots}/review-lang-picker.png` });
+await p.keyboard.press("5");
+await choose("en");
+await blur();
+await p.keyboard.press("2");
+ok(
+	"back in the source it has the source's",
+	await eventually(
+		async () =>
+			(await id("card-picker-lang").count()) === 0 &&
+			/Needs changes/.test(await card.locator(".qa").getAttribute("title")),
+	),
 );
 
 ok("no page errors", errors.length === 0, errors.join(" | "));

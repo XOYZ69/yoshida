@@ -8,6 +8,7 @@
 
 import { parseQa, withComment, withMark } from "../src/lib/qa.ts";
 import {
+	cardSlot,
 	pictureKey,
 	pictureScale,
 	prunable,
@@ -428,6 +429,34 @@ eq(
 		new Set(["s\u0000c9"]),
 	),
 	["old"],
+);
+const inLang = [
+	{ key: "src", hash: "h1", set: "s", id: "c9", at: now - 40 * day },
+	{ key: "de", hash: "h2", set: "s", id: "c9", lang: "de", at: now - 20 * day },
+];
+eq(
+	"a language's picture does not stand in for the source's",
+	gone(
+		inLang,
+		new Set(),
+		now,
+		undefined,
+		undefined,
+		new Set([cardSlot("s", "c9")]),
+	),
+	["de"],
+);
+eq(
+	"nor the source's for a language's",
+	gone(
+		inLang,
+		new Set(),
+		now,
+		undefined,
+		undefined,
+		new Set([cardSlot("s", "c9", "de")]),
+	),
+	["src"],
 );
 eq("of a card no review has, both go", gone(history, new Set(), now), [
 	"new",

@@ -137,6 +137,8 @@ const enc = (s) => new TextEncoder().encode(s);
 				id: "h1",
 				values: { name: "Ann" },
 				print: "p",
+				lang: "de",
+				texts: { name: "Anna" },
 				width: 2,
 				height: 3,
 				scale: 0.5,
@@ -173,6 +175,11 @@ const enc = (s) => new TextEncoder().encode(s);
 		["abc", [1, 2, 3, 4]],
 	);
 	eq("open: picture fields", data?.pictures[0].values, { name: "Ann" });
+	eq(
+		"open: the language of a picture and its texts",
+		[data?.pictures[0].lang, data?.pictures[0].texts],
+		["de", { name: "Anna" }],
+	);
 	eq(
 		"a plain project file has no editor data",
 		readBrowserData(filesFromZip(projectZip("x", files)).editor),

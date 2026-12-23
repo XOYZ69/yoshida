@@ -203,7 +203,7 @@
 				"e.design.json": "{\n \"format\": 1,\n \"name\": \"E\",\n \"canvas\": {\n  \"width\": 100,\n  \"height\": 40\n },\n \"layers\": [],\n \"params\": {\n  \"title\": {\n   \"type\": \"text\",\n   \"default\": \"\"\n  },\n  \"n\": {\n   \"type\": \"number\",\n   \"default\": 0\n  },\n  \"on\": {\n   \"type\": \"bool\",\n   \"default\": false\n  },\n  \"tint\": {\n   \"type\": \"color\",\n   \"default\": \"#FFFFFF\"\n  },\n  \"stats\": {\n   \"type\": \"list\",\n   \"item\": {\n    \"name\": \"text\",\n    \"value\": \"number\"\n   },\n   \"default\": []\n  }\n }\n}",
 				"c.cards.json": "{\n \"format\": 1,\n \"design\": \"d.design.json\",\n \"cards\": [\n  {\n   \"id\": \"a\",\n   \"title\": \"Apfel\"\n  },\n  {\n   \"id\": \"b\",\n   \"title\": \"Birne\"\n  }\n ]\n}",
 				"lang/en.strings.json": "{\n \"format\": 1,\n \"lang\": \"en\",\n \"designs\": {\n  \"d.design.json\": {\n   \"t.text\": \"HELLO\"\n  }\n },\n \"cards\": {\n  \"c.cards.json\": {\n   \"a\": {\n    \"title\": \"Apple\",\n    \"￿\": \"sorted\",\n    \"𐀀\": \"as\",\n    \"\": \"UTF-16\",\n    \"é\": \"\"\n   }\n  }\n }\n}",
-				"qa.json": "{\n \"format\": 2,\n \"cards\": {\n  \"c.cards.json\": {\n   \"a\": {\n    \"status\": \"approved\",\n    \"hash\": \"02e4309a68953d\"\n   }\n  },\n  \"c.cards.json#en\": {\n   \"a\": {\n    \"status\": \"approved\",\n    \"hash\": \"14b261fcbdfe75\"\n   },\n   \"b\": {\n    \"status\": \"approved\",\n    \"hash\": \"old\"\n   }\n  },\n  \"c.cards.json#fr\": {\n   \"b\": {\n    \"status\": \"needs-changes\",\n    \"hash\": \"x\"\n   }\n  },\n  \"alone\": {\n   \"preview\": {\n    \"status\": \"approved\",\n    \"hash\": \"17eb6874ae1d08\"\n   }\n  }\n }\n}"
+				"qa.json": "{\n \"format\": 2,\n \"cards\": {\n  \"c.cards.json\": {\n   \"a\": {\n    \"status\": \"approved\",\n    \"hash\": \"02e4309a68953d\"\n   }\n  },\n  \"c.cards.json#en\": {\n   \"a\": {\n    \"status\": \"approved\",\n    \"hash\": \"14b261fcbdfe75\"\n   },\n   \"b\": {\n    \"status\": \"approved\",\n    \"hash\": \"old\"\n   }\n  },\n  \"c.cards.json#fr\": {\n   \"a\": {\n    \"status\": \"approved\",\n    \"hash\": \"012811071505ed\",\n    \"comments\": [\n     {\n      \"id\": \"c1\",\n      \"text\": \"done\",\n      \"x\": 10,\n      \"y\": 20,\n      \"resolved\": true\n     }\n    ]\n   },\n   \"b\": {\n    \"status\": \"approved\",\n    \"hash\": \"10a3346dafcca8\",\n    \"comments\": [\n     {\n      \"id\": \"c1\",\n      \"text\": \"open\",\n      \"x\": 10,\n      \"y\": 20\n     }\n    ]\n   }\n  },\n  \"alone\": {\n   \"preview\": {\n    \"status\": \"approved\",\n    \"hash\": \"17eb6874ae1d08\"\n   }\n  }\n }\n}"
 			},
 			"sets": [
 				{
@@ -303,7 +303,7 @@
 							"id": "a",
 							"hash": "012811071505ed",
 							"content": "012811071505ed",
-							"status": "unreviewed"
+							"status": "approved"
 						},
 						{
 							"id": "b",
@@ -331,7 +331,7 @@
 							"id": "a",
 							"hash": "149d95cfaa2efc",
 							"content": "149d95cfaa2efc",
-							"status": "unreviewed"
+							"status": "stale"
 						},
 						{
 							"id": "b",

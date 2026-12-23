@@ -8,6 +8,8 @@ import {
 	designFingerprint,
 	hashText,
 	langPrint,
+	langTexts,
+	parseStrings,
 	needsReview,
 	parseQa,
 	reconcileQa,
@@ -136,6 +138,21 @@ ok("other look, same text hash: stale (an image changed)", statusOf(le, "h1", "l
 ok("without a current look the text hash decides", statusOf(le, "h2") === "stale" && statusOf(le, "h1") === "approved");
 ok("an approval without a look ignores the current one", statusOf(withMark(parseQa(undefined), "k", "1", "approved", "h1").cards.k["1"], "h2", "look1") === "stale");
 ok("removing the mark drops the look", !parseQa(writeQa(withMark(looked, "k", "1", null, "h1"))).cards.k?.["1"]);
+
+const texts = { cards: { [K]: { 1: { title: "Hallo" }, 2: { title: "Du" } } }, designs: { "designs/a.design.json": { "t.text": "Karte" }, "designs/other.design.json": { "t.text": "Nein" } } };
+ok(
+	"the texts of a card in a language: its own and its design's",
+	stableJson(langTexts(inputs, texts, K, "1")) === stableJson({ title: "Hallo", "designs/a.design.json t.text": "Karte" }),
+	JSON.stringify(langTexts(inputs, texts, K, "1")),
+);
+ok("a strings file that is missing or broken has none", parseStrings(undefined) === null && parseStrings(bytes("{")) === null && stableJson(langTexts(inputs, null, K, "1")) === "{}");
+const LK = qaKey(K, "de", "en");
+const pinned = withComment(withMark(parseQa(undefined), K, "1", "approved", h), LK, "1", "hde", { text: "zu lang", x: 30, y: 40 }).doc;
+const reread = parseQa(writeQa(pinned));
+ok(
+	"a pin of a target language is written under its key and leaves the source alone",
+	LK === `${K}#de` && reread.cards[LK]["1"].comments[0].x === 30 && statusOf(reread.cards[LK]["1"], "hde") === "needs-changes" && statusOf(reread.cards[K]["1"], h) === "approved",
+);
 
 const t = tally(["approved", "stale", "stale", "unreviewed"]);
 ok("tally counts", t.approved === 1 && t.stale === 2 && t.unreviewed === 1 && t["needs-changes"] === 0);
