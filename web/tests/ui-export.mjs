@@ -912,7 +912,7 @@ ok(
 		rows.length === 3 &&
 		rows[0] === "Design Size Scale dpi" &&
 		rows.some((r) => /^.+ and 3 more 1500 × 2100 px 2x 600$/.test(r)) &&
-		rows.includes("New design 750 × 1050 px 1x no dpi"),
+		rows.includes("new-design 750 × 1050 px 1x no dpi"),
 	`${byDpiState} ${JSON.stringify(rows)}`,
 );
 await sameScale.check();
@@ -923,7 +923,7 @@ ok(
 		rows.length === 3 &&
 		rows[0] === "Design Size dpi" &&
 		rows.some((r) => /^.+ and 3 more 1500 × 2100 px 600$/.test(r)) &&
-		rows.includes("New design 1500 × 2100 px no dpi"),
+		rows.includes("new-design 1500 × 2100 px no dpi"),
 	JSON.stringify(rows),
 );
 await scaleSlider.fill("3");

@@ -6,6 +6,7 @@ import BackupPanel from "../backup/BackupPanel.svelte";
 import type { Backups } from "../backup/state.svelte";
 import { MANIFEST, textOf } from "../project";
 import { statusOf } from "../qa";
+import { setLabelByName } from "../settings/state.svelte";
 import type { Project } from "../state/project.svelte";
 import type { Review } from "../state/review.svelte";
 import type { ProjectMeta } from "../store";
@@ -144,7 +145,7 @@ const n = (k: number) => k.toLocaleString("en");
       <input class="filter" type="search" placeholder="Filter designs and sets" aria-label="Filter designs and sets" value={ui.filter} oninput={(e) => (ui.filter = e.currentTarget.value)} data-testid="project-filter" />
       <label class="tog"><input type="checkbox" checked={ui.todoOnly} onchange={(e) => (ui.todoOnly = e.currentTarget.checked)} data-testid="project-todo-only" /> To do only</label>
       {#if ui.running?.kind === 'check'}
-        <span class="prog" data-testid="project-check-progress">Checking {ui.running.label} ({ui.running.done + 1} of {ui.running.total})</span>
+        <span class="prog" data-testid="project-check-progress">Checking {setLabelByName(ui.running.label, project.sets)} ({ui.running.done + 1} of {ui.running.total})</span>
         <button onclick={ui.stop}>Stop</button>
       {:else}
         <button disabled={!!ui.running || !checkable.length} onclick={() => ui.check(checkable)} title="Evaluate every card of every set in the background, one set at a time (text that does not fit, missing images, values out of range)" data-testid="project-check-all">Check all cards</button>

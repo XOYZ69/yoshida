@@ -14,12 +14,14 @@ import { download, MANIFEST, textOf } from "../project";
 import type { Go } from "../projectstage/go";
 import { readManifest } from "../projectstage/manifest";
 import { statusLabel } from "../qa";
+import { setLabelByName } from "../settings/state.svelte";
 import { Panel, sidePanels, winH } from "../state/layout.svelte";
 import type { Project } from "../state/project.svelte";
 import type { Review } from "../state/review.svelte";
 import { overlay } from "../ui/overlay.svelte";
 import PanelSplit from "../ui/PanelSplit.svelte";
 import QaBadge from "../ui/QaBadge.svelte";
+import SetList from "../ui/SetList.svelte";
 import Languages from "./Languages.svelte";
 import {
 	filterRows,
@@ -421,13 +423,7 @@ const detailsH = new Panel("translate.details", {
       <aside class="left">
         <h3>Languages</h3>
         <Languages files={project.files} {text} {write} {lang} {progress} onpick={(c) => (project.lang = c)} />
-        <h3>Sets</h3>
-        <ul class="list">
-          <li><button class:on={!ui.set} onclick={() => (ui.set = '')}><span class="lbl">All sets</span></button></li>
-          {#each setNames as s (s)}
-            <li><button class:on={ui.set === s} onclick={() => (ui.set = s)} data-testid="translate-set"><span class="lbl mono">{s}</span></button></li>
-          {/each}
-        </ul>
+        <SetList sets={project.sets} shown={project.sets.filter((s) => setNames.includes(s.name))} project={project.id ?? project.name} selected={ui.set} rowTestid="translate-set" onpick={(name) => (ui.set = name)} all={{ testid: 'translate-set-all' }} />
         <h3>Show</h3>
         <ul class="list">
           {#each FILTERS as f (f.id)}
@@ -494,7 +490,7 @@ const detailsH = new Panel("translate.details", {
             {@const e = r.entry}
             <h3>{e.kind === 'card' ? e.key : e.key.replace(/\.text$/, '')} · {lang}</h3>
             <dl>
-              <dt>where</dt><dd class="mono" title={e.at.file}>{e.kind === 'card' ? `${e.set} › ${e.card}` : `${e.file}`}</dd>
+              <dt>where</dt><dd class="mono" title={e.at.file}>{e.kind === 'card' ? `${setLabelByName(e.set, project.sets)} › ${e.card}` : `${e.file}`}</dd>
               <dt>{langs.source}</dt><dd class="srcbox">{e.source}</dd>
               <dt>{lang}</dt>
               <dd>
@@ -657,7 +653,7 @@ const detailsH = new Panel("translate.details", {
     gap: 6px;
     width: 100%;
     height: 24px;
-    padding: 0 10px;
+    padding: 0 14px 0 10px;
     border: 0;
     border-radius: 0;
     background: none;

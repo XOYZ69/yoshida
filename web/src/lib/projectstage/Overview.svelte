@@ -6,6 +6,7 @@
 
 import type { Diagnostic } from "../engine";
 import type { QaStatus } from "../qa";
+import { setLabelByName } from "../settings/state.svelte";
 import { Panel, winW } from "../state/layout.svelte";
 import type { Project } from "../state/project.svelte";
 import FoldAll from "../ui/FoldAll.svelte";
@@ -38,6 +39,7 @@ let {
 	go: (to: Go) => void;
 } = $props();
 
+const label = (set: string) => setLabelByName(set, project.sets);
 const missingOf = (s: SetTodo) => s.missing.length;
 const emptyOf = (s: SetTodo) => s.empty.reduce((a, e) => a + e.cards, 0);
 const leftIn = (s: SetTodo) => !setDone(s) || s.counts.warnings > 0;
@@ -58,7 +60,7 @@ const rows = $derived.by((): Row[] => {
 		const own = matches(q, d.name, d.design);
 		let sets = own
 			? d.sets
-			: d.sets.filter((s) => matches(q, s.set, s.cardsFile));
+			: d.sets.filter((s) => matches(q, s.set, label(s.set), s.cardsFile));
 		if (ui.todoOnly) sets = sets.filter(leftIn);
 		if (!sets.length && !(own && (!ui.todoOnly || designLeft(d)))) continue;
 		if (ui.todoOnly && !designLeft(d)) continue;
@@ -274,7 +276,7 @@ const detailW = new Panel("project.detail", {
         <div class="tr set" class:on={isOn(r)} class:done={setDone(s)} role="row" data-row={i} data-set={s.set} data-testid="project-row-set" title={todoLine({ ...s, missingCount: miss, emptyCount: empty })} onclick={() => select(r)} ondblclick={() => go({ stage: 'design', set: s.set })}>
           <span class="c-name">
             <span class="dot" class:ok={setDone(s)} aria-hidden="true"></span>
-            <span class="nm mono">{s.set}</span>
+            <span class="nm" title={s.set}>{label(s.set)}</span>
             {#if !s.ok}<span class="badge err">not drawn</span>{/if}
           </span>
           <span class="c-n">{s.cards}</span>
@@ -327,7 +329,7 @@ const detailW = new Panel("project.detail", {
         <h3>Sets <span class="n">{d.sets.length}</span></h3>
         <ul class="plist">
           {#each d.sets as s}
-            <li><button class="pl" onclick={() => (ui.selected = { kind: 'set', set: s.set })}><span class="dot" class:ok={setDone(s)}></span><span class="msg mono">{s.set}</span><span class="where">{s.cards} cards</span></button></li>
+            <li><button class="pl" onclick={() => (ui.selected = { kind: 'set', set: s.set })}><span class="dot" class:ok={setDone(s)}></span><span class="msg" title={s.set}>{label(s.set)}</span><span class="where">{s.cards} cards</span></button></li>
           {/each}
         </ul>
       </section>
@@ -348,7 +350,7 @@ const detailW = new Panel("project.detail", {
       {@const s = selSet.s}
       {@const d = selSet.d}
       <header>
-        <h2 class="mono">{s.set}</h2>
+        <h2 title={s.set}>{label(s.set)}</h2>
         <p class="sub">{d.name} · {s.cards} card{s.cards === 1 ? '' : 's'}{s.cardsFile ? '' : ' · no card file'}</p>
         <p class="line">{todoLine({ ...s, missingCount: missingOf(s), emptyCount: emptyOf(s) })}</p>
         <div class="acts">

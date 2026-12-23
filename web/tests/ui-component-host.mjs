@@ -102,7 +102,7 @@ await rendered();
 ok("the host panel shows", await host.isVisible());
 ok(
 	"it is shown in the first design that includes it",
-	/Project/.test(
+	/projects/.test(
 		await host.locator('button[aria-label="Host design"]').innerText(),
 	),
 	await host.locator('button[aria-label="Host design"]').innerText(),
@@ -114,7 +114,7 @@ ok(
 );
 ok(
 	"the host's card is drawn",
-	/^In Project: 500 × 700 px/.test(await status()),
+	/^In projects: 500 × 700 px/.test(await status()),
 	await status(),
 );
 ok(
@@ -177,7 +177,7 @@ ok(
 );
 ok(
 	"still drawn in the host",
-	/^In Project/.test(await status()),
+	/^In projects/.test(await status()),
 	await status(),
 );
 await p.keyboard.press("Escape");
@@ -207,7 +207,7 @@ await settle();
 await rendered();
 ok(
 	"the picker switches the host",
-	/^In Corporation/.test(await status()) &&
+	/^In corporations/.test(await status()) &&
 		/\?host=corporations$/.test(await hash()),
 	`${await status()} ${await hash()}`,
 );
@@ -238,7 +238,7 @@ await settle();
 await rendered();
 ok(
 	"Edit component opens it in the design it came from",
-	/^In Corporation/.test(await status()),
+	/^In corporations/.test(await status()),
 	await status(),
 );
 
@@ -307,7 +307,7 @@ await settle();
 await rendered();
 ok(
 	"a typed address opens it in that host",
-	/^In Project/.test(await status()),
+	/^In projects/.test(await status()),
 	await status(),
 );
 
@@ -322,7 +322,7 @@ await settle();
 await rendered();
 ok(
 	"Ctrl+K opens it in the design being edited",
-	(await host.isVisible()) && /^In Corporation/.test(await status()),
+	(await host.isVisible()) && /^In corporations/.test(await status()),
 	await status(),
 );
 

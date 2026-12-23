@@ -12,6 +12,7 @@ import { onDestroy, tick, untrack } from "svelte";
 import type { Param, SetInfo } from "../engine";
 import { cardIdRe } from "../project";
 import { needsReview, type QaStatus, statusLabel } from "../qa";
+import { setLabel } from "../settings/state.svelte";
 import { Panel, sidePanels, winH } from "../state/layout.svelte";
 import type { Project } from "../state/project.svelte";
 import type { Review } from "../state/review.svelte";
@@ -20,6 +21,7 @@ import { confirmAction, overlay } from "../ui/overlay.svelte";
 import PanelSplit from "../ui/PanelSplit.svelte";
 import QaControl from "../ui/QaControl.svelte";
 import Select from "../ui/Select.svelte";
+import SetList from "../ui/SetList.svelte";
 import {
 	addCards,
 	applyEdits,
@@ -734,7 +736,7 @@ function undone(paths: string[] | undefined, what: string) {
 	);
 	if (other) {
 		goToCard(other.name, null);
-		say(`${what} a change to the cards of ${other.name}.`);
+		say(`${what} a change to the cards of ${setLabel(other, project.sets)}.`);
 	} else say(`${what} a change to ${paths.join(", ")}.`);
 }
 
@@ -756,16 +758,6 @@ const qaOptions = [
 	{ value: "stale", label: "Changed since approval" },
 	{ value: "approved", label: "Approved" },
 ];
-
-const groups = $derived.by(() => {
-	const out: { group: string; sets: SetInfo[] }[] = [];
-	for (const s of project.sets) {
-		const g = out.find((x) => x.group === s.group);
-		if (g) g.sets.push(s);
-		else out.push({ group: s.group, sets: [s] });
-	}
-	return out;
-});
 
 // ---------------------------------------------------------------- panels
 
@@ -795,20 +787,11 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
 
 <section class="data" class:nopreview={!ui.preview || importing} data-testid="stage-data" aria-label="Data" style:--rail={panels.left.css()} style:--side={panels.right.css()}>
   <nav class="rail" aria-label="Sets">
-    <h3>Sets</h3>
-    <ul data-testid="data-sets">
-      {#each groups as g (g.group)}
-        {#if groups.length > 1}<li class="group">{g.group}</li>{/if}
-        {#each g.sets as s (s.name)}
-          <li>
-            <button class="set" class:on={s.name === set?.name} aria-current={s.name === set?.name ? 'true' : undefined} title={`${s.name}: ${s.cards_file ?? "no card file (the design's defaults)"}`} onclick={() => goToCard(s.name, null)}>
-              <span class="nm">{s.name}</span>
-              {#if !s.cards_file}<span class="tag">defaults</span>{:else}<span class="n">{s.cards.length}</span>{/if}
-            </button>
-          </li>
-        {/each}
-      {/each}
-    </ul>
+    <SetList sets={project.sets} project={project.id ?? project.name} selected={set?.name ?? ''} current testid="data-sets" onpick={(name) => goToCard(name, null)}>
+      {#snippet meta(s)}
+        <span class="n">{s.cards_file ? s.cards.length : 'defaults'}</span>
+      {/snippet}
+    </SetList>
   </nav>
   <PanelSplit panel={panels.left} label="Sets list width" />
 
@@ -819,7 +802,7 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
       </div>
     {:else if !path}
       <div class="empty">
-        <p><b>{set.name}</b> has no card data file: it renders once with the design's defaults.</p>
+        <p><b>{setLabel(set, project.sets)}</b> has no card data file: it renders once with the design's defaults.</p>
         {#if createCards}
           <button class="primary" onclick={createCards}><Icon name="plus" /> Create card file</button>
           <p class="muted">Creates {createPath ?? 'a card file'} with one card holding the defaults.</p>
@@ -947,7 +930,7 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
     <aside class="side" aria-label="Current card">
       <div class="shead">
         <span class="mono">{project.currentCard?.id ?? '–'}</span>
-        <span class="muted">{set?.design_name ?? ''}</span>
+        <span class="muted">{set ? setLabel(set, project.sets) : ''}</span>
       </div>
       <DataPreview {image} {stale} label={project.currentCard?.id ?? 'the card'} />
       {#if project.currentCard && set && path}
@@ -1006,63 +989,6 @@ const cardCountText = (n: number) => `${n} card${n === 1 ? "" : "s"}`;
     min-height: 0;
     overflow: auto;
     background: var(--bg-bar);
-  }
-  h3 {
-    margin: 0;
-    padding: 8px 10px 4px;
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--muted);
-  }
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 0 0 8px;
-  }
-  .group {
-    padding: 6px 10px 2px;
-    font-size: 11px;
-    color: var(--muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .set {
-    all: unset;
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    height: 24px;
-    padding: 0 10px;
-    cursor: pointer;
-    font-size: 12.5px;
-  }
-  .set:hover {
-    background: var(--hover);
-  }
-  .set.on {
-    background: var(--sel);
-    font-weight: 600;
-  }
-  .nm {
-    flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .n {
-    color: var(--muted);
-    font-size: 11px;
-    font-variant-numeric: tabular-nums;
-    font-weight: 400;
-  }
-  .tag {
-    font-size: 10px;
-    color: var(--muted);
-    font-weight: 400;
   }
   .main {
     min-width: 0;

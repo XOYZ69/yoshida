@@ -116,6 +116,7 @@ export type JumpSource = {
 		name: string;
 		design: string;
 		design_name: string;
+		title?: string | null;
 		cards: readonly { id: string; values?: Record<string, unknown> }[];
 	}[];
 	components: readonly { path: string; name: string }[];
@@ -123,6 +124,8 @@ export type JumpSource = {
 	layers: readonly { id: string; type?: string }[];
 	files: readonly string[];
 	commands: readonly { id: string; label: string; detail?: string; keywords?: string }[];
+	/** What the editor's lists call a set; its name without. */
+	setLabel?: (set: JumpSource["sets"][number]) => string;
 };
 
 // A card's own name, when it has one, is shown and matched beside its id.
@@ -151,8 +154,9 @@ export function jumpItems(src: JumpSource): JumpItem[] {
 		out.push({
 			kind: "set",
 			id: s.name,
-			label: s.name,
-			detail: `${s.cards.length} card${s.cards.length === 1 ? "" : "s"} · ${s.design_name}`,
+			label: src.setLabel?.(s) ?? s.name,
+			// The name stays findable when the label is something else.
+			detail: `${s.cards.length} card${s.cards.length === 1 ? "" : "s"} · ${s.design_name}${(src.setLabel?.(s) ?? s.name) === s.name ? "" : ` · ${s.name}`}`,
 		});
 	for (const c of src.components)
 		out.push({ kind: "component", id: c.path, label: c.name, detail: c.path });
@@ -166,7 +170,7 @@ export function jumpItems(src: JumpSource): JumpItem[] {
 				kind: "card",
 				id: c.id,
 				label: c.id,
-				detail: name ? `${name} · ${s.name}` : s.name,
+				detail: [name, src.setLabel?.(s) ?? s.name].filter(Boolean).join(" · "),
 				set: s.name,
 			});
 		}

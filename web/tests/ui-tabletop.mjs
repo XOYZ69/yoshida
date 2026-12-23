@@ -361,11 +361,11 @@ await p.locator(`${dialog} input[aria-label^="Sheet columns"]`).fill("3");
 await p.locator(`${dialog} input[aria-label="Sheet rows"]`).fill("2");
 await p.locator(`${dialog} input[aria-label="Sheet rows"]`).press("Tab");
 await pickIn(dialog, "Last cell", "The back");
-await pickIn(dialog, "Sheet back", "Card back");
+await pickIn(dialog, "Sheet back", "back");
 const sheetSum = () => p.locator(`${dialog} .sheet-sum`).innerText();
 ok(
 	"the back is picked: another design",
-	/^5 cards a sheet, the back \(Card back\) in the last cell/.test(await sheetSum()),
+	/^5 cards a sheet, the back \(back\) in the last cell/.test(await sheetSum()),
 	await sheetSum(),
 );
 ok("one card is one sheet file", /1 file: poker-numbers\.png/.test(await p.locator(dialog).innerText()));

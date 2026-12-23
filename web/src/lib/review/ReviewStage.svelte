@@ -16,12 +16,14 @@ import { textOf } from "../project";
 import type { Go } from "../projectstage/go";
 import type { ProjectStageUi } from "../projectstage/state.svelte";
 import { needsReview, QA_FILE } from "../qa";
+import { setLabelByName } from "../settings/state.svelte";
 import { Panel, sidePanels, winH } from "../state/layout.svelte";
 import type { Project } from "../state/project.svelte";
 import type { Review } from "../state/review.svelte";
 import { overlay } from "../ui/overlay.svelte";
 import PanelSplit from "../ui/PanelSplit.svelte";
 import QaControl from "../ui/QaControl.svelte";
+import SetList from "../ui/SetList.svelte";
 import { cardSlot } from "./approved";
 import CardDiff from "./CardDiff.svelte";
 import {
@@ -163,13 +165,17 @@ const SIZES: { id: Size; label: string }[] = [
 
 const n = (k: number) => k.toLocaleString("en");
 const many = $derived(project.sets.length > 12);
+const labelOf = (name: string) => setLabelByName(name, project.sets);
 const setRows = $derived(
-	project.sets.filter(
-		(s) =>
-			!setFilter ||
-			s.name.toLowerCase().includes(setFilter.toLowerCase()) ||
-			s.design_name.toLowerCase().includes(setFilter.toLowerCase()),
-	),
+	project.sets.filter((s) => {
+		const q = setFilter.toLowerCase();
+		return (
+			!q ||
+			[s.name, s.title ?? "", s.design_name, labelOf(s.name)].some((t) =>
+				t.toLowerCase().includes(q),
+			)
+		);
+	}),
 );
 
 function setStatus(s: StatusFilter) {
@@ -436,7 +442,7 @@ const reviewH = new Panel("review.marks", {
       {/each}
     </div>
     <span class="sum" data-testid="review-summary">
-      {ui.set || 'All sets'} · {n(shown.length)} of {n(items.length)} card{items.length === 1 ? '' : 's'}
+      {ui.set ? labelOf(ui.set) : 'All sets'} · {n(shown.length)} of {n(items.length)} card{items.length === 1 ? '' : 's'}
       {#if ui.thumbs.rendering}<span class="muted"> · drawing</span>{/if}
       {#if ui.keeping}<span class="muted"> · keeping {ui.keeping} approved picture{ui.keeping === 1 ? '' : 's'}</span>{/if}
     </span>
@@ -475,36 +481,34 @@ const reviewH = new Panel("review.marks", {
       </ul>
       <p class="note">
         {#if checks.running?.kind === 'check'}
-          <span data-testid="review-check-progress">Checking {checks.running.label} ({checks.running.done + 1} of {checks.running.total})</span>
+          <span data-testid="review-check-progress">Checking {labelOf(checks.running.label)} ({checks.running.done + 1} of {checks.running.total})</span>
           <button class="link" onclick={checks.stop}>Stop</button>
         {:else}
           {checkedNow ? `${checkedNow} of ${checkable.length} sets checked` : 'Problems from the project check and the thumbnails drawn.'}
           <button class="link" disabled={!!checks.running || !checkable.length} onclick={() => checks.check(checkable)} title="Evaluate every card of {ui.set ? 'this set' : 'every set'} in the background (text that does not fit, missing images)" data-testid="review-check">Check cards</button>
         {/if}
       </p>
-      <h3>Sets <span class="muted">{project.sets.length}</span></h3>
-      {#if many}
-        <input class="sfilter" type="search" placeholder="Filter sets" aria-label="Filter sets" bind:value={setFilter} data-testid="review-set-filter" />
-      {/if}
-      <ul class="list sets" aria-label="Sets">
-        <li>
-          <button class:on={!ui.set} aria-pressed={!ui.set} onclick={() => setSet('')} data-testid="review-set-all"><span class="lbl">All sets</span><span class="num">{n([...tallies.sets.values()].reduce((a, b) => a + b, 0))}</span></button>
-        </li>
-        {#each setRows as s (s.name)}
-          <li>
-            <button class:on={ui.set === s.name} aria-pressed={ui.set === s.name} onclick={() => setSet(s.name)} title="{s.name} · {s.design_name}" data-testid="review-set" data-set={s.name}><span class="lbl mono">{s.name}</span><span class="num">{n(tallies.sets.get(s.name) ?? 0)}</span></button>
-          </li>
-        {/each}
-      </ul>
+      <div class="setbox">
+        <SetList sets={project.sets} shown={setRows} project={project.id ?? project.name} selected={ui.set} filtering={!!setFilter} rowTestid="review-set" onpick={setSet} all={{ count: n([...tallies.sets.values()].reduce((a, b) => a + b, 0)), testid: 'review-set-all' }}>
+          {#snippet filter()}
+            {#if many}
+              <input class="sfilter" type="search" placeholder="Filter sets" aria-label="Filter sets" bind:value={setFilter} data-testid="review-set-filter" />
+            {/if}
+          {/snippet}
+          {#snippet meta(s)}
+            <span class="n">{n(tallies.sets.get(s.name) ?? 0)}</span>
+          {/snippet}
+        </SetList>
+      </div>
       <div class="export" data-testid="review-export">
         <h3>Export</h3>
         {#if currentSet}
-          <p class="note" data-testid="review-export-note">{currentSet.name}: {setApproved} of {setTally.length} approved{setApproved < setTally.length ? '; the export holds every card' : ''}.</p>
+          <p class="note" data-testid="review-export-note">{labelOf(currentSet.name)}: {setApproved} of {setTally.length} approved{setApproved < setTally.length ? '; the export holds every card' : ''}.</p>
         {/if}
         <div class="btns">
           <button onclick={exporter.exportPng} disabled={exportBusy || !currentSet?.ok || !project.currentCard} title="The current card as a PNG image">PNG</button>
-          <button onclick={exporter.exportZip} disabled={exportBusy || !currentSet?.ok} title="Every card of {currentSet?.name ?? 'this set'} as PNG images in one ZIP{exporter.onServer ? ', rendered on the server' : ''}" data-testid="review-export-zip">ZIP</button>
-          <button onclick={exporter.exportPdf} disabled={exportBusy || !currentSet?.ok} title="Every card of {currentSet?.name ?? 'this set'} in one PDF{exporter.onServer ? ', rendered on the server' : ''}">PDF</button>
+          <button onclick={exporter.exportZip} disabled={exportBusy || !currentSet?.ok} title="Every card of {currentSet ? labelOf(currentSet.name) : 'this set'} as PNG images in one ZIP{exporter.onServer ? ', rendered on the server' : ''}" data-testid="review-export-zip">ZIP</button>
+          <button onclick={exporter.exportPdf} disabled={exportBusy || !currentSet?.ok} title="Every card of {currentSet ? labelOf(currentSet.name) : 'this set'} in one PDF{exporter.onServer ? ', rendered on the server' : ''}">PDF</button>
           <button class="primary" onclick={exporter.openExport} disabled={exportBusy || !project.sets.length} aria-haspopup="dialog" title="Formats, resolution, sheets, crop marks, or every set at once" data-testid="review-export-more">Export…</button>
         </div>
       </div>
@@ -513,7 +517,7 @@ const reviewH = new Panel("review.marks", {
 
     <div class="centre">
       {#if ui.view === 'grid'}
-        <ThumbGrid bind:this={grid} {ui} items={shown} {groups} heads={!ui.set} current={shownAt} card={cardOf} {problems} empty={items.length ? 'No card matches these filters.' : 'This project has no cards to review.'} onpick={pick} onopen={(it) => { pick(it); setView('large'); }} />
+        <ThumbGrid bind:this={grid} {labelOf} {ui} items={shown} {groups} heads={!ui.set} current={shownAt} card={cardOf} {problems} empty={items.length ? 'No card matches these filters.' : 'This project has no cards to review.'} onpick={pick} onopen={(it) => { pick(it); setView('large'); }} />
       {:else if ui.view === 'large'}
         <div class="large" data-testid="review-large">
           <DataPreview {image} {stale} label={project.currentCard?.id ?? 'the card'} />
@@ -527,7 +531,7 @@ const reviewH = new Panel("review.marks", {
     <aside class="right" aria-label="Current card">
       <div class="rhead">
         <span class="mono cid" data-testid="review-current">{project.currentCard?.id ?? '–'}</span>
-        <span class="muted cset">{currentSet?.name ?? ''}</span>
+        <span class="muted cset">{currentSet ? labelOf(currentSet.name) : ''}</span>
         <span class="spacer"></span>
         <button class="nav" onclick={() => step(-1)} aria-label="Previous card (K)" title="Previous card the filters keep (K)">‹</button>
         <button class="nav" onclick={() => step(1)} aria-label="Next card (J)" title="Next card the filters keep (J)">›</button>
@@ -544,7 +548,7 @@ const reviewH = new Panel("review.marks", {
             </p>
           {/if}
           {#if twins > 1}
-            <p class="why" data-testid="review-shared">{twins} cards of {current.set} have the id {current.id}, so they share one review. Give each its own id in Data.</p>
+            <p class="why" data-testid="review-shared">{twins} cards of {labelOf(current.set)} have the id {current.id}, so they share one review. Give each its own id in Data.</p>
           {/if}
           {#if current.status === 'approved' && ui.view !== 'diff'}
             <p class="muted small"><button class="link" onclick={() => setView('diff')}>Compare with the approved picture (D)</button></p>
@@ -685,9 +689,6 @@ const reviewH = new Panel("review.marks", {
     color: var(--muted);
     flex: none;
   }
-  h3 .muted {
-    font-weight: 400;
-  }
   .list {
     list-style: none;
     margin: 0;
@@ -700,7 +701,7 @@ const reviewH = new Panel("review.marks", {
     gap: 6px;
     width: 100%;
     height: 24px;
-    padding: 0 10px;
+    padding: 0 14px 0 10px;
     border: 0;
     border-radius: 0;
     background: none;
@@ -748,7 +749,7 @@ const reviewH = new Panel("review.marks", {
     background: var(--err);
     box-shadow: none;
   }
-  .sets {
+  .setbox {
     flex: 1 1 auto;
     min-height: 60px;
     overflow: auto;

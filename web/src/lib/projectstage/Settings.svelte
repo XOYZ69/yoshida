@@ -5,11 +5,13 @@
 // through the editor's write path; keys the editor does not know stay as written, and a file that is
 // not a JSON object is shown, not rewritten. The settings window shows them
 // `stacked`, in foldable categories.
+
 import type { Diagnostic, Param, SetInfo } from "../engine";
 import { fileType } from "../filetypes";
 import { MANIFEST, textOf, UTC_OFFSET_LIMIT } from "../project";
+import { setTooltip } from "../sets";
 import Category from "../settings/Category.svelte";
-import { openSettings } from "../settings/state.svelte";
+import { openSettings, setLabelByName } from "../settings/state.svelte";
 import { Panel, winW } from "../state/layout.svelte";
 import type { Project } from "../state/project.svelte";
 import FoldAll from "../ui/FoldAll.svelte";
@@ -401,13 +403,13 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
 {#snippet setList()}
   <div class="sets" data-testid="settings-sets">
     <div class="sr sh">
-      <span></span><span>Name</span><span>Design</span><span>Cards</span><span>Group</span><span></span>
+      <span></span><span>Name</span><span>Title</span><span>Design</span><span>Cards</span><span>Group</span><span></span>
     </div>
     {#each rawSets as entry, i (rowKeys[i])}
       {#if !isObj(entry)}
         <div class="sr">
           <span class="ix">{i + 1}</span>
-          <span class="bad span3">Not a set: <code>{JSON.stringify(entry)}</code></span>
+          <span class="bad span4">Not a set: <code>{JSON.stringify(entry)}</code></span>
           <span></span>
           <span class="tools"><button class="ic" title="Remove" disabled={locked} onclick={() => removeSet(i)}><Icon name="trash" /></button></span>
         </div>
@@ -419,6 +421,7 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
           <span class="cell">
             <input class="mono" class:bad={dupNames.has(setNames[i])} value={str(entry.name)} placeholder={`set${i + 1}`} disabled={locked} title={dupNames.has(setNames[i]) ? 'Another set has this name' : ''} onchange={(e) => renameSet(i, e.currentTarget.value.trim())} data-testid="settings-set-name" />
           </span>
+          <span class="cell"><input value={str(entry.title)} placeholder={str(entry.name) || `set${i + 1}`} disabled={locked} title="A name for people, shown in set lists. The name stays the identifier." aria-label="Title of set {i + 1}" onchange={(e) => setText(['sets', i, 'title'], e.currentTarget.value.trim())} data-testid="settings-set-title" /></span>
           <span class="cell"><Select compact mono label="Design of set {i + 1}" value={str(entry.design)} disabled={locked} options={fileOptions(designFiles, str(entry.design))} onchange={(v) => setValue(['sets', i, 'design'], v)} /></span>
           <span class="cell"><Select compact mono label="Cards of set {i + 1}" value={str(entry.cards)} disabled={locked} options={fileOptions(cardFiles, str(entry.cards), '(none: one card with the defaults)')} onchange={(v) => setValue(['sets', i, 'cards'], v || undefined)} /></span>
           <span class="cell"><input value={str(entry.group)} placeholder={info?.design_name ?? ''} disabled={locked} onchange={(e) => setText(['sets', i, 'group'], e.currentTarget.value)} data-testid="settings-set-group" /></span>
@@ -481,7 +484,7 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
               <div class="row">
                 <label class="f">
                   <span class="l">Set</span>
-                  <Select compact mono label="Back set" value={back.set} disabled={locked} options={[{ value: '', label: '(none)', muted: true }, ...allSetNames.map((n) => ({ value: n }))]} onchange={(v) => setBack(i, v, back.card)} />
+                  <Select compact mono label="Back set" value={back.set} disabled={locked} options={[{ value: '', label: '(none)', muted: true }, ...allSetNames.map((n) => ({ value: n, label: setLabelByName(n, project.sets) }))]} onchange={(v) => setBack(i, v, back.card)} />
                 </label>
                 <label class="f">
                   <span class="l">Card id</span>
@@ -529,7 +532,8 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
       {#each found as s (s.name)}
         <div class="sr found" data-testid="settings-found">
           <span></span>
-          <span class="mono cellt">{s.name}</span>
+          <span class="mono cellt" title={setTooltip(s)}>{s.name}</span>
+          <span></span>
           <span class="mono cellt muted">{s.design}</span>
           <span class="mono cellt muted">{s.cards_file ?? '–'}</span>
           <span></span>
@@ -634,7 +638,7 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
     margin: -8px 0 -10px;
   }
   .stacked .sr {
-    min-width: 560px;
+    min-width: 650px;
   }
   h3 {
     margin: 0;
@@ -740,8 +744,8 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
   .bad {
     border-color: var(--err) !important;
   }
-  .span3 {
-    grid-column: span 3;
+  .span4 {
+    grid-column: span 4;
   }
   code {
     font-size: 11px;
@@ -818,7 +822,7 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
   }
   .sr {
     display: grid;
-    grid-template-columns: 24px minmax(100px, 1fr) minmax(140px, 1.6fr) minmax(140px, 1.6fr) minmax(80px, 0.8fr) 78px;
+    grid-template-columns: 24px minmax(80px, 1fr) minmax(90px, 1.2fr) minmax(120px, 1.5fr) minmax(120px, 1.5fr) minmax(70px, 0.8fr) 78px;
     align-items: center;
     gap: 4px;
     min-height: 28px;

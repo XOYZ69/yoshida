@@ -5,6 +5,7 @@
 // render worker.
 
 import { textOf } from "../project";
+import { setLabelByName } from "../settings/state.svelte";
 import { Panel, winW } from "../state/layout.svelte";
 import type { Project } from "../state/project.svelte";
 import Icon from "../ui/Icon.svelte";
@@ -125,7 +126,7 @@ const sideW = new Panel("project.stats", {
         <span class="hint">Render cost: a few cards of each design's biggest set, drawn twice at full size in the render worker; the second run counts.</span>
         <span class="spacer"></span>
         {#if ui.running?.kind === 'measure'}
-          <span class="prog" data-testid="project-measure-progress">Measuring {ui.running.label} ({ui.running.done + 1} of {ui.running.total})</span>
+          <span class="prog" data-testid="project-measure-progress">Measuring {setLabelByName(ui.running.label, project.sets)} ({ui.running.done + 1} of {ui.running.total})</span>
           <button onclick={ui.stop}>Stop</button>
         {:else}
           <button class="primary" disabled={!!ui.running || !designs.length} onclick={() => ui.measure(plan())} data-testid="project-measure-all">Measure all</button>

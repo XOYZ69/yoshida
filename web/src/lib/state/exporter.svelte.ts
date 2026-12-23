@@ -1,5 +1,6 @@
 // Exporting: the quick PNG, ZIP and PDF buttons, rendering on the server,
 // checking every card and the export dialog.
+import { setLabel } from "../settings/state.svelte";
 import { unzipSync, zipSync } from "fflate";
 import type { Obj } from "../design";
 import { getPath, literalNumber } from "../design";
@@ -155,7 +156,7 @@ export function createExporter(host: ExportHost) {
 		try {
 			run.step(0, `0 / ${n}`);
 			run.log(
-				`Rendering ${n} card(s) of '${set.design_name}' in ${hostWord()}`,
+				`Rendering ${n} card(s) of '${setLabel(set, project.sets)}' in ${hostWord()}`,
 			);
 			const zip: Record<string, Uint8Array> = {};
 			const diagnostics: Diagnostic[] = [];
@@ -302,7 +303,7 @@ export function createExporter(host: ExportHost) {
 		const doneTitle = `Checked ${n} card${n === 1 ? "" : "s"}`;
 		host.busy = "Checking every card…";
 		try {
-			run.log(`Evaluating every card of '${project.currentSet.design_name}'`);
+			run.log(`Evaluating every card of '${setLabel(project.currentSet, project.sets)}'`);
 			const r = await host.engine.checkCards(project.setName, renderClock());
 			const errs = errorCount(r.diagnostics);
 			const warns = r.diagnostics.filter(
@@ -577,7 +578,7 @@ export function createExporter(host: ExportHost) {
 	const planSets = $derived<PlanSet[]>(
 		project.sets.map((x) => ({
 			name: x.name,
-			label: x.design_name,
+			label: setLabel(x, project.sets),
 			ok: x.ok,
 			cards: x.cards.map((c) => c.id),
 			canvas: exportCanvases[x.name] ?? null,
@@ -995,7 +996,7 @@ export function createExporter(host: ExportHost) {
 								: {}),
 						};
 						run.log(
-							`Design ${ti + 1} of ${plan.targets.length}: '${info.design_name}' as ${formatLabels[f]} at ${formatScale(scaleOf(t.set))} on the server`,
+							`Design ${ti + 1} of ${plan.targets.length}: '${setLabel(info, project.sets)}' as ${formatLabels[f]} at ${formatScale(scaleOf(t.set))} on the server`,
 						);
 						const body = serverBody(run, req, fj);
 						if (!body) return;
@@ -1054,7 +1055,7 @@ export function createExporter(host: ExportHost) {
 					if (!info) continue;
 					const scale = scaleOf(t.set);
 					if (!oneScale)
-						run.log(`'${info.design_name}' at ${formatScale(scale)}`);
+						run.log(`'${setLabel(info, project.sets)}' at ${formatScale(scale)}`);
 					const base = { set: t.set, ...clock, preview: false, scale };
 					for (const i of t.cards) {
 						const id = info.cards[i].id;
@@ -1147,11 +1148,11 @@ export function createExporter(host: ExportHost) {
 						if (r.bin.length) out[pdfPath(t.set)] = r.bin;
 						if (print && r.cols)
 							run.log(
-								`Print layout of '${info.design_name}': ${r.cols} × ${r.rows} cards a page, ${r.pages} page(s)${back ? `, backs from '${back.design_name}' for flip on ${st.duplex} edge` : ""}`,
+								`Print layout of '${setLabel(info, project.sets)}': ${r.cols} × ${r.rows} cards a page, ${r.pages} page(s)${back ? `, backs from '${setLabel(back, project.sets)}' for flip on ${st.duplex} edge` : ""}`,
 							);
 						if (misfits)
 							run.log(
-								`${misfits} card(s) of '${info.design_name}' are not the size of the first one: centred on their place and cut to it`,
+								`${misfits} card(s) of '${setLabel(info, project.sets)}' are not the size of the first one: centred on their place and cut to it`,
 							);
 					}
 					if (localSheet && plan.noSheet.includes(t.set)) {
@@ -1210,7 +1211,7 @@ export function createExporter(host: ExportHost) {
 							if (!r.bin.length) continue;
 							out[sheetPath(t.set, k + 1, many, st.sheetFormat)] = r.bin;
 							run.log(
-								`Sheet ${k + 1} of '${info.design_name}': ${r.cards} card(s)${lastNote}, ${r.width} × ${r.height} px`,
+								`Sheet ${k + 1} of '${setLabel(info, project.sets)}': ${r.cards} card(s)${lastNote}, ${r.width} × ${r.height} px`,
 							);
 						}
 						// The reserved card is not drawn as a front.

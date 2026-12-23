@@ -26,6 +26,7 @@ let {
 	card,
 	problems,
 	onpick,
+	labelOf,
 	onopen,
 	cols = $bindable(1),
 	empty = "No card matches these filters.",
@@ -42,6 +43,8 @@ let {
 	/** The card data of an item; undefined when its set has errors and cannot be drawn. */
 	card: (it: ReviewItem) => CardInfo | undefined;
 	problems: Problems;
+	/** What a set is called in lists. */
+	labelOf: (set: string) => string;
 	onpick: (it: ReviewItem) => void;
 	/** Double click or Enter: the large view. */
 	onopen: (it: ReviewItem) => void;
@@ -165,7 +168,7 @@ const label = (it: ReviewItem) => {
 		p?.errors ? `${p.errors} error${p.errors === 1 ? "" : "s"}` : "",
 		p?.warnings ? `${p.warnings} warning${p.warnings === 1 ? "" : "s"}` : "",
 	].filter(Boolean);
-	return `${it.id} (${it.set}): ${extra.join(", ")}`;
+	return `${it.id} (${labelOf(it.set)}): ${extra.join(", ")}`;
 };
 </script>
 
@@ -184,7 +187,7 @@ const label = (it: ReviewItem) => {
     {#each rows as r (r.kind === 'head' ? `h${r.set}` : `r${r.from}`)}
       {#if r.kind === 'head'}
         <div class="head" style:top="{r.top + GAP}px" data-testid="review-grid-head" data-set={r.set}>
-          <span class="name">{r.set}</span><span class="n">{r.count}</span>
+          <span class="name">{labelOf(r.set)}</span><span class="n">{r.count}</span>
         </div>
       {:else}
         <div class="row" style:top="{r.top + GAP}px" style:gap="{GAP}px" style:padding-left="{GAP}px">

@@ -2,6 +2,7 @@
 // approval is stale once the card or the design inputs hash differently.
 // Reviews follow renamed and moved cards (`reconcileQa`); the file is
 // brought up to date with the next review that is recorded.
+import { setLabel } from "../settings/state.svelte";
 import { MANIFEST, textOf } from "../project";
 import { readManifest } from "../projectstage/manifest";
 import {
@@ -213,7 +214,7 @@ export class Review {
 				return [
 					{
 						set: s.name,
-						setLabel: s.design_name,
+						setLabel: setLabel(s, this.#p.sets),
 						index: i,
 						id: c.id,
 						status: statusOf(e, this.sets[si].cards[i].hash),

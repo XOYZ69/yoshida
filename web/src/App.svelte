@@ -212,7 +212,7 @@
 	import { History, type Snapshot } from "./lib/state/history.svelte";
 	import { DesignPanels } from "./lib/state/layout.svelte";
 	import SettingsWindow from "./lib/settings/SettingsWindow.svelte";
-	import { closeSettings, openSettings, prefs, settingsWindow } from "./lib/settings/state.svelte";
+	import { closeSettings, openSettings, prefs, setLabel, setLabelByName, settingsWindow } from "./lib/settings/state.svelte";
 	import {
 		deleteProject,
 		formatAge,
@@ -2395,7 +2395,7 @@
 			// The same card in the watch strip needs no render of its own.
 			if (!target.component_preview) watch.offer(target.set, target.card, watchKey, r);
 			project.status =
-				(inHost ? `In ${project.hostSet?.design_name}: ` : "") +
+				(inHost ? `In ${setLabelByName(project.host, sets)}: ` : "") +
 				`${size.w} × ${size.h} px` +
 				(scale < 1 ? ` (preview at ${r.width} × ${r.height})` : "") +
 				`, rendered in ${renderMs} ms`;
@@ -2598,6 +2598,7 @@
 		jumpOpen
 			? jumpItems({
 					sets,
+					setLabel: (s) => setLabelByName(s.name, sets),
 					components: componentRows,
 					layers: doc
 						? layersOf(doc)
@@ -2750,7 +2751,7 @@
 			if (set && s.index < set.cards.length) {
 				setStage("data");
 				goToCard(set.name, s.index);
-				project.status = `Card ${set.cards[s.index]?.id ?? s.index + 1} of ${set.name}${s.key ? `, ${s.key}` : ""}.`;
+				project.status = `Card ${set.cards[s.index]?.id ?? s.index + 1} of ${setLabel(set, sets)}${s.key ? `, ${s.key}` : ""}.`;
 				return;
 			}
 		} else if (s.kind === "layer" || s.kind === "params") {
@@ -4685,7 +4686,7 @@
 			options={[
 				...groupSets(sets).map((s) => ({
 					value: s.name,
-					label: s.design_name,
+					label: setLabel(s, sets),
 					group: sets.some((o) => o.group !== sets[0].group)
 						? s.group
 						: componentRows.length
@@ -4741,8 +4742,7 @@
 				// frame. A later pick, of a design or a component, wins.
 				const id = ++pickId;
 				pickedName = v;
-				switching =
-					sets.find((x) => x.name === v)?.design_name ?? v;
+				switching = setLabelByName(v, sets);
 				drawing++;
 				requestAnimationFrame(() =>
 					setTimeout(() => {
@@ -4979,7 +4979,7 @@
 		{@const h = project.hostSet}
 		<div class="cards">
 			<div class="cards-head">
-				<span>Card of <b>{h.design_name}</b>
+				<span>Card of <b>{setLabel(h, sets)}</b>
 					<span class="muted">({project.hostCard + 1}/{h.cards.length})</span></span>
 			</div>
 			<p class="muted small">The host's card the component is shown with. Changes go to {h.cards_file ?? "the host's cards"}.</p>
@@ -5020,7 +5020,7 @@
 		<div class="cards">
 			<div class="cards-head">
 				<span
-					>Cards of <b>{currentSet.design_name}</b>
+					>Cards of <b>{setLabel(currentSet, sets)}</b>
 					<span class="muted">({currentSet.cards.length})</span></span
 				>
 				<button
@@ -5382,11 +5382,11 @@
 						ok={!!editingInfo?.ok}
 						hosts={componentHosts.map((h) => ({
 							value: h.name,
-							label: h.design_name,
+							label: setLabel(h, sets),
 							detail: `${h.cards.length} card${h.cards.length === 1 ? "" : "s"} · ${h.design}`,
 						}))}
 						host={inHost ? project.host : ""}
-						hostLabel={project.hostSet?.design_name ?? ""}
+						hostLabel={project.hostSet ? setLabel(project.hostSet, sets) : ""}
 						{borrowed}
 						{missing}
 						showValue={borrowedValue}
@@ -5652,7 +5652,7 @@
 						{componentInfo}
 						onopencomponent={openComponent}
 						component={!!editingComponent}
-						host={inHost ? (project.hostSet?.design_name ?? "") : ""}
+						host={inHost && project.hostSet ? setLabel(project.hostSet, sets) : ""}
 						{diagnostics}
 						designFile={designPath ?? ""}
 						{editLayer}
@@ -6020,7 +6020,7 @@
 {#if browsing && currentSet}
 	<Window
 		key="cards"
-		title="Cards of {currentSet.design_name} ({currentSet.cards.length})"
+		title="Cards of {setLabel(currentSet, sets)} ({currentSet.cards.length})"
 		width={860}
 		height={560}
 		onclose={() => (browsing = false)}
