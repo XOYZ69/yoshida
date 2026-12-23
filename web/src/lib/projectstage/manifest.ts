@@ -35,6 +35,7 @@ export const TOP_KEYS = [
 	"format",
 	"name",
 	"note",
+	"languages",
 	"utc_offset",
 	"discover",
 	"sets",
