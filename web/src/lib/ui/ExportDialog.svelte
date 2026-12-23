@@ -1174,7 +1174,7 @@ $effect(() => {
       <button type="button" class="ghost" onclick={onclose}>Cancel</button>
       <button type="button" class="primary" onclick={submit} aria-disabled={!canExport} aria-describedby="export-summary">Export</button>
     </div>
-    <Grip centred size={() => ({ w: box!.offsetWidth, h: box!.offsetHeight })} onresize={(w, h) => { sizeW.set(w); sizeH.set(Math.min(sizeH.max, h)); }} onreset={() => { sizeW.reset(); sizeH.reset(); }} ondone={sizeW.save} />
+    <Grip centred size={() => ({ w: box!.offsetWidth, h: box!.offsetHeight })} onresize={(w, h, high) => { sizeW.set(w); if (high) sizeH.set(h); }} onreset={() => { sizeW.reset(); sizeH.reset(); }} ondone={sizeW.save} />
   </div>
 </div>
 

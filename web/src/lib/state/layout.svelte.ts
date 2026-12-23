@@ -80,7 +80,7 @@ export class Panel {
 	}
 
 	set = (px: number) => {
-		store.sizes[this.name] = px;
+		store.sizes[this.name] = Math.max(this.min, Math.min(this.max, px));
 	};
 	reset = () => {
 		delete store.sizes[this.name];

@@ -12,7 +12,8 @@ let {
 	centred = false,
 }: {
 	size: () => { w: number; h: number };
-	onresize: (w: number, h: number) => void;
+	/** `high`: the height is being changed too, not the width alone. */
+	onresize: (w: number, h: number, high: boolean) => void;
 	onreset: () => void;
 	ondone?: () => void;
 	/** The height follows the content. */
@@ -23,9 +24,13 @@ let {
 
 function down(e: PointerEvent) {
 	const s = size();
+	let high = false;
 	dragFrom(
 		e,
-		(dx, dy) => onresize(s.w + (centred ? 2 * dx : dx), s.h + dy),
+		(dx, dy) => {
+			high ||= Math.abs(dy) > 3;
+			onresize(s.w + (centred ? 2 * dx : dx), high ? s.h + dy : s.h, high);
+		},
 		ondone,
 	);
 }
@@ -48,7 +53,7 @@ function key(e: KeyboardEvent) {
 	e.stopPropagation();
 	if (!by) return reset();
 	const s = size();
-	onresize(s.w + by[0], s.h + by[1]);
+	onresize(s.w + by[0], s.h + by[1], by[1] !== 0);
 	ondone?.();
 }
 </script>
