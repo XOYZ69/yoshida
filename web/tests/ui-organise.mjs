@@ -240,9 +240,10 @@ ok(
 await p.screenshot({ path: `${shots}/v04-card-form.png` });
 
 // List param table (stats)
-const listRows = () => p.locator(".items tbody tr").count();
+const listRows = () =>
+	p.locator("[data-testid=list-editor] [data-row]").count();
 ok("stats table shows rows", (await listRows()) === 3, String(await listRows()));
-await p.click(".items .add");
+await p.click("[data-testid=list-editor] .add");
 await settle();
 ok("add list row", (await listRows()) === 4, String(await listRows()));
 await p.keyboard.press("Control+z");

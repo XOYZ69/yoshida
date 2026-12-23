@@ -2,6 +2,7 @@
 // Form for the current card, built from the design's params. Changes are
 // written back into the card data file by the parent.
 
+import ListEditor from "./data/ListEditor.svelte";
 import { paramSections } from "./design";
 import type { CardInfo, Param } from "./engine";
 import ColorPicker from "./ui/ColorPicker.svelte";
@@ -18,6 +19,7 @@ let {
 	onchange,
 	oncreate,
 	createPath,
+	columns = false,
 }: {
 	params: Param[];
 	card: CardInfo | undefined;
@@ -29,6 +31,8 @@ let {
 	oncreate?: () => void;
 	/** The card file that oncreate writes, shown in the hint. */
 	createPath?: string;
+	/** Short fields side by side in as many columns as fit (the Data stage's record view). */
+	columns?: boolean;
 } = $props();
 
 // Params with a `group` are shown in foldable sections, ungrouped first.
@@ -80,88 +84,9 @@ function set(p: Param, raw: string | boolean) {
 			return onchange(p.name, raw);
 	}
 }
-
-// List params with item fields are edited as a small table.
-type Item = Record<string, unknown>;
-
-function itemsOf(p: Param): Item[] {
-	const v = current(p) ?? p.default;
-	return Array.isArray(v)
-		? v.map((x) => (x && typeof x === "object" ? (x as Item) : {}))
-		: [];
-}
-
-function blankItem(p: Param): Item {
-	const out: Item = {};
-	for (const [k, t] of Object.entries(p.item ?? {})) {
-		const def = p.item_defs?.[k];
-		out[k] =
-			def?.default !== undefined
-				? def.default
-				: t === "enum"
-					? (def?.options?.[0] ?? "")
-					: t === "number" || t === "integer"
-						? 0
-						: t === "bool"
-							? false
-							: t === "color"
-								? "#000000"
-								: "";
-	}
-	return out;
-}
-
-/**
- * The value to save for a list. When the default has items and the list
- * keeps their number, only the changed items are saved, as an object of
- * position to fields ({"11": {"kind": "safe"}}).
- */
-function listValue(p: Param, items: Item[]): unknown {
-	const base = Array.isArray(p.default) ? (p.default as Item[]) : [];
-	if (!base.length || items.length !== base.length) return items;
-	const out: Record<string, Item> = {};
-	items.forEach((it, i) => {
-		const changed: Item = {};
-		for (const [k, v] of Object.entries(it))
-			if (JSON.stringify(v) !== JSON.stringify(base[i]?.[k])) changed[k] = v;
-		if (Object.keys(changed).length) out[String(i)] = changed;
-	});
-	return Object.keys(out).length ? out : undefined;
-}
-
-function setItem(
-	p: Param,
-	index: number,
-	field: string,
-	raw: string | boolean,
-) {
-	const t = p.item?.[field];
-	let v: unknown = raw;
-	if (t === "number" || t === "integer") {
-		v = Number(raw);
-		if (raw === "" || !Number.isFinite(v)) return;
-	}
-	const items = itemsOf(p).map((x) => ({ ...x }));
-	items[index][field] = v;
-	onchange(p.name, listValue(p, items));
-}
-
-function addItem(p: Param) {
-	onchange(p.name, listValue(p, [...itemsOf(p), blankItem(p)]));
-}
-
-function removeItem(p: Param, index: number) {
-	onchange(
-		p.name,
-		listValue(
-			p,
-			itemsOf(p).filter((_, i) => i !== index),
-		),
-	);
-}
 </script>
 
-<div class="form">
+<div class="form" class:columns>
   {#if !editable}
     {#if oncreate}
       <p class="note">This design has no card data file, so values cannot be saved.</p>
@@ -182,7 +107,7 @@ function removeItem(p: Param, index: number) {
     {#if !folded.has(sec.group)}
   {#each sec.params as [, p] (p.name)}
     {@const isSet = current(p) !== undefined}
-    <div class="fld" class:unset={!isSet} onfocusin={() => (focused = p.name)} onfocusout={() => (focused = focused === p.name ? null : focused)}>
+    <div class="fld" class:unset={!isSet} class:wide={p.type === 'list' || (p.type === 'text' && shown(p).length > 40)} onfocusin={() => (focused = p.name)} onfocusout={() => (focused = focused === p.name ? null : focused)}>
       <span class="name">
         {p.label ?? p.name}
         {#if p.required}<b>*</b>{/if}
@@ -205,41 +130,7 @@ function removeItem(p: Param, index: number) {
       {:else if p.type === 'number' || p.type === 'integer'}
         <input type="number" value={shown(p)} min={p.min} max={p.max} step={p.type === 'integer' ? 1 : 'any'} disabled={!editable} onchange={(e) => set(p, e.currentTarget.value)} />
       {:else if p.type === 'list' && p.item && Object.keys(p.item).length}
-        {@const fields = Object.entries(p.item)}
-        <div class="items">
-          <table>
-            <thead>
-              <tr>
-                {#each fields as [f]}<th>{f}</th>{/each}
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each itemsOf(p) as it, i}
-                <tr>
-                  {#each fields as [f, t]}
-                    <td>
-                      {#if t === 'bool'}
-                        <input type="checkbox" checked={it[f] === true} disabled={!editable} onchange={(e) => setItem(p, i, f, e.currentTarget.checked)} />
-                      {:else if t === 'enum'}
-                        <Select value={String(it[f] ?? '')} label="{f} of row {i + 1}" disabled={!editable} options={p.item_defs?.[f]?.options ?? []} onchange={(v) => setItem(p, i, f, v)} />
-                      {:else}
-                        <input
-                          type={t === 'number' || t === 'integer' ? 'number' : 'text'}
-                          step={t === 'integer' ? 1 : 'any'}
-                          value={it[f] ?? ''}
-                          disabled={!editable}
-                          onchange={(e) => setItem(p, i, f, e.currentTarget.value)} />
-                      {/if}
-                    </td>
-                  {/each}
-                  <td><button class="reset" title="Remove this row" disabled={!editable} onclick={(e) => { e.preventDefault(); removeItem(p, i); }}>×</button></td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-          <button class="add" disabled={!editable} onclick={(e) => { e.preventDefault(); addItem(p); }}>+ Row</button>
-        </div>
+        <ListEditor field={p} value={current(p)} {editable} label={p.label ?? p.name} onchange={(v) => onchange(p.name, v)} />
       {:else if p.type === 'list'}
         <textarea rows="4" value={shown(p)} disabled={!editable} onchange={(e) => set(p, e.currentTarget.value)}></textarea>
       {:else if p.type === 'image'}
@@ -388,44 +279,23 @@ function removeItem(p: Param, index: number) {
     line-height: 1;
     padding: 4px;
   }
-  .items {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 0;
+  .columns {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 8px 14px;
+    align-items: start;
   }
-  table {
-    border-collapse: collapse;
-    width: 100%;
-    table-layout: fixed;
+  .columns .section,
+  .columns .fld.wide,
+  .columns > p,
+  .columns > .create {
+    grid-column: 1 / -1;
   }
-  th {
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--muted);
-    text-align: left;
-    padding: 0 2px;
+  .columns .section {
+    margin: 4px -12px 0;
   }
-  td {
-    padding: 1px 2px;
-  }
-  td:last-child,
-  th:last-child {
-    width: 24px;
-  }
-  td input {
-    padding: 2px 4px;
-    font-size: 12px;
-  }
-  /* Dropdowns fill their column like the inputs, so every row lines up. */
-  td :global(.select) {
-    width: 100%;
-    padding: 2px 6px;
-    font-size: 12px;
-  }
-  .add {
-    align-self: flex-start;
-    font-size: 12px;
+  .columns input[type='checkbox'] {
+    justify-self: start;
   }
   .note {
     font-size: 12px;

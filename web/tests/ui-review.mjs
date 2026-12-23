@@ -245,10 +245,10 @@ await p.click('[data-testid=nav-panel] .tabs button:has-text("Card data")');
 await settle();
 // The first list with an enum field (rules, a text-only list, comes first).
 const widths = await p
-	.locator(".form .items")
+	.locator(".form [data-testid=list-editor]")
 	.filter({ has: p.locator(".select") })
 	.first()
-	.locator("tbody tr")
+	.locator("[data-row]")
 	.evaluateAll((rows) =>
 		rows.map((r) =>
 			Math.round(r.querySelector(".select").getBoundingClientRect().width),
