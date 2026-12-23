@@ -5230,14 +5230,20 @@
 					>{autosave.state === "saving"
 						? "Saving…"
 						: autosave.state === "saved"
-							? sync.link
-								? `Saved to folder ${sync.link.name}`
-								: `Saved in ${hostWord()}`
+							? "Saved"
 							: autosave.state === "unsaved"
 								? "Unsaved"
 								: autosave.state === "error"
 									? "Not saved"
-									: "Example (saved once you change it)"}</span
+									: "Example"}<span class="more"
+						>{autosave.state === "saved"
+							? sync.link
+								? ` to folder ${sync.link.name}`
+								: ` in ${hostWord()}`
+							: ["saving", "unsaved", "error"].includes(autosave.state)
+								? ""
+								: " (saved once you change it)"}</span
+					></span
 				>
 			</span>
 			<StageTabs stage={project.stage} onstage={setStage} />
@@ -6242,12 +6248,11 @@
 		font-size: 12px;
 		padding: 2px 8px;
 	}
-	/* The top bar wraps onto a second row when it runs out of room, instead
-	   of squeezing its buttons into two-line labels. */
+	/* One row: with less room the bar drops what it can do without (see the
+	   media queries below) and the project's name shortens. */
 	.top {
 		grid-area: top;
 		display: flex;
-		flex-wrap: wrap;
 		align-items: center;
 		gap: 6px 8px;
 		padding: 6px 12px;
@@ -6270,6 +6275,10 @@
 	.history > button {
 		width: 32px;
 		padding: 0;
+	}
+	.top > .project-btn {
+		flex: 0 1 auto;
+		min-width: 70px;
 	}
 	.brand {
 		display: inline-flex;
@@ -6876,6 +6885,48 @@
 		.problems-pane {
 			border-top: 1px solid var(--line);
 		}
+	}
+	/* "Saved" without where, "EXPORT" as its icon. */
+	@media (max-width: 1380px) {
+		.saved .more,
+		.group-cap .lbl {
+			display: none;
+		}
+		.saved {
+			flex: none;
+		}
+		.group-cap {
+			padding: 0 7px;
+		}
+	}
+	@media (max-width: 1100px) {
+		.ver,
+		.group-cap,
+		.switch.server :global(svg),
+		.project-btn .tag,
+		.top :global(.stages .key) {
+			display: none;
+		}
+		.top {
+			gap: 6px;
+		}
+		.exports {
+			gap: 6px;
+		}
+		.top > .fn-btn,
+		.top > :global(.theme),
+		.exports .btn-group button {
+			padding: 0 7px;
+		}
+	}
+	/* The logo's mark alone. */
+	@media (max-width: 1000px) {
+		.brand {
+			width: 26px;
+			overflow: hidden;
+		}
+	}
+	@media (max-width: 860px) {
 		.top {
 			flex-wrap: wrap;
 		}
