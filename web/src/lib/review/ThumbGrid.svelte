@@ -2,7 +2,7 @@
 // The thumbnail grid: the cards a filter keeps, under a heading per set,
 // with only the rows in view on the page. It tells the thumbnails which
 // cards are in view (nearest first), so they render those and nothing else.
-import { untrack } from "svelte";
+import { tick, untrack } from "svelte";
 import type { CardInfo } from "../engine";
 import { statusLabel } from "../qa";
 import QaBadge from "../ui/QaBadge.svelte";
@@ -118,6 +118,24 @@ $effect(() => {
 		r.top + r.height - top,
 	);
 	if (next !== el.scrollTop) el.scrollTop = next;
+});
+
+// The focus follows the current card (J, K, arrows), so Enter opens it and
+// not the card clicked before.
+let lastFocus = -2;
+$effect(() => {
+	const at = current;
+	if (!el || at === lastFocus) return;
+	lastFocus = at;
+	const f = document.activeElement;
+	if (!(f instanceof HTMLElement) || !el.contains(f) || f === el) return;
+	if (f.getAttribute("aria-selected") === "true") return;
+	void tick().then(() => {
+		const c = el?.querySelector<HTMLElement>(
+			'[role="option"][aria-selected="true"]',
+		);
+		(c ?? el)?.focus({ preventScroll: true });
+	});
 });
 
 /** The position a row below (1) or above (-1) `pos`, in the same column where it can; -1 at the edge. */

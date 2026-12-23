@@ -10,7 +10,10 @@
 //
 // With each picture go the card's values and the design inputs' print at
 // the time, so the diff can also list which values changed and whether the
-// design did. The number of pictures per project is capped.
+// design did. A card marked as needing changes after a change records the
+// new hash, so its last approved picture is found by set and id instead.
+// The number of pictures per project is capped, and pictures go a while
+// after they were last used, not after they were kept.
 
 export type ApprovedPicture = {
 	/** `pictureKey(project, hash)`. */
@@ -30,6 +33,8 @@ export type ApprovedPicture = {
 	blob: Blob;
 	/** When it was kept (ms since 1970). */
 	at: number;
+	/** When a review last used it (ms since 1970); `at` until then. */
+	used?: number;
 };
 
 /** The pictures kept per project; the oldest go first. */
@@ -54,23 +59,65 @@ export function pictureScale(
 	return Math.min(1, side / m);
 }
 
+/** A kept picture as pruning sees it. */
+export type PictureStub = {
+	key: string;
+	hash: string;
+	set: string;
+	id: string;
+	at: number;
+	used?: number;
+};
+
+/** Where a picture of a card is filed by set and id. */
+export const cardSlot = (set: string, id: string) => `${set}\u0000${id}`;
+
 /**
- * Which of a project's pictures to delete: beyond `cap`, the oldest; and
- * any older than `maxAge` ms whose hash no review uses any more.
+ * Which of a project's pictures to delete, and which ones a review uses now
+ * (their last-used time is brought up to `now`). In use: a picture whose
+ * hash a review records, and the latest picture of each card that has a
+ * review (`cards`, by `cardSlot`), the one its diff falls back on. Beyond
+ * `cap` the least recently used go; any other goes once it was last used
+ * more than `maxAge` ms ago.
  */
 export function prunable(
-	list: readonly { key: string; hash: string; at: number }[],
+	list: readonly PictureStub[],
 	used: ReadonlySet<string>,
 	now: number,
 	cap = PICTURE_CAP,
 	maxAge = 7 * 24 * 3600 * 1000,
-): string[] {
-	const out = new Set<string>();
-	for (const p of list)
-		if (!used.has(p.hash) && now - p.at > maxAge) out.add(p.key);
-	const left = list.filter((p) => !out.has(p.key)).sort((a, b) => a.at - b.at);
-	for (let i = 0; i < left.length - cap; i++) out.add(left[i].key);
-	return [...out];
+	cards: ReadonlySet<string> = new Set(),
+): { gone: string[]; touched: string[] } {
+	const latest = new Map<string, PictureStub>();
+	for (const p of list) {
+		const k = cardSlot(p.set, p.id);
+		if (!cards.has(k)) continue;
+		const o = latest.get(k);
+		if (!o || p.at > o.at) latest.set(k, p);
+	}
+	const inUse = new Set<string>();
+	for (const p of list) if (used.has(p.hash)) inUse.add(p.key);
+	for (const p of latest.values()) inUse.add(p.key);
+	const last = (p: PictureStub) => (inUse.has(p.key) ? now : (p.used ?? p.at));
+	const gone = new Set<string>();
+	for (const p of list) if (now - last(p) > maxAge) gone.add(p.key);
+	const left = list
+		.filter((p) => !gone.has(p.key))
+		.sort((a, b) => last(a) - last(b) || a.at - b.at);
+	for (let i = 0; i < left.length - cap; i++) gone.add(left[i].key);
+	return {
+		gone: [...gone],
+		touched: [...inUse].filter((k) => !gone.has(k)),
+	};
+}
+
+/** The one listener told when the pictures' storage fails. */
+let storageListener: ((e: unknown) => void) | null = null;
+export function onStorageError(fn: ((e: unknown) => void) | null) {
+	storageListener = fn;
+}
+function storageFailed(e: unknown) {
+	storageListener?.(e);
 }
 
 let opening: Promise<IDBDatabase> | null = null;
@@ -100,15 +147,21 @@ function done<T>(req: IDBRequest<T>): Promise<T> {
 	});
 }
 
+/** Keeps a picture; a storage that fails is told (`onStorageError`) and thrown. */
 export async function putPicture(p: ApprovedPicture): Promise<void> {
-	const db = await open();
-	const tx = db.transaction(STORE, "readwrite");
-	tx.objectStore(STORE).put(p);
-	await new Promise<void>((resolve, reject) => {
-		tx.oncomplete = () => resolve();
-		tx.onerror = () => reject(tx.error);
-		tx.onabort = () => reject(tx.error);
-	});
+	try {
+		const db = await open();
+		const tx = db.transaction(STORE, "readwrite");
+		tx.objectStore(STORE).put(p);
+		await new Promise<void>((resolve, reject) => {
+			tx.oncomplete = () => resolve();
+			tx.onerror = () => reject(tx.error);
+			tx.onabort = () => reject(tx.error);
+		});
+	} catch (e) {
+		storageFailed(e);
+		throw e;
+	}
 }
 
 /** The picture of the approval with `hash`, under the first project key that has one. */
@@ -124,8 +177,40 @@ export async function getPicture(
 			const p = await done(s.get(pictureKey(project, hash)));
 			if (p) return p as ApprovedPicture;
 		}
-	} catch {
+	} catch (e) {
 		// No storage (private window, quota): no picture.
+		storageFailed(e);
+	}
+	return null;
+}
+
+/** The latest picture of card `id` of `set`, under the first project key that has one. */
+export async function latestPicture(
+	projects: readonly string[],
+	set: string,
+	id: string,
+): Promise<ApprovedPicture | null> {
+	try {
+		const db = await open();
+		const s = db.transaction(STORE, "readonly").objectStore(STORE);
+		for (const project of projects) {
+			let best: ApprovedPicture | null = null;
+			await new Promise<void>((resolve, reject) => {
+				const r = s.index("project").openCursor(project);
+				r.onsuccess = () => {
+					const c = r.result;
+					if (!c) return resolve();
+					const v = c.value as ApprovedPicture;
+					if (v.set === set && v.id === id && (!best || v.at > best.at))
+						best = v;
+					c.continue();
+				};
+				r.onerror = () => reject(r.error);
+			});
+			if (best) return best;
+		}
+	} catch (e) {
+		storageFailed(e);
 	}
 	return null;
 }
@@ -148,37 +233,60 @@ export async function pictureHashes(
 	return out;
 }
 
-/** Deletes what `prunable` picks among a project's pictures. */
+/** Deletes what `prunable` picks among a project's pictures and marks the ones in use as used now. */
 export async function prunePictures(
 	project: string,
 	used: ReadonlySet<string>,
+	cards: ReadonlySet<string> = new Set(),
 	now = Date.now(),
 ): Promise<number> {
 	try {
 		const db = await open();
 		const s = db.transaction(STORE, "readonly").objectStore(STORE);
-		const list: { key: string; hash: string; at: number }[] = [];
+		const list: PictureStub[] = [];
 		await new Promise<void>((resolve, reject) => {
 			const r = s.index("project").openCursor(project);
 			r.onsuccess = () => {
 				const c = r.result;
 				if (!c) return resolve();
 				const v = c.value as ApprovedPicture;
-				list.push({ key: v.key, hash: v.hash, at: v.at });
+				list.push({
+					key: v.key,
+					hash: v.hash,
+					set: v.set,
+					id: v.id,
+					at: v.at,
+					used: v.used,
+				});
 				c.continue();
 			};
 			r.onerror = () => reject(r.error);
 		});
-		const gone = prunable(list, used, now);
-		if (!gone.length) return 0;
+		const { gone, touched } = prunable(
+			list,
+			used,
+			now,
+			PICTURE_CAP,
+			undefined,
+			cards,
+		);
+		if (!gone.length && !touched.length) return 0;
 		const tx = db.transaction(STORE, "readwrite");
-		for (const k of gone) tx.objectStore(STORE).delete(k);
+		const store = tx.objectStore(STORE);
+		for (const k of gone) store.delete(k);
+		for (const k of touched)
+			store.get(k).onsuccess = (e) => {
+				const v = (e.target as IDBRequest<ApprovedPicture | undefined>).result;
+				if (v) store.put({ ...v, used: now });
+			};
 		await new Promise<void>((resolve) => {
 			tx.oncomplete = () => resolve();
 			tx.onerror = () => resolve();
+			tx.onabort = () => resolve();
 		});
 		return gone.length;
-	} catch {
+	} catch (e) {
+		storageFailed(e);
 		return 0;
 	}
 }

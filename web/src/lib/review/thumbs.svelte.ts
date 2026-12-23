@@ -184,9 +184,23 @@ export class Thumbs {
 		].join("\u0000");
 	}
 
-	/** The thumbnail of a card and whether it shows other inputs than the card has now. */
+	/** The thumbnails by set and card id, for a card that moved to another slot. */
+	#byId = $derived.by(() => {
+		const m = new Map<string, Thumb>();
+		for (const [slot, t] of this.cache)
+			m.set(`${slot.slice(0, slot.indexOf("\u0000"))}\u0000${t.id}`, t);
+		return m;
+	});
+
+	/**
+	 * The thumbnail of a card and whether it shows other inputs than the card
+	 * has now. A slot that holds another card's picture (one was deleted or
+	 * moved) shows this card's own picture from its old slot, or none.
+	 */
 	get(w: Wanted): { thumb: Thumb | undefined; stale: boolean } {
-		const thumb = this.cache.get(slotOf(w.set, w.index));
+		let thumb = this.cache.get(slotOf(w.set, w.index));
+		if (thumb && thumb.id !== w.card.id)
+			thumb = this.#byId.get(`${w.set}\u0000${w.card.id}`);
 		return { thumb, stale: !!thumb && thumb.key !== this.keyOf(w) };
 	}
 
