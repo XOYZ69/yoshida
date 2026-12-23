@@ -1,7 +1,8 @@
 // The settings window (user and project tabs, Ctrl+, the jump palette and
 // the project menu), what each user setting does and that it is kept; the
 // panel splitters of every stage (drag, keys, double-click, remembered,
-// clamped, reset layout); and collapse all / expand all.
+// clamped, reset layout); collapse all / expand all; Esc and Ctrl+, with
+// something over the window; and the top bar in narrow windows.
 //
 //   node tests/ui-settings.mjs [http://localhost:4173/]
 import { zipSync } from "fflate";
@@ -557,6 +558,107 @@ await id("search-hit").first().waitFor();
 await all("[data-testid=search-window]", "search files", () =>
 	id("search-hit").count(),
 );
+
+await p.keyboard.press("Escape");
+
+// ------------------------------------------------------------ keys over the window
+
+await blur();
+await p.keyboard.press("Control+,");
+await id("settings-tab-project").click();
+const title = id("settings-set-title").first();
+await title.fill("Typed, not left");
+await p.keyboard.press("Control+,");
+ok(
+	"Ctrl+, closes the window",
+	await eventually(async () => !(await win.count())),
+);
+await p.keyboard.press("Control+,");
+ok(
+	"and the field being typed in was written",
+	await eventually(
+		async () => (await title.inputValue()) === "Typed, not left",
+	),
+);
+
+await id("settings-tab-user").click();
+await win.locator('button:has-text("Privacy and usage")').click();
+const privacy = id("telemetry-window");
+await privacy.waitFor();
+await p.keyboard.press("Escape");
+ok(
+	"Esc closes the privacy window, not the settings under it",
+	(await eventually(async () => !(await privacy.count()))) &&
+		(await win.isVisible()),
+);
+
+await p.click(".project-btn");
+await p.locator('.menu [role=menuitem]:has-text("Rename")').first().click();
+const ask = p.locator('[aria-modal="true"]');
+await ask.waitFor();
+await p.waitForTimeout(100);
+await p.keyboard.press("Escape");
+ok(
+	"Esc closes a dialog over the settings, not the settings",
+	(await eventually(async () => !(await ask.count()))) &&
+		(await win.isVisible()),
+);
+await win.locator('[role="tab"]').first().focus();
+await p.keyboard.press("Escape");
+ok(
+	"the next Esc closes them",
+	await eventually(async () => !(await win.count())),
+);
+
+// ------------------------------------------------------------ two sets with one name
+
+await p.keyboard.press("Control+,");
+await id("settings-tab-project").click();
+const second = id("settings-set-name").nth(1);
+await second.fill("one");
+await p.keyboard.press("Escape");
+for (const s of ["project", "data", "translate", "review"]) {
+	await p.click(`[data-stage=${s}]`);
+	await p.waitForTimeout(300);
+}
+ok(
+	"every stage still opens with a set name used twice",
+	(await id("review-set").count()) === 2 && !errors.length,
+	errors.join("; "),
+);
+await p.keyboard.press("Control+,");
+await second.fill("two");
+await p.keyboard.press("Escape");
+await p.click("[data-stage=design]");
+
+// ------------------------------------------------------------ the top bar
+
+await p.evaluate(() => {
+	const v = JSON.parse(localStorage.getItem("yoshida.settings") ?? "{}");
+	delete v.quickExport;
+	localStorage.setItem("yoshida.settings", JSON.stringify(v));
+});
+await p.reload();
+await rendered();
+for (const width of [1366, 1280, 1100, 1024, 900]) {
+	await p.setViewportSize({ width, height: 700 });
+	await p.waitForTimeout(100);
+	const bar = await p.evaluate(() => {
+		const top = document.querySelector(".top");
+		const saved = top.querySelector(".saved .text");
+		return {
+			h: top.offsetHeight,
+			over: top.scrollWidth - top.clientWidth,
+			cut: saved.scrollWidth - saved.clientWidth,
+			text: saved.innerText,
+		};
+	});
+	ok(
+		`the top bar is one row at ${width}px, nothing cut off`,
+		bar.h < 50 && bar.over <= 0 && bar.cut <= 0 && /^Saved/.test(bar.text),
+		JSON.stringify(bar),
+	);
+}
 
 ok("no page errors", !errors.length, errors.join("; "));
 if (failed) console.log(`${failed} failed`);
