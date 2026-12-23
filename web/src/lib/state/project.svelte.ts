@@ -36,6 +36,8 @@ export class Project {
 	host = $state("");
 	/** The card of the host set the component is shown with. */
 	hostCard = $state(0);
+	/** The language the Translate stage shows (a target of yoshida.json's languages), "" for none. */
+	lang = $state("");
 	/** The line in the status bar. */
 	status = $state("Starting…");
 	#extraSets: () => SetInfo[];
@@ -103,5 +105,6 @@ export class Project {
 		this.place = { set: "", card: 0, layers: [] };
 		this.host = "";
 		this.hostCard = 0;
+		this.lang = "";
 	}
 }

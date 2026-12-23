@@ -59,12 +59,23 @@ ok(
 ok("the # is optional", hashToPlace("/data/s").set === "s");
 ok(
 	"unknown query keys are ignored",
-	same(hashToPlace("#/data/s/c?lang=en&layer=l"), {
+	same(hashToPlace("#/data/s/c?mode=x&layer=l"), {
 		stage: "data",
 		set: "s",
 		card: "c",
 		layer: "l",
 	}),
+);
+ok(
+	"the language of the Translate stage",
+	placeToHash({ stage: "translate", set: "s", card: "c", lang: "pt-BR" }) ===
+		"#/translate/s/c?lang=pt-BR" &&
+		same(hashToPlace("#/translate/s/c?lang=pt-BR"), {
+			stage: "translate",
+			set: "s",
+			card: "c",
+			lang: "pt-BR",
+		}),
 );
 ok(
 	"a lone surrogate does not throw",

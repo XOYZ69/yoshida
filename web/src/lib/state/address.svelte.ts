@@ -31,7 +31,7 @@ export class Address {
 		this.#go = go;
 		const start = hashToPlace(location.hash);
 		if (location.hash.length > 1) project.stage = start.stage;
-		this.#start = start.set || start.card || start.layer ? start : null;
+		this.#start = start.set || start.card || start.layer || start.lang ? start : null;
 		$effect(() => this.#write());
 		$effect(() => {
 			const back = () => this.#arrive();
@@ -74,6 +74,8 @@ export class Address {
 			card: host ? p.hostCardInfo?.id : p.currentCard?.id,
 			layer: layers.length === 1 ? layers[0] : undefined,
 			host: host?.name,
+			// Only the Translate stage shows a language.
+			lang: p.stage === "translate" && p.lang ? p.lang : undefined,
 		};
 	}
 

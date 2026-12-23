@@ -3,7 +3,8 @@
 // design adds the host's set: #/design/component:<path>/<card>?host=<set>,
 // where the card is one of the host's. Every part is percent-encoded, so
 // names and ids may hold any character. A missing part is left out; a card
-// without a set keeps an empty set segment (#/data//BAS-092).
+// without a set keeps an empty set segment (#/data//BAS-092). The Translate
+// stage adds its language: #/translate/<set>/<card>?lang=en.
 
 export const STAGES = [
 	"project",
@@ -23,6 +24,8 @@ export type Place = {
 	layer?: string;
 	/** The set a component (set "component:<path>") is shown in; the card is then the host's. */
 	host?: string;
+	/** The language shown (a target of the project's languages). */
+	lang?: string;
 };
 
 const fallback = (): Place => ({ stage: "design" });
@@ -38,6 +41,7 @@ export function placeToHash(place: Place): string {
 	const query: string[] = [];
 	if (place.host) query.push(`host=${encode(place.host)}`);
 	if (place.layer) query.push(`layer=${encode(place.layer)}`);
+	if (place.lang) query.push(`lang=${encode(place.lang)}`);
 	if (query.length) hash += `?${query.join("&")}`;
 	return hash;
 }
@@ -58,6 +62,8 @@ export function hashToPlace(hash: string): Place {
 				place.layer = decodeURIComponent(pair.slice(6));
 			else if (pair.startsWith("host=") && pair.length > 5)
 				place.host = decodeURIComponent(pair.slice(5));
+			else if (pair.startsWith("lang=") && pair.length > 5)
+				place.lang = decodeURIComponent(pair.slice(5));
 	} catch {
 		return fallback();
 	}
