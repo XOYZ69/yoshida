@@ -222,7 +222,7 @@ function makeState(doc: string) {
 			searchPanel(),
 			language(path),
 			EditorView.updateListener.of((u) => {
-				if (!u.docChanged) return;
+				if (!u.docChanged || outside) return;
 				known = u.state.doc.toString();
 				onchange(known);
 			}),
@@ -235,6 +235,9 @@ onMount(() => {
 	view = new EditorView({ state: makeState(text), parent: host! });
 	return () => view?.destroy();
 });
+
+/** A change from outside is being shown (not typed). */
+let outside = false;
 
 // A different file: fresh state (own undo history and language).
 let shownPath = "";
@@ -254,7 +257,14 @@ $effect(() => {
 	const t = text;
 	if (!view || t === known) return;
 	known = t;
-	view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: t } });
+	// Not an edit: writing it back would put the text of another project's
+	// file (or nothing, for a file that is gone) into this one.
+	outside = true;
+	try {
+		view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: t } });
+	} finally {
+		outside = false;
+	}
 });
 
 function offset(line: number, col: number) {
