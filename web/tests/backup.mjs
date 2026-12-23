@@ -17,6 +17,7 @@ import {
 } from "../src/lib/backup/archive.ts";
 import {
 	contentKey,
+	planPrune,
 	prunePlan,
 	restoreDiff,
 	sameFiles,
@@ -58,11 +59,23 @@ const enc = (s) => new TextEncoder().encode(s);
 		prunePlan(list, "", 20, 165).sort(),
 		["a1", "a2"],
 	);
-	eq("the new one is never dropped", prunePlan(list, "b1", 20, 10).sort(), [
-		"a1",
-		"a2",
-		"a3",
-	]);
+	eq(
+		"the new one and the newest of each project are never dropped",
+		prunePlan(list, "b1", 20, 10).sort(),
+		["a1", "a2"],
+	);
+	// One large project must not take every other project's snapshots.
+	const huge = [
+		snap("c1", "C", 1, [["c", "hc", 40]]),
+		snap("c2", "C", 2, [["c", "hc2", 40]]),
+		snap("d1", "D", 3, [["d", "hd", 30]]),
+		snap("e1", "E", 4, [["big", "hbig", 1000]]),
+	];
+	eq(
+		"bytes: the newest of each project stays, the rest go oldest first",
+		planPrune(huge, "e1", 20, 500),
+		{ count: [], bytes: ["c1"] },
+	);
 	ok("same files", sameFiles(list[0].files, [["d.json", "h1", 10], big]));
 	ok("not the same files", !sameFiles(list[0].files, list[1].files));
 }

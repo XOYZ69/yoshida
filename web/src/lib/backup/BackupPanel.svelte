@@ -65,8 +65,9 @@ const hasQa = $derived(project.files.has("qa.json"));
       <span class="spacer"></span>
       <button disabled={!!backups.busy || !project.files.size} onclick={backups.takeNow} data-testid="snapshot-take">Take snapshot now</button>
     </div>
-    <p class="muted">Taken by themselves before replacing in many files, an import that deletes cards, a restore and a reload from the linked folder. At most {SNAPSHOTS_PER_PROJECT} per project and {Math.round(SNAPSHOT_BYTES / 1024 / 1024)} MB in all (files shared between snapshots count once); the oldest go first.{#if backups.usage}{' '}Now: {backups.usage.count} snapshot{backups.usage.count === 1 ? '' : 's'}, {formatSize(backups.usage.bytes)}.{/if}</p>
+    <p class="muted">Taken by themselves before replacing in many files, an import that deletes cards, a restore and a reload from the linked folder. At most {SNAPSHOTS_PER_PROJECT} per project and {Math.round(SNAPSHOT_BYTES / 1024 / 1024)} MB in all (files shared between snapshots count once); the oldest go first, but the newest of each project always stays.{#if backups.usage}{' '}Now: {backups.usage.count} snapshot{backups.usage.count === 1 ? '' : 's'}, {formatSize(backups.usage.bytes)}.{/if}</p>
     {#if backups.error}<p class="err" data-testid="snapshot-error">{backups.error}</p>{/if}
+    {#if backups.dropped}<p class="warn" data-testid="snapshot-dropped">{backups.dropped}</p>{/if}
     {#if !backups.list.length}
       <p class="empty" data-testid="snapshot-empty">No snapshot of this project yet.</p>
     {:else}
@@ -157,6 +158,9 @@ const hasQa = $derived(project.files.has("qa.json"));
   }
   .muted {
     color: var(--muted);
+  }
+  .warn {
+    color: var(--warn-text);
   }
   .err {
     color: var(--err);

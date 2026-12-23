@@ -381,6 +381,30 @@ ok(
 	`${saved} -> ${(await savedProjects()).length}`,
 );
 
+// Every file a snapshot names is stored: taking and pruning share one
+// transaction, so neither deletes what the other counts on.
+ok(
+	"every snapshot's files are stored",
+	await p.evaluate(async () => {
+		const db = await new Promise((res, rej) => {
+			const r = indexedDB.open("yoshida-snapshots");
+			r.onsuccess = () => res(r.result);
+			r.onerror = () => rej(r.error);
+		});
+		const tx = db.transaction(["snapshots", "blobs"]);
+		const get = (q) => new Promise((r) => (q.onsuccess = () => r(q.result)));
+		const snaps = await get(tx.objectStore("snapshots").getAll());
+		const keys = new Set(
+			(await get(tx.objectStore("blobs").getAllKeys())).map(String),
+		);
+		db.close();
+		return (
+			snaps.length > 0 &&
+			snaps.every((s) => s.files.every(([, h]) => keys.has(h)))
+		);
+	}),
+);
+
 ok("no page errors", !errors.length, errors.join("; "));
 await b.close();
 console.log(failed ? `\n${failed} failed` : "\nall passed");
