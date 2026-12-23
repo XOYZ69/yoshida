@@ -466,6 +466,8 @@ const groupIds = $derived.by(() => {
     font-size: 11px;
     color: var(--muted);
   }
+  /* The panel stretches the tree to its free height (App's `.fill`); it must
+     not also be 100% tall, or the group bar above it makes the panel scroll. */
   .tree {
     list-style: none;
     margin: 0;
@@ -645,10 +647,6 @@ const groupIds = $derived.by(() => {
     border: 0;
     flex: none;
     pointer-events: none;
-  }
-  .tree {
-    min-height: 100%;
-    box-sizing: border-box;
   }
   .row.divider {
     gap: 6px;
