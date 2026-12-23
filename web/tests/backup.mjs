@@ -230,6 +230,60 @@ const enc = (s) => new TextEncoder().encode(s);
 		[...r.files.keys()].sort(),
 		["docs/out", "notes/.yoshida", "yoshida.json"],
 	);
+	const throws = (name, f) => {
+		try {
+			f();
+			ok(name, false, "did not throw");
+		} catch (e) {
+			ok(name, true, e.message);
+		}
+	};
+	for (const bad of [
+		"/abs.json",
+		"C:/x.json",
+		"p/a\\b.json",
+		"p//x.json",
+		"p/./x.json",
+		"p/../x.json",
+	])
+		throws(`refused: ${bad}`, () =>
+			filesFromZip(z({ "p/yoshida.json": "{}", [bad]: "x" })),
+		);
+	throws("refused: unpacks to more than the bound", () =>
+		filesFromZip(z({ "p/a.json": "x".repeat(100) }), { maxBytes: 50 }),
+	);
+	throws("refused: more files than the bound", () =>
+		filesFromZip(z({ "p/a": "1", "p/b": "2", "p/c": "3" }), { maxFiles: 2 }),
+	);
+	const inner = projectsZip([
+		{
+			name: "One",
+			data: projectZip("one", new Map([["yoshida.json", enc("{}")]])),
+			updated: 0,
+		},
+		{
+			name: "Two",
+			data: projectZip("two", new Map([["yoshida.json", enc("{}")]])),
+			updated: 0,
+		},
+	]);
+	const all = unzipSync(inner);
+	all["index.json"] = enc(
+		JSON.stringify({
+			format: 1,
+			kind: "yoshida-projects",
+			projects: [
+				{ file: "one.yoshida", name: 5 },
+				{ file: "two.yoshida", name: { x: 1 } },
+				{ file: { y: 1 }, name: "Three" },
+			],
+		}),
+	);
+	eq(
+		"index names that are not strings: names from the files",
+		projectsInZip(zipSync(all))?.map((p) => p.name),
+		["one", "two"],
+	);
 }
 
 console.log(failed ? `\n${failed} failed` : "\nall passed");

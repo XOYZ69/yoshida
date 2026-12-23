@@ -536,14 +536,18 @@ export const EDITOR_DATA_DIR = ".yoshida/editor/";
  * Files of a project file (`.yoshida`, or a plain zip from older exports).
  * A single top folder (as projectZip writes) is removed and becomes the name.
  * `editor`: the files under `.yoshida/editor/` (a backup's browser data),
- * by their path below it; they are not project files.
+ * by their path below it; they are not project files. Throws when the
+ * archive has an unsafe path or unpacks past the bounds (readZip).
  */
-export function filesFromZip(data: Uint8Array): {
+export function filesFromZip(
+	data: Uint8Array,
+	limits?: ZipLimits,
+): {
 	name: string | null;
 	files: Files;
 	editor: Files;
 } {
-	const all = unzipSync(data);
+	const all = readZip(data, limits);
 	const paths = Object.keys(all).filter(
 		(p) =>
 			!p.endsWith("/") &&
@@ -559,7 +563,6 @@ export function filesFromZip(data: Uint8Array): {
 	const editor: Files = new Map();
 	for (const p of paths) {
 		const rel = p.slice(strip);
-		if (rel.split("/").includes("..")) continue;
 		if (rel.startsWith(EDITOR_DATA_DIR)) {
 			editor.set(rel.slice(EDITOR_DATA_DIR.length), all[p]);
 			continue;
@@ -575,6 +578,62 @@ export function filesFromZip(data: Uint8Array): {
 		files.set(rel, all[p]);
 	}
 	return { name: strip ? first : null, files, editor };
+}
+
+/** Bounds on what an archive may unpack to. */
+export type ZipLimits = { maxBytes?: number; maxFiles?: number };
+/** At most this much unpacked from one archive. */
+export const ZIP_MAX_BYTES = 1024 * 1024 * 1024;
+/** At most this many entries in one archive. */
+export const ZIP_MAX_FILES = 50_000;
+
+/** Why an entry name of an archive is not a safe relative path, or "". */
+export function unsafeZipPath(name: string): string {
+	if (name.includes("\\")) return "has a backslash";
+	if (name.startsWith("/")) return "is absolute";
+	if (/^[A-Za-z]:/.test(name)) return "starts with a drive";
+	const segs = name.replace(/\/$/, "").split("/");
+	if (segs.some((s) => s === "" || s === "." || s === ".."))
+		return "has an empty, '.' or '..' part";
+	return "";
+}
+
+/**
+ * The entries of an archive from elsewhere, after checking every name is a
+ * safe relative path and the sizes the archive declares stay within the
+ * bounds (fflate unpacks no entry past its declared size). Throws, naming
+ * the problem, before anything is unpacked.
+ */
+export function readZip(
+	data: Uint8Array,
+	limits: ZipLimits = {},
+): Record<string, Uint8Array> {
+	const maxBytes = limits.maxBytes ?? ZIP_MAX_BYTES;
+	const maxFiles = limits.maxFiles ?? ZIP_MAX_FILES;
+	let bytes = 0;
+	let count = 0;
+	let bad = "";
+	unzipSync(data, {
+		filter: (f) => {
+			count++;
+			bytes += f.originalSize;
+			if (!bad) {
+				const why = unsafeZipPath(f.name);
+				if (why) bad = `'${f.name.slice(0, 80)}' ${why}`;
+			}
+			return false;
+		},
+	});
+	if (bad) throw new Error(`the archive is refused: the path ${bad}`);
+	if (count > maxFiles)
+		throw new Error(
+			`the archive is refused: it has more than ${maxFiles.toLocaleString("en")} files`,
+		);
+	if (bytes > maxBytes)
+		throw new Error(
+			`the archive is refused: it unpacks to more than ${Math.round(maxBytes / 1048576).toLocaleString("en")} MB`,
+		);
+	return unzipSync(data);
 }
 
 // ---------------------------------------------------------------- manifest settings
