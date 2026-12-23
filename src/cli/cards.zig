@@ -56,6 +56,8 @@ pub const Card = struct {
     drawn: bool = false,
     w: u32 = 0,
     h: u32 = 0,
+    /// Bytes it took to make, for vector output.
+    vector_bytes: u64 = 0,
     dpi: f64 = 0,
     bytes: []const u8 = "",
     page: ?y.pdf.Page = null,
@@ -152,6 +154,10 @@ pub const Source = struct {
             defer scene.deinit();
             scene.raster_scale = @floatCast(o.scale orelse 2);
             if (!try y.render.renderVector(gpa, &w.assets, t.set, t.index, ro, &scene, &card.diags)) return;
+            // Its layers that are pixels, and drawing one of them.
+            const scale: f64 = scene.raster_scale;
+            const drawing = @as(f64, @floatFromInt(@as(u64, scene.width) * scene.height)) * scale * scale * work_bytes;
+            card.vector_bytes = scene.pixelBytes() +| std.math.lossyCast(u64, drawing);
             card.w = scene.width;
             card.h = scene.height;
             if (t.make == .svg) {
@@ -202,14 +208,16 @@ pub const Source = struct {
         const scale = switch (t.make) {
             // Next to nothing: no pixels are drawn.
             .dry => return 0,
-            .svg, .vector_page, .vector_form => s.options.scale orelse 2,
+            // How many layers stay pixels shows when it is drawn: the first
+            // card is made alone, the others are taken to be like it.
+            .svg, .vector_page, .vector_form => return null,
             else => s.options.scale orelse 1,
         };
         return (y.render.cardPixels(t.set, t.index, scale) orelse return null) *| work_bytes;
     }
 
     pub fn took(_: *Source, c: *const Card) u64 {
-        return @as(u64, c.w) * c.h * work_bytes;
+        return if (c.vector_bytes > 0) c.vector_bytes else @as(u64, c.w) * c.h * work_bytes;
     }
 
     pub fn held(_: *Source, c: *const Card) u64 {

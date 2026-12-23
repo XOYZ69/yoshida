@@ -134,6 +134,15 @@ pub const Scene = struct {
         return s.arena.allocator();
     }
 
+    /// Bytes of the layers that are pixels: most of what a scene takes.
+    pub fn pixelBytes(s: *const Scene) u64 {
+        var n: u64 = 0;
+        for (s.items.items) |it| if (it == .raster) {
+            n += it.raster.bitmap.px.len * 2;
+        };
+        return n;
+    }
+
     pub fn add(s: *Scene, item: Item) Allocator.Error!void {
         try s.items.append(s.allocator(), item);
     }
