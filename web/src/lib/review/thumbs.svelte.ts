@@ -1,8 +1,9 @@
-// The Review stage's proxies: small renders of the cards in view, made in
-// the render worker one at a time, only while the stage is shown and the
-// editor is idle (no preview drawing, no pending write, no export). The grid
-// says which cards are in view; a card that scrolled away before its turn is
-// not rendered. A render already sent cannot be stopped; when the card
+// The Review stage's proxies: small renders of the cards in view, made on the
+// render workers (lib/pool.ts), as many at a time as the settings allow, or
+// one at a time on the preview's worker with one core. Only while the stage
+// is shown and the editor is idle (no preview drawing, no pending write, no
+// export). The grid says which cards are in view; a card that scrolled away
+// before its turn is not rendered. A render already sent cannot be stopped; when the card
 // changed meanwhile its picture is kept as out of date and rendered again.
 //
 // Every card is rendered once, at PROXY_BOX (the size L), and the grid scales
@@ -11,8 +12,8 @@
 // on screen get a second, larger render once all proxies in view are there;
 // until then the proxy is shown.
 //
-// Each picture is kept as a small WebP (or PNG) blob URL, at most THUMB_CAP
-// proxies and SHARP_CAP larger ones, the least recently shown going first, so
+// Each picture is kept as a small WebP (or PNG) blob URL, as many proxies as
+// the memory setting allows (`cap`) and SHARP_CAP larger ones, the least recently shown going first, so
 // memory stays bounded with 2,000 cards.
 import type { CardInfo, Diagnostic, Engine, RenderResult } from "../engine";
 import { renderClock } from "../engine";
@@ -20,8 +21,6 @@ import { QA_FILE } from "../qa";
 import type { Project } from "../state/project.svelte";
 import { thumbScale } from "../watch";
 
-/** The most thumbnails kept. */
-export const THUMB_CAP = 400;
 /** The most larger renders kept (XL). */
 export const SHARP_CAP = 48;
 /** The box every proxy is rendered for, in CSS pixels (the size L). */
@@ -60,7 +59,9 @@ type Job = { w: Wanted; key: string; scale: number; sharp: boolean };
 
 type Host = {
 	readonly project: Project;
-	readonly engine: Pick<Engine, "render">;
+	readonly engine: Pick<Engine, "picture" | "lanes" | "parallel">;
+	/** The most proxies kept. */
+	cap: () => number;
 	/** Whether the thumbnails are on screen. */
 	shown: () => boolean;
 	/** Whether the worker is free. */
@@ -97,30 +98,6 @@ export const pixelsOf = (r: RenderResult) =>
 		r.height,
 	);
 
-/** Pixels drawn at `w` × `h` and encoded as WebP (PNG where the browser cannot). */
-export async function encodeSmall(
-	img: ImageData,
-	w: number,
-	h: number,
-	quality = 0.85,
-): Promise<Blob | null> {
-	try {
-		const src = new OffscreenCanvas(img.width, img.height);
-		src.getContext("2d")?.putImageData(img, 0, 0);
-		let out = src;
-		if (w !== img.width || h !== img.height) {
-			out = new OffscreenCanvas(w, h);
-			const ctx = out.getContext("2d");
-			if (!ctx) return null;
-			ctx.imageSmoothingQuality = "high";
-			ctx.drawImage(src, 0, 0, w, h);
-		}
-		return await out.convertToBlob({ type: "image/webp", quality });
-	} catch {
-		return null;
-	}
-}
-
 export class Thumbs {
 	/** The thumbnails by `slotOf(set, index)`. */
 	cache = $state.raw(new Map<string, Thumb>());
@@ -136,8 +113,13 @@ export class Thumbs {
 	#host: Host;
 	#wanted: Wanted[] = [];
 	#timer: ReturnType<typeof setTimeout> | undefined;
-	#running = false;
+	/** When the pending timer fires. */
+	#due = 0;
+	/** What is being rendered: slot, and whether it is the larger render. */
+	#running = new Map<string, Job>();
 	#lastInput = 0;
+	/** When the view last jumped to other cards altogether. */
+	#jumped = 0;
 	#gen = 0;
 	/** The canvas of each set's cards, learned from its renders. */
 	#canvas = new Map<string, { w: number; h: number }>();
@@ -245,6 +227,15 @@ export class Thumbs {
 
 	/** The cards in view, in the order to render them. */
 	want(list: Wanted[]) {
+		// None of the cards on screen was there before: scrolled past quickly.
+		const was = new Set(
+			this.#wanted.filter((w) => w.seen).map((w) => slotOf(w.set, w.index)),
+		);
+		if (
+			was.size &&
+			!list.some((w) => w.seen && was.has(slotOf(w.set, w.index)))
+		)
+			this.#jumped = performance.now();
 		this.#wanted = list;
 		this.#tally();
 		this.poke();
@@ -253,6 +244,7 @@ export class Thumbs {
 	/** Another project: nothing of the last one is kept. */
 	reset() {
 		this.#gen++;
+		this.#running.clear();
 		this.#stop();
 		for (const m of [this.cache, this.sharp])
 			for (const t of m.values()) URL.revokeObjectURL(t.url);
@@ -269,11 +261,19 @@ export class Thumbs {
 		this.#timer = undefined;
 	}
 
-	/** Render what is out of date in view, after `delay`. */
+	/**
+	 * Render what is out of date in view, after `delay`. A sooner step already
+	 * planned stays: every proxy that is done changes what the grid wants,
+	 * and would put it off again.
+	 */
 	poke = (delay = QUIET_MS) => {
+		const due = performance.now() + delay;
+		const shown = this.#host.shown();
+		if (this.#timer !== undefined && this.#due <= due && shown) return;
 		this.#stop();
-		if (!this.#host.shown()) return;
-		this.#timer = setTimeout(() => void this.#step(), delay);
+		if (!shown) return;
+		this.#due = due;
+		this.#timer = setTimeout(() => this.#step(), delay);
 	};
 
 	/** Counts the proxies in view that are there, for the progress shown. */
@@ -295,21 +295,27 @@ export class Thumbs {
 	/** Proxies first; then the larger renders of the cards on screen. */
 	#next(): Job | null {
 		for (const w of this.#wanted) {
+			if (this.#running.has(slotOf(w.set, w.index))) continue;
 			const key = this.keyOf(w);
 			// A set whose canvas is not known yet is rendered small once to learn it.
-			if (this.cache.get(slotOf(w.set, w.index))?.key !== key)
-				return {
-					w,
-					key,
-					scale: this.#scale(w.set, w.card) || 0.25,
-					sharp: false,
-				};
+			if (this.cache.get(slotOf(w.set, w.index))?.key !== key) {
+				const scale = this.#scale(w.set, w.card);
+				if (
+					!scale &&
+					[...this.#running.values()].some((j) => j.w.set === w.set)
+				)
+					continue;
+				return { w, key, scale: scale || 0.25, sharp: false };
+			}
 		}
 		for (const w of this.#wanted) {
 			const scale = w.seen ? this.#sharpScale(w) : 0;
 			if (!scale || !this.cache.get(slotOf(w.set, w.index))?.url) continue;
 			const key = this.keyOf(w, scale);
-			if (this.sharp.get(slotOf(w.set, w.index))?.key !== key)
+			if (
+				!this.#running.has(slotOf(w.set, w.index)) &&
+				this.sharp.get(slotOf(w.set, w.index))?.key !== key
+			)
 				return { w, key, scale, sharp: true };
 		}
 		return null;
@@ -328,31 +334,43 @@ export class Thumbs {
 		};
 	}
 
-	async #step() {
+	#step() {
 		this.#timer = undefined;
-		if (this.#running || !this.#host.shown()) return;
-		const quiet = performance.now() - this.#lastInput;
+		const { engine } = this.#host;
+		if (this.#running.size >= engine.lanes || !this.#host.shown()) return;
+		// On workers of their own the renders are not in the way of a click or
+		// a key, so they only wait while the cards rush by.
+		const quiet =
+			performance.now() - (engine.parallel ? this.#jumped : this.#lastInput);
 		if (!this.#host.idle() || quiet < QUIET_MS) {
 			this.poke(Math.max(RETRY_MS, QUIET_MS - quiet));
 			return;
 		}
-		const job = this.#next();
-		if (!job) return;
+		while (this.#running.size < engine.lanes) {
+			const job = this.#next();
+			if (!job) return;
+			void this.#run(job);
+		}
+	}
+
+	async #run(job: Job) {
+		const slot = slotOf(job.w.set, job.w.index);
 		const gen = this.#gen;
 		const files = this.#files;
-		this.#running = true;
+		this.#running.set(slot, job);
 		let thumb: Thumb | null = null;
 		try {
 			thumb = await this.#draw(job, gen, files);
 		} finally {
-			this.#running = false;
+			if (this.#running.get(slot) === job) this.#running.delete(slot);
 		}
 		// Dropped when another project came meanwhile; what is in view now goes on.
 		if (thumb && gen === this.#gen) {
-			this.#put(slotOf(job.w.set, job.w.index), thumb, job.sharp);
+			this.#put(slot, thumb, job.sharp);
 			this.#tally();
 		}
-		if (this.#next()) this.poke(16);
+		if (this.#host.engine.parallel) this.#step();
+		else if (this.#next()) this.poke(16);
 	}
 
 	/** Renders one thumbnail; null when another project came meanwhile. */
@@ -362,12 +380,11 @@ export class Thumbs {
 		files: string,
 	): Promise<Thumb | null> {
 		try {
-			const r = await this.#host.engine.render({
+			const r = await this.#host.engine.picture({
 				set: w.set,
 				card: w.index,
 				...renderClock(),
 				preview: true,
-				format: "rgba",
 				scale,
 			});
 			if (gen !== this.#gen) return null;
@@ -379,8 +396,7 @@ export class Thumbs {
 			const ch = r.canvas_height || r.height / scale;
 			const tw = Math.max(1, Math.round(cw * s));
 			const th = Math.max(1, Math.round(ch * s));
-			const blob = r.width ? await encodeSmall(pixelsOf(r), tw, th) : null;
-			if (gen !== this.#gen) return null;
+			const { blob } = r;
 			return {
 				// The inputs as they were when it was asked for, at the scale shown.
 				// A render smaller than shown is drawn again at the right scale;
@@ -411,7 +427,7 @@ export class Thumbs {
 	}
 
 	#put(slot: string, thumb: Thumb, sharp: boolean) {
-		const cap = sharp ? SHARP_CAP : THUMB_CAP;
+		const cap = sharp ? SHARP_CAP : this.#host.cap();
 		const m = new Map(sharp ? this.sharp : this.cache);
 		const old = m.get(slot);
 		if (old) {

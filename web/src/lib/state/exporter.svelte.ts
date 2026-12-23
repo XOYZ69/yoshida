@@ -39,6 +39,7 @@ import {
 	type SampleSet,
 	withCardSizes,
 } from "../exportPlan";
+import type { CardRequest } from "../pool";
 import { type Destination, saver } from "../saveto/saver.svelte";
 import { setLabel } from "../settings/state.svelte";
 import type { ServerTelemetry } from "../telemetry/core";
@@ -52,6 +53,8 @@ export type ServerInfo = {
 	render: boolean;
 	max_cards: number;
 	max_body_mb?: number;
+	/** The threads it renders with. */
+	threads?: number;
 	version?: string;
 	limits?: CoreLimits;
 	telemetry?: ServerTelemetry;
@@ -66,6 +69,8 @@ export type ExportHost = {
 	readonly renderScale: number;
 	readonly server: ServerInfo | null;
 	readonly useServer: boolean;
+	/** The threads asked of the server; 0 leaves it to it. */
+	readonly threads: number;
 	busy: string;
 	lastRender: RenderResult | null;
 	/** Writes `output_name` of yoshida.json as an undo step ("" removes it). */
@@ -91,6 +96,8 @@ export function createExporter(host: ExportHost) {
 			1.2
 		);
 	}
+	/** The time per card of an export that draws several at a time. */
+	const inParallel = (ms: number | null) => ms && ms / host.engine.lanes;
 	/** ZIP and PDF exports go to the server (the switch next to the export buttons). */
 	const onServer = $derived(host.useServer && !!host.server?.render);
 	const errorCount = (ds: Diagnostic[]) =>
@@ -219,7 +226,11 @@ export function createExporter(host: ExportHost) {
 			["Save", 2],
 		]);
 		let stop = false;
-		run.onCancel(() => (stop = true));
+		let stopCards = () => {};
+		run.onCancel(() => {
+			stop = true;
+			stopCards();
+		});
 		host.busy = "Exporting…";
 		try {
 			run.step(0, `0 / ${n}`);
@@ -229,17 +240,24 @@ export function createExporter(host: ExportHost) {
 			const zip: Record<string, Uint8Array> = {};
 			const diagnostics: Diagnostic[] = [];
 			const t0 = Date.now();
-			run.perUnit(fullCardEstimate());
+			run.perUnit(inParallel(fullCardEstimate()));
+			const cards = host.engine.ahead(
+				set.cards.map((_, card) => ({
+					op: "render",
+					args: {
+						set: name,
+						card,
+						...clock,
+						preview: false,
+						format: "png",
+						lang,
+					},
+				})),
+			);
+			stopCards = () => cards.stop();
 			for (let i = 0; i < n; i++) {
 				run.count(i, n);
-				const r = await host.engine.render({
-					set: name,
-					card: i,
-					...clock,
-					preview: false,
-					format: "png",
-					lang,
-				});
+				const r = await cards.next();
 				if (stop) {
 					project.say("Export cancelled.");
 					return;
@@ -250,9 +268,10 @@ export function createExporter(host: ExportHost) {
 				run.count(i + 1, n);
 				run.detail(0, `${i + 1} / ${n}`);
 			}
-			perCardMs = (Date.now() - t0) / Math.max(1, n);
+			const each = (Date.now() - t0) / Math.max(1, n);
+			perCardMs = each * Math.min(host.engine.lanes, Math.max(1, n));
 			run.log(
-				`Rendered ${n} card(s) in ${formatMs(Date.now() - t0)} (${(perCardMs / 1000).toFixed(2)} s per card)`,
+				`Rendered ${n} card(s) in ${formatMs(Date.now() - t0)} (${(each / 1000).toFixed(2)} s per card)`,
 			);
 			run.step(1);
 			// Let the bar show the step before the (blocking) packing.
@@ -274,6 +293,7 @@ export function createExporter(host: ExportHost) {
 		} catch (e) {
 			run.fail(`Could not export: ${(e as Error).message ?? e}`);
 		} finally {
+			stopCards();
 			await dest.close();
 			host.busy = "";
 		}
@@ -556,7 +576,9 @@ export function createExporter(host: ExportHost) {
 	 * null (and the run failed) when it is too big for the server.
 	 */
 	function serverBody(run: Run, req: object, fj = filesJson()): string | null {
-		const body = `{"files":${fj},${JSON.stringify(req).slice(1)}`;
+		const threads = host.threads;
+		const all = threads ? { ...req, threads } : req;
+		const body = `{"files":${fj},${JSON.stringify(all).slice(1)}`;
 		const limit = (host.server?.max_body_mb ?? 0) * 1024 * 1024;
 		if (limit && body.length > limit) {
 			run.fail(
@@ -1058,9 +1080,17 @@ export function createExporter(host: ExportHost) {
 		);
 		let stop = false;
 		const ctl: { abort?: () => void } = {};
+		/** Cards being drawn ahead (`Engine.ahead`). */
+		const drawing = new Set<{ stop: () => void }>();
+		const ahead = <T>(list: CardRequest[]) => {
+			const a = host.engine.ahead<T>(list);
+			drawing.add(a);
+			return a;
+		};
 		run.onCancel(() => {
 			stop = true;
 			ctl.abort?.();
+			for (const a of drawing) a.stop();
 		});
 		const cancelled = () => {
 			project.say("Export cancelled.");
@@ -1153,7 +1183,7 @@ export function createExporter(host: ExportHost) {
 						0,
 					) / Math.max(1, plan.cards);
 				const per = fullCardEstimate();
-				run.perUnit(per ? per * area : null);
+				run.perUnit(inParallel(per ? per * area : null));
 				let done = 0;
 				const tick = () => {
 					done++;
@@ -1170,48 +1200,75 @@ export function createExporter(host: ExportHost) {
 							`'${setLabel(info, project.sets)}' at ${formatScale(scale)}`,
 						);
 					const base = { set: t.set, ...clock, preview: false, scale };
+					// Each card in each format, in the order the loop takes them.
+					const images = ahead<RenderResult & { files?: Uint8Array[] }>(
+						t.cards.flatMap((card): CardRequest[] => [
+							...(localPng
+								? [
+										{
+											op: "render" as const,
+											args: {
+												...base,
+												card,
+												format: st.pngDepth === 16 ? "png16" : "png",
+												compression: st.pngCompression,
+											},
+										},
+									]
+								: []),
+							...(localJpeg
+								? [
+										{
+											op: "render" as const,
+											args: { ...base, card, ...jpegArgs(st) },
+										},
+									]
+								: []),
+							...(localWebp
+								? [
+										{
+											op: "encode" as const,
+											args: { ...base, card },
+											encodings: [webpEncoding(st)],
+										},
+									]
+								: []),
+							...(localSvg
+								? [
+										{
+											op: "svg" as const,
+											args: { set: t.set, card, ...clock, scale },
+										},
+									]
+								: []),
+						]),
+					);
 					for (const i of t.cards) {
 						const one = { set: t.set, card: i };
 						if (localPng) {
-							const r = await host.engine.render({
-								...base,
-								card: i,
-								format: st.pngDepth === 16 ? "png16" : "png",
-								compression: st.pngCompression,
-							});
+							const r = await images.next();
 							if (stop) return cancelled();
 							diagnostics.push(...r.diagnostics);
 							if (r.bin.length) out[pathOf({ ...one, ext: "png" })] = r.bin;
 							tick();
 						}
 						if (localJpeg) {
-							const r = await host.engine.render({
-								...base,
-								card: i,
-								...jpegArgs(st),
-							});
+							const r = await images.next();
 							if (stop) return cancelled();
 							diagnostics.push(...r.diagnostics);
 							if (r.bin.length) out[pathOf({ ...one, ext: "jpg" })] = r.bin;
 							tick();
 						}
 						if (localWebp) {
-							const r = await host.engine.encode({ ...base, card: i }, [
-								webpEncoding(st),
-							]);
+							const r = await images.next();
 							if (stop) return cancelled();
 							diagnostics.push(...r.diagnostics);
-							const data = r.files[0];
+							const data = r.files?.[0];
 							if (data?.length) out[pathOf({ ...one, ext: "webp" })] = data;
 							tick();
 						}
 						if (localSvg) {
-							const r = await host.engine.svg({
-								set: t.set,
-								card: i,
-								...clock,
-								scale,
-							});
+							const r = await images.next();
 							if (stop) return cancelled();
 							diagnostics.push(...r.diagnostics);
 							if (r.bin.length) out[pathOf({ ...one, ext: "svg" })] = r.bin;
@@ -1240,20 +1297,42 @@ export function createExporter(host: ExportHost) {
 							diagnostics.push(...r.diagnostics);
 						}
 						let misfits = 0;
+						// Pages as images are drawn and compressed ahead; vector
+						// pages share their glyphs, so they are drawn in order.
+						const pages =
+							!st.pdfVector && host.engine.parallel
+								? ahead<RenderResult>(
+										t.cards.map((card) => ({
+											op: "render",
+											args: {
+												...base,
+												card,
+												format: "page",
+												crop_marks: marks && !print,
+											},
+										})),
+									)
+								: null;
 						for (const i of t.cards) {
-							const r = await host.engine.pdfPage({
-								set: t.set,
-								card: i,
-								...clock,
-								crop_marks: marks,
-								scale,
-								...(st.pdfVector ? { vector: true } : {}),
-							});
+							const drawn = await pages?.next();
+							// Nothing was drawn: asked again, for the same answer as ever.
+							const page = drawn?.bin.length ? drawn : null;
+							const r = await host.engine.pdfPage(
+								{
+									set: t.set,
+									card: i,
+									...clock,
+									crop_marks: marks,
+									scale,
+									...(st.pdfVector ? { vector: true } : {}),
+								},
+								page?.bin,
+							);
 							if (stop) {
 								await host.engine.pdfFinish();
 								return cancelled();
 							}
-							diagnostics.push(...r.diagnostics);
+							diagnostics.push(...(page ?? r).diagnostics);
 							if (r.fits === false) misfits++;
 							tick();
 						}
@@ -1290,20 +1369,40 @@ export function createExporter(host: ExportHost) {
 							last === "none"
 								? ""
 								: `, last cell ${last === "back" ? `back ${st.sheetBack}` : last}`;
-						for (const [k, fronts] of layout.sheets.entries()) {
+						const fronts = host.engine.parallel
+							? ahead<RenderResult>(
+									layout.sheets.flat().map((card) => ({
+										op: "render",
+										args: { ...base, card, format: "rgba" },
+									})),
+								)
+							: null;
+						for (const [k, cards] of layout.sheets.entries()) {
 							await host.engine.sheetBegin(st.sheetCols, st.sheetRows);
-							for (const i of fronts) {
-								const r = await host.engine.sheetCard({
-									set: t.set,
-									card: i,
-									...clock,
-									scale,
-								});
+							for (const i of cards) {
+								const drawn = await fronts?.next();
+								const card = drawn?.bin.length ? drawn : null;
+								const r = await host.engine.sheetCard(
+									{
+										set: t.set,
+										card: i,
+										...clock,
+										scale,
+										...(card
+											? {
+													width: card.width,
+													height: card.height,
+													dpi: card.dpi,
+												}
+											: {}),
+									},
+									card?.bin,
+								);
 								if (stop) {
 									await host.engine.sheetFinish();
 									return cancelled();
 								}
-								diagnostics.push(...r.diagnostics);
+								diagnostics.push(...(card ?? r).diagnostics);
 								tick();
 							}
 							const extra = back
@@ -1339,7 +1438,9 @@ export function createExporter(host: ExportHost) {
 					}
 				}
 				if (area === 1 && localPng && passes === 1)
-					perCardMs = (Date.now() - t0) / Math.max(1, plan.cards);
+					perCardMs =
+						((Date.now() - t0) / Math.max(1, plan.cards)) *
+						Math.min(host.engine.lanes, Math.max(1, plan.cards));
 				run.log(`Rendered in ${formatMs(Date.now() - t0)}`);
 			}
 			// Problems in a design come back with every card; keep one of each.
@@ -1385,6 +1486,8 @@ export function createExporter(host: ExportHost) {
 			if ((e as Error).name === "AbortError") cancelled();
 			else run.fail(`Could not export: ${(e as Error).message ?? e}`);
 		} finally {
+			// After an error or a cancel, what was still to be drawn.
+			for (const a of drawing) a.stop();
 			await dest.close();
 			host.busy = "";
 		}

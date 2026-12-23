@@ -213,13 +213,13 @@ async function run(open, width, height) {
 			JSON.stringify({ level: "off", notice: 1 }),
 		);
 		localStorage.setItem("yoshida.watch", JSON.stringify({ open }));
-		// The worker, for its memory and for timing the renders.
+		// The preview's worker (the first), for its memory and for timing the renders.
 		const W = window.Worker;
 		window.__renders = [];
 		window.Worker = class extends W {
 			constructor(...a) {
 				super(...a);
-				window.__worker = this;
+				window.__worker ??= this;
 				const pending = new Map();
 				const post = this.postMessage.bind(this);
 				this.postMessage = (m, ...r) => {

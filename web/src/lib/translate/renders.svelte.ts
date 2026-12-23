@@ -1,5 +1,6 @@
 // The Translate stage's pictures: a card in the source language and in the
-// others, rendered in the worker one at a time while the editor is idle,
+// others, rendered while the editor is idle on the render workers (one at a
+// time with one core, see lib/pool.ts),
 // and kept, so another layout, another language or a card seen before
 // shows at once. A picture is made again only when something it is drawn
 // from changed: a string of one language redraws that language alone.
@@ -7,10 +8,9 @@ import type { Diagnostic, Engine, RenderResult } from "../engine";
 import { renderClock } from "../engine";
 import type { Files } from "../project";
 import { QA_FILE } from "../qa";
+import { budget } from "../settings/state.svelte";
 import { stringsPath } from "./strings";
 
-/** The most pixels kept, in bytes (four a pixel). */
-const CAP = 64 * 1024 * 1024;
 /** Wait for the layout to settle (a panel being dragged) before rendering. */
 const SETTLE_MS = 60;
 const RETRY_MS = 120;
@@ -90,7 +90,7 @@ const toImage = (r: RenderResult) =>
 		: null;
 
 export class LangRenders {
-	#engine: Pick<Engine, "render">;
+	#engine: Pick<Engine, "background" | "lanes">;
 	/** Least recently used first. */
 	#pics = $state.raw(new Map<string, Pic>());
 	/** The canvas of each set's cards, from its last render. */
@@ -99,16 +99,18 @@ export class LangRenders {
 	#files: Files = new Map();
 	#idle: () => boolean = () => false;
 	#timer: ReturnType<typeof setTimeout> | undefined;
-	#running = false;
+	/** What is being drawn, by slot. */
+	#running = new Set<string>();
 	#gen = 0;
 
-	constructor(engine: Pick<Engine, "render">) {
+	constructor(engine: Pick<Engine, "background" | "lanes">) {
 		this.#engine = engine;
 	}
 
 	/** Another project: nothing of the last one stays. */
 	reset() {
 		this.#gen++;
+		this.#running.clear();
 		clearTimeout(this.#timer);
 		this.#pics = new Map();
 		this.canvas = new Map();
@@ -137,6 +139,7 @@ export class LangRenders {
 
 	#next() {
 		return this.#wanted.find((a) => {
+			if (this.#running.has(slotOf(a))) return false;
 			const { pic, fresh } = this.get(a, this.#files);
 			if (!pic || !fresh) return true;
 			// Too coarse is drawn again; finer is shown smaller.
@@ -144,21 +147,27 @@ export class LangRenders {
 		});
 	}
 
-	async #step() {
-		if (this.#running) return;
-		const a = this.#next();
-		if (!a) return;
-		if (!this.#idle()) {
-			this.#poke(RETRY_MS);
-			return;
+	#step() {
+		while (this.#running.size < this.#engine.lanes) {
+			const a = this.#next();
+			if (!a) return;
+			if (!this.#idle()) {
+				this.#poke(RETRY_MS);
+				return;
+			}
+			void this.#run(a);
 		}
+	}
+
+	async #run(a: Ask) {
 		const gen = this.#gen;
 		const key = keyOf(a, this.#files);
-		this.#running = true;
+		const slot = slotOf(a);
+		this.#running.add(slot);
 		let pic: Pic;
 		let size: { w: number; h: number } | null = null;
 		try {
-			const r = await this.#engine.render({
+			const r = await this.#engine.background({
 				set: a.set,
 				card: a.card,
 				...renderClock(),
@@ -192,14 +201,14 @@ export class LangRenders {
 				failed: (e as Error).message,
 			};
 		} finally {
-			this.#running = false;
+			if (gen === this.#gen) this.#running.delete(slot);
 		}
 		if (gen === this.#gen) {
 			const c = this.canvas.get(a.set);
 			if (size && (c?.w !== size.w || c?.h !== size.h))
 				this.canvas = new Map(this.canvas).set(a.set, size);
 			this.#put(a, pic);
-		}
+		} else return;
 		this.#poke(0);
 	}
 
@@ -213,10 +222,12 @@ export class LangRenders {
 		move(slotOf(a), pic);
 		const keep = new Set(this.#wanted.map(slotOf));
 		for (const k of keep) move(k, m.get(k));
+		// The most pixels kept, in bytes (four a pixel).
+		const cap = budget().pictureBytes;
 		let bytes = 0;
 		for (const p of m.values()) bytes += p.img?.data.length ?? 0;
 		for (const [k, p] of m) {
-			if (bytes <= CAP) break;
+			if (bytes <= cap) break;
 			if (keep.has(k)) continue;
 			bytes -= p.img?.data.length ?? 0;
 			m.delete(k);

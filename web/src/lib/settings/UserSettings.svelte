@@ -1,10 +1,13 @@
 <script lang="ts">
 // The "User" tab: settings of the person, kept on this computer.
+import { MEMORY_CHOICES } from "../budget";
+import { isDesktop } from "../desktop";
 import { resetLayout } from "../state/layout.svelte";
 import type { Reviewer } from "../state/reviewer.svelte";
 import { layerTags } from "../tags";
 import { openSettings as openPrivacy } from "../telemetry/state.svelte";
 import type { ThemePref } from "../theme";
+import Select from "../ui/Select.svelte";
 import Category from "./Category.svelte";
 import {
 	PALETTES,
@@ -15,7 +18,7 @@ import {
 	type SetLabel,
 	withChroma,
 } from "./prefs";
-import { prefs } from "./state.svelte";
+import { computer, prefs, rendering } from "./state.svelte";
 
 let { reviewer }: { reviewer: Reviewer } = $props();
 
@@ -38,6 +41,27 @@ const showExport = (b: QuickExport, on: boolean) =>
 		QUICK_EXPORTS.filter((x) => (x === b ? on : shown.includes(x))),
 	);
 let done = $state("");
+
+const formatMb = (mb: number) => (mb < 1024 ? `${mb} MB` : `${mb / 1024} GB`);
+const now = $derived(rendering());
+/** Auto, then every count; a choice made on a larger computer counts as all of this one's. */
+const coreOptions = $derived([
+	{ value: "0", label: prefs.get("cores") ? "Auto" : `Auto (${now.cores})` },
+	...Array.from({ length: computer.cores }, (_, i) => ({
+		value: String(i + 1),
+		label: String(i + 1),
+	})),
+]);
+const memoryOptions = $derived(
+	MEMORY_CHOICES.map((m) => ({
+		value: String(m),
+		label: m
+			? formatMb(m)
+			: prefs.get("memory")
+				? "Auto"
+				: `Auto (${formatMb(now.memory)})`,
+	})),
+);
 
 /** A palette's colour as the saturation chosen shows it. */
 const factor = $derived(
@@ -107,6 +131,19 @@ const swatch = (token: string) =>
     <span class="ok" role="status">{done}</span>
   </div>
   <p class="help">Every panel and window back to its first size and place. One alone: double-click its edge or corner.</p>
+</Category>
+
+<Category id="performance" title="Performance">
+  <div class="f">
+    <span class="l">Cores</span>
+    <Select value={String(Math.min(prefs.get('cores'), computer.cores))} options={coreOptions} label="Cores to render on" onchange={(v) => prefs.set('cores', Number(v))} searchable={false} />
+  </div>
+  <p class="help">How many cards are drawn at a time: Review, Translate and exports. With 1, they take turns with the preview.</p>
+  <div class="f">
+    <span class="l">Memory</span>
+    <Select value={String(prefs.get('memory'))} options={memoryOptions} label="Memory for rendering" onchange={(v) => prefs.set('memory', Number(v))} />
+  </div>
+  <p class="help">A target, not a hard limit: about how much the cards drawn at a time and the kept pictures may take. Large cards then draw fewer at a time. {isDesktop() ? "The app" : "The editor"} itself, the open project and a single very large card come on top{isDesktop() ? "; exports get one thread for every 256 MB" : ""}.</p>
 </Category>
 
 <Category id="privacy" title="Privacy">

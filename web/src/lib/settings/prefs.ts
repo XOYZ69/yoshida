@@ -3,6 +3,8 @@
 // browser (or the app), for every project. To add one, give it a type and a default
 // here, a check in `readPrefs`, and a row in UserSettings.svelte.
 
+import { MEMORY_CHOICES } from "../budget.ts";
+
 /** The buttons of the top bar's quick export, in their order. */
 export const QUICK_EXPORTS = ["png", "zip", "pdf", "more"] as const;
 export type QuickExport = (typeof QUICK_EXPORTS)[number];
@@ -53,6 +55,10 @@ export type UserPrefs = {
 	/** The colour theme. */
 	palette: Palette;
 	saturation: Saturation;
+	/** Cores to render on; 0 is Auto (see lib/budget). */
+	cores: number;
+	/** The memory limit of rendering in MB; 0 is Auto. */
+	memory: number;
 };
 
 export const defaultPrefs: Readonly<UserPrefs> = {
@@ -60,6 +66,8 @@ export const defaultPrefs: Readonly<UserPrefs> = {
 	palette: "standard",
 	saturation: "full",
 	setLabel: "title",
+	cores: 0,
+	memory: 0,
 };
 
 /** Palettes of earlier versions (they coloured the layer tags only), and the theme that has their use now. */
@@ -96,6 +104,11 @@ export function readPrefs(text: string | null): UserPrefs {
 		),
 		saturation: oneOf(raw.saturation, SATURATIONS, defaultPrefs.saturation),
 		setLabel: oneOf(raw.setLabel, SET_LABELS, defaultPrefs.setLabel),
+		cores:
+			Number.isInteger(raw.cores) && (raw.cores as number) > 0
+				? Math.min(raw.cores as number, 256)
+				: defaultPrefs.cores,
+		memory: MEMORY_CHOICES.find((m) => m === raw.memory) ?? defaultPrefs.memory,
 	};
 }
 

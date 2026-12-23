@@ -1,6 +1,7 @@
 // The user settings in use, shared by the whole editor, and the settings
 // window's state. Another tab's change applies here too.
 
+import { budgetFor, coresFor, memoryFor, rendererThreads } from "../budget";
 import type { SetInfo } from "../engine";
 import { labelOfSet } from "../sets";
 import {
@@ -85,6 +86,31 @@ class Prefs {
 }
 
 export const prefs = new Prefs();
+
+/**
+ * The computer's cores as the browser tells them. WebKit (the desktop app on
+ * Linux and macOS) says 8 at most; the app's own renderer knows the rest.
+ */
+export const computer = $state({ cores: navigator.hardwareConcurrency || 1 });
+
+/** The cores and the memory (MB) the settings come to here. */
+export const rendering = () => ({
+	cores: coresFor(prefs.get("cores"), computer.cores),
+	memory: memoryFor(
+		prefs.get("memory"),
+		(navigator as { deviceMemory?: number }).deviceMemory,
+	),
+});
+
+/** What rendering in the background may use, by the settings (reactive). */
+export function budget() {
+	const { cores, memory } = rendering();
+	return budgetFor(cores, memory);
+}
+
+/** The threads asked of the desktop app's renderer; 0 leaves it to it. */
+export const appThreads = () =>
+	rendererThreads(prefs.get("cores"), prefs.get("memory"), computer.cores);
 
 /** What a list calls `set`, one of `all`, by the user's choice (reactive). */
 export const setLabel = (set: SetInfo, all: readonly SetInfo[]) =>

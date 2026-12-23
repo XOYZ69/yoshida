@@ -1,5 +1,10 @@
 /// <reference lib="webworker" />
 // Runs yoshida.wasm off the main thread. Messages: { id, op, ...args }.
+// The page has one worker for the preview (engine.ts) and some that render in
+// the background (pool.ts). Those get large pictures by name only ("sync")
+// and ask the page for the content of the ones a card needs ({ need }).
+
+import { encodeSmall } from "./smallpicture";
 
 type Exports = {
 	memory: WebAssembly.Memory;
@@ -13,6 +18,15 @@ type Exports = {
 	): number;
 	vfs_remove(pathPtr: number, pathLen: number): void;
 	vfs_clear(): void;
+	vfs_stub(pathPtr: number, pathLen: number): number;
+	vfs_fill(
+		pathPtr: number,
+		pathLen: number,
+		dataPtr: number,
+		dataLen: number,
+	): number;
+	trim(limit: number): number;
+	request_input(ptr: number, len: number): void;
 	request(ptr: number, len: number): number;
 	result_json_ptr(): number;
 	result_json_len(): number;
@@ -30,12 +44,29 @@ const failedUrls = new Set<string>();
 type Reply = {
 	error?: string;
 	missing_urls?: string[];
+	missing_files?: string[];
 	diagnostics?: unknown[];
 	[key: string]: unknown;
 };
 
+/** What a background render asks besides the card (pool.ts). */
+type Background = {
+	/** Large files the card probably uses, asked for before it is drawn. */
+	hint?: string[];
+	/** Bytes of decoded pictures kept for the next card. */
+	cache?: number;
+};
+
 type Msg = { id: number } & (
-	| { op: "init"; url: string }
+	| { op: "init"; url: string; module?: WebAssembly.Module }
+	| {
+			op: "sync";
+			put: [string, Uint8Array][];
+			stubs: string[];
+			remove: string[];
+	  }
+	/** The answer to { need }: files in the order asked for. */
+	| { op: "fill"; files: [string, Uint8Array | undefined][] }
 	| { op: "limits"; limits: object }
 	| { op: "files"; files: [string, Uint8Array][] }
 	| { op: "put"; path: string; data: Uint8Array }
@@ -44,16 +75,21 @@ type Msg = { id: number } & (
 	| { op: "strings"; lang?: string }
 	| { op: "names"; args: object }
 	| { op: "memory" }
-	| { op: "render"; args: object }
-	| { op: "encode"; args: object; encodings: Encoding[] }
+	| ({
+			op: "render";
+			args: object;
+			/** Answer with a small WebP file (PNG where the browser cannot) of this quality, not the pixels. */
+			picture?: number;
+	  } & Background)
+	| ({ op: "encode"; args: object; encodings: Encoding[] } & Background)
 	| { op: "pdfBegin"; print?: object }
 	| { op: "pdfBack"; args: object }
-	| { op: "pdfPage"; args: object }
+	| { op: "pdfPage"; args: object; prepared?: Uint8Array }
 	| { op: "pdfFinish" }
 	| { op: "sheetBegin"; cols: number; rows: number }
-	| { op: "sheetCard"; args: object }
+	| { op: "sheetCard"; args: object; prepared?: Uint8Array }
 	| { op: "sheetFinish"; file?: SheetFile }
-	| { op: "svg"; args: object }
+	| ({ op: "svg"; args: object } & Background)
 	| { op: "renderAll"; args: object; ids: string[] }
 	| { op: "measure"; args: object; cards: number[] }
 	| {
@@ -179,6 +215,49 @@ function put(path: string, data: Uint8Array) {
 	);
 }
 
+const byName = (path: string, fn: (ptr: number, len: number) => unknown) => {
+	const p = encoder.encode(path);
+	withBytes(p, (ptr) => fn(ptr, p.length));
+};
+
+/** Hands the next request bytes that another worker made. */
+function giveInput(data: Uint8Array) {
+	const x = wasm!;
+	const ptr = x.alloc(data.length);
+	if (!ptr) throw new Error("out of memory");
+	new Uint8Array(x.memory.buffer, ptr >>> 0, data.length).set(data);
+	x.request_input(ptr, data.length);
+}
+
+/** Files known by name only (their content comes when a card needs it). */
+const stubs = new Set<string>();
+/** The decoded pictures were dropped after this card. */
+let trimmed = false;
+/** Stubs whose content is here. */
+const filled = new Set<string>();
+let onFill: ((files: [string, Uint8Array | undefined][]) => void) | null = null;
+
+/** Asks the page for the content of files known by name; whether any came. */
+async function fetchFiles(paths: string[]): Promise<boolean> {
+	const need = paths.filter((p) => stubs.has(p) && !filled.has(p));
+	if (!need.length) return false;
+	const files = await new Promise<[string, Uint8Array | undefined][]>((res) => {
+		onFill = res;
+		(self as unknown as Worker).postMessage({ need });
+	});
+	for (const [path, data] of files) {
+		if (!data) continue;
+		byName(path, (pp, n) =>
+			withBytes(data, (dp) => wasm!.vfs_fill(pp, n, dp, data.length)),
+		);
+		filled.add(path);
+	}
+	return true;
+}
+
+/** The engine said no to the request; it is fine for the next one. */
+class Refused extends Error {}
+
 function request(req: object): { json: Reply; bin: Uint8Array } {
 	const x = wasm!;
 	const body = encoder.encode(JSON.stringify(req));
@@ -193,7 +272,7 @@ function request(req: object): { json: Reply; bin: Uint8Array } {
 			),
 		),
 	);
-	if (rc > 0) throw new Error(json.error ?? "request failed");
+	if (rc > 0) throw new Refused(json.error ?? "request failed");
 	const bin = new Uint8Array(
 		x.memory.buffer,
 		x.result_bin_ptr() >>> 0,
@@ -218,15 +297,59 @@ async function fetchMissing(urls: string[]): Promise<boolean> {
 	return any;
 }
 
-async function render(args: object, op: "render" | "svg" = "render") {
+async function render(
+	args: object,
+	op: "render" | "svg" = "render",
+	extra: Background = {},
+) {
+	if (extra.hint?.length) await fetchFiles(extra.hint);
 	let r = request({ op, ...args });
+	// A picture can name another (an SVG file), so more than once.
+	while (
+		r.json.missing_files?.length &&
+		(await fetchFiles(r.json.missing_files))
+	)
+		r = request({ op, ...args });
 	if (
 		r.json.missing_urls?.length &&
 		(await fetchMissing(r.json.missing_urls))
 	) {
 		r = request({ op, ...args });
 	}
+	if (extra.cache !== undefined && wasm!.trim(extra.cache)) {
+		filled.clear();
+		trimmed = true;
+	}
 	return r;
+}
+
+/** The pixels of a render as a small picture file, at the size the scale gives the card; null where that fails. */
+async function pictureOf(
+	r: { json: Reply; bin: Uint8Array },
+	scale: number,
+	quality: number,
+): Promise<Blob | null> {
+	const w = Number(r.json.width);
+	const h = Number(r.json.height);
+	if (!r.bin.length || !w || !h) return null;
+	const tw = Math.max(
+		1,
+		Math.round((Number(r.json.canvas_width) || w / scale) * scale),
+	);
+	const th = Math.max(
+		1,
+		Math.round((Number(r.json.canvas_height) || h / scale) * scale),
+	);
+	const pixels = new ImageData(
+		new Uint8ClampedArray(
+			r.bin.buffer as ArrayBuffer,
+			r.bin.byteOffset,
+			r.bin.length,
+		),
+		w,
+		h,
+	);
+	return encodeSmall(pixels, tw, th, quality);
 }
 
 async function handle(
@@ -234,12 +357,35 @@ async function handle(
 ): Promise<{ result: unknown; transfer?: Transferable[] }> {
 	switch (msg.op) {
 		case "init": {
-			const { instance } = await WebAssembly.instantiateStreaming(
-				fetch(msg.url),
-				{},
-			);
+			// The compiled module goes back to the page, for the other workers.
+			const module =
+				msg.module ?? (await WebAssembly.compileStreaming(fetch(msg.url)));
+			const instance = await WebAssembly.instantiate(module, {});
 			wasm = instance.exports as unknown as Exports;
-			return { result: request({ op: "info" }).json };
+			return {
+				result: {
+					...request({ op: "info" }).json,
+					...(msg.module ? {} : { module }),
+				},
+			};
+		}
+		case "sync": {
+			for (const path of msg.remove) {
+				byName(path, (p, n) => wasm!.vfs_remove(p, n));
+				stubs.delete(path);
+				filled.delete(path);
+			}
+			for (const [path, data] of msg.put) {
+				put(path, data);
+				stubs.delete(path);
+				filled.delete(path);
+			}
+			for (const path of msg.stubs) {
+				byName(path, (p, n) => wasm!.vfs_stub(p, n));
+				stubs.add(path);
+				filled.delete(path);
+			}
+			return { result: null };
 		}
 		case "limits":
 			return { result: request({ op: "limits", limits: msg.limits }).json };
@@ -276,12 +422,17 @@ async function handle(
 			// The engine's memory never shrinks: this is the most any request needed.
 			return { result: { bytes: wasm?.memory.buffer.byteLength ?? 0 } };
 		case "render": {
-			const r = await render(msg.args);
+			const r = await render(msg.args, "render", msg);
+			if (msg.picture !== undefined) {
+				const scale = (msg.args as { scale?: number }).scale ?? 1;
+				const blob = await pictureOf(r, scale, msg.picture);
+				return { result: { ...r.json, blob, bin: new Uint8Array() } };
+			}
 			return { result: { ...r.json, bin: r.bin }, transfer: [r.bin.buffer] };
 		}
 		case "encode": {
 			// One render as pixels, then every browser format from them.
-			const r = await render({ ...msg.args, format: "rgba" });
+			const r = await render({ ...msg.args, format: "rgba" }, "render", msg);
 			const w = Number(r.json.width);
 			const h = Number(r.json.height);
 			const files =
@@ -303,7 +454,14 @@ async function handle(
 		case "pdfBack":
 			return { result: request({ op: "pdf_back", ...msg.args }).json };
 		case "pdfPage":
-			return { result: request({ op: "pdf_page", ...msg.args }).json };
+			if (msg.prepared) giveInput(msg.prepared);
+			return {
+				result: request({
+					op: "pdf_page",
+					...msg.args,
+					...(msg.prepared ? { prepared: true } : {}),
+				}).json,
+			};
 		case "pdfFinish": {
 			const r = request({ op: "pdf_finish" });
 			return { result: { ...r.json, bin: r.bin }, transfer: [r.bin.buffer] };
@@ -314,7 +472,14 @@ async function handle(
 					.json,
 			};
 		case "sheetCard":
-			return { result: request({ op: "sheet_card", ...msg.args }).json };
+			if (msg.prepared) giveInput(msg.prepared);
+			return {
+				result: request({
+					op: "sheet_card",
+					...msg.args,
+					...(msg.prepared ? { prepared: true } : {}),
+				}).json,
+			};
 		case "sheetFinish": {
 			const f = msg.file ?? { format: "png" };
 			if (f.format !== "webp") {
@@ -338,7 +503,7 @@ async function handle(
 			return { result: { ...r.json, bin }, transfer: [bin.buffer] };
 		}
 		case "svg": {
-			const r = await render(msg.args, "svg");
+			const r = await render(msg.args, "svg", msg);
 			return { result: { ...r.json, bin: r.bin }, transfer: [r.bin.buffer] };
 		}
 		case "renderAll": {
@@ -459,16 +624,29 @@ async function handle(
 
 self.onmessage = async (e: MessageEvent) => {
 	const msg: Msg = e.data;
+	if (msg.op === "fill") {
+		onFill?.(msg.files);
+		onFill = null;
+		return;
+	}
+	trimmed = false;
 	try {
 		const { result, transfer } = await handle(msg);
 		(self as unknown as Worker).postMessage(
-			{ id: msg.id, ok: true, result },
+			{
+				id: msg.id,
+				ok: true,
+				result,
+				memory: wasm?.memory.buffer.byteLength ?? 0,
+				trimmed,
+			},
 			transfer ?? [],
 		);
 	} catch (err) {
 		(self as unknown as Worker).postMessage({
 			id: msg.id,
 			ok: false,
+			refused: err instanceof Refused,
 			error: String((err as Error)?.message ?? err),
 		});
 	}

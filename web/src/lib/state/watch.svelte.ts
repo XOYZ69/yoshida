@@ -1,10 +1,11 @@
 // The watch strip's state: which cards it shows, their small renders, the
 // pins (kept in this browser per project and set) and whether it is open.
 //
-// The renders share the one worker with the main preview, so they only run
-// when the editor is idle: no preview drawing, no drag, no check pending, no
-// export, and no click or key for a moment. One card at a time, at a small
-// scale, and only cards whose inputs changed since their last render. Nothing
+// They only run when the editor is idle: no preview drawing, no drag, no
+// check pending, no export, and no click or key for a moment. One card at a
+// time (they are few and small), on a render worker beside the preview's
+// (lib/pool.ts), or on the preview's with one core. Only cards whose inputs
+// changed since their last render. Nothing
 // runs while the strip is closed or another stage or the JSON view is shown.
 import type {
 	CardInfo,
@@ -59,7 +60,7 @@ export type WatchTarget = {
 
 type Host = {
 	readonly project: Project;
-	readonly engine: Pick<Engine, "render">;
+	readonly engine: Pick<Engine, "background" | "parallel">;
 	/** What to watch; null when nothing can be (no set, a component on its own). */
 	target: () => WatchTarget | null;
 	/**
@@ -465,8 +466,10 @@ export class Watch {
 		this.#timer = undefined;
 		if (this.#running || !this.live) return;
 		// Slow cards wait for a longer pause: a render cannot be stopped once
-		// started, and an edit made meanwhile waits for it.
-		const need = Math.min(MAX_QUIET_MS, Math.max(QUIET_MS, 4 * this.#slowest));
+		// started, and with one core an edit made meanwhile waits for it.
+		const need = this.#host.engine.parallel
+			? QUIET_MS
+			: Math.min(MAX_QUIET_MS, Math.max(QUIET_MS, 4 * this.#slowest));
 		const quiet = performance.now() - this.#lastInput;
 		if (!this.#host.idle() || quiet < need) {
 			this.poke(Math.max(RETRY_MS, need - quiet));
@@ -483,7 +486,7 @@ export class Watch {
 		const t0 = performance.now();
 		let thumb: Thumb;
 		try {
-			const r = await this.#host.engine.render({
+			const r = await this.#host.engine.background({
 				set: t.set.name,
 				card: next.pick.index,
 				...renderClock(),

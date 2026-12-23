@@ -334,6 +334,61 @@ ok(
 await q.close();
 ok("full saturation is the plain colour", (await css("--accent")) === accent);
 
+// ------------------------------------------------------------ performance
+
+{
+	const pick = async (label, option) => {
+		await win.locator(`button[aria-label="${label}"]`).click();
+		await p.getByRole("option", { name: option }).first().click();
+	};
+	const shown = (label) =>
+		win.locator(`button[aria-label="${label}"]`).innerText();
+	const cores = "Cores to render on";
+	const memory = "Memory for rendering";
+	ok(
+		"cores and memory are on Auto, with what that is",
+		/^Auto \(\d+\)$/.test((await shown(cores)).trim()) &&
+			/^Auto \([12] GB\)$/.test((await shown(memory)).trim()),
+		`${await shown(cores)}, ${await shown(memory)}`,
+	);
+	await pick(cores, /^1$/);
+	await pick(memory, "512 MB");
+	const kept = await stored("yoshida.settings");
+	ok(
+		"both are kept",
+		kept.cores === 1 && kept.memory === 512,
+		JSON.stringify(kept),
+	);
+	/** The render workers after the Review stage drew its proxies. */
+	const workers = async () => {
+		await p.keyboard.press("Escape");
+		await blur();
+		await p.keyboard.press("2");
+		await p.keyboard.press("5");
+		await p.waitForFunction(() => {
+			const t = document.querySelectorAll("[data-testid=review-thumb]");
+			return t.length && [...t].every((e) => e.dataset.rendered === "true");
+		});
+		const n = p.workers().length;
+		await p.keyboard.press("2");
+		await p.keyboard.press("Control+,");
+		await win.waitFor();
+		return n;
+	};
+	ok("one core: no workers beside the preview's", (await workers()) === 1);
+	const all = await p.evaluate(() => navigator.hardwareConcurrency);
+	if (all > 1) {
+		await pick(cores, /^2$/);
+		await p.reload();
+		await rendered();
+		await p.keyboard.press("Control+,");
+		const n = await workers();
+		ok("two cores: at most two beside it", n >= 2 && n <= 3, `${n}`);
+	}
+	await pick(cores, "Auto");
+	await pick(memory, "Auto");
+}
+
 // ------------------------------------------------------------ where it is kept
 
 const where = () => win.locator(".where").innerText();

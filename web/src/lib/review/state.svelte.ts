@@ -7,6 +7,8 @@ import { hostWord, isDesktop, keptWhere } from "../desktop.ts";
 import type { CardInfo, Diagnostic, Engine, SetInfo } from "../engine";
 import { renderClock } from "../engine";
 import { designFingerprint } from "../qa";
+import { budget } from "../settings/state.svelte";
+import { encodeSmall } from "../smallpicture";
 import type { Project } from "../state/project.svelte";
 import type { Review } from "../state/review.svelte";
 import { loadPref, savePref } from "../ui/drag";
@@ -27,7 +29,7 @@ import {
 	valueChanges,
 } from "./diff";
 import type { Filter, ProblemFilter, StatusFilter } from "./items";
-import { encodeSmall, PROXY_BOX, pixelsOf, Thumbs } from "./thumbs.svelte";
+import { PROXY_BOX, pixelsOf, Thumbs } from "./thumbs.svelte";
 
 export type View = "grid" | "large" | "diff";
 export type DiffMode = "side" | "swipe" | "pixels";
@@ -70,7 +72,7 @@ export type CardDiff =
 
 type Host = {
 	readonly project: Project;
-	readonly engine: Pick<Engine, "render">;
+	readonly engine: Pick<Engine, "render" | "picture" | "lanes" | "parallel">;
 	readonly review: Review;
 	/** Whether the Review stage is shown. */
 	shown: () => boolean;
@@ -121,6 +123,7 @@ export class ReviewStageUi {
 		this.thumbs = new Thumbs({
 			project: host.project,
 			engine: host.engine,
+			cap: () => budget().proxies,
 			shown: () => host.shown() && this.view === "grid",
 			idle: host.idle,
 			checked: host.checked,

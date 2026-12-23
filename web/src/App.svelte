@@ -214,7 +214,7 @@
 	import { History, type Snapshot } from "./lib/state/history.svelte";
 	import { DesignPanels } from "./lib/state/layout.svelte";
 	import SettingsWindow from "./lib/settings/SettingsWindow.svelte";
-	import { closeSettings, openSettings, prefs, setLabel, setLabelByName, settingsWindow } from "./lib/settings/state.svelte";
+	import { appThreads, budget, closeSettings, computer, openSettings, prefs, setLabel, setLabelByName, settingsWindow } from "./lib/settings/state.svelte";
 	import {
 		deleteProject,
 		formatAge,
@@ -369,6 +369,7 @@
 	}
 
 	const engine = new Engine();
+	$effect(() => engine.setBudget(budget()));
 	// "dev" for a preview build, known once the engine has loaded.
 	let channel = $state("");
 
@@ -1136,6 +1137,9 @@
 				server = await res.json();
 			// The app starts its own renderer: always use it (it is the fast one).
 			if (server?.render && isDesktop()) useServer = true;
+			// WebKit tells 8 cores at most; the renderer knows how many there are.
+			if (isDesktop() && server?.threads)
+				computer.cores = Math.max(computer.cores, server.threads);
 		} catch {
 			server = null;
 		}
@@ -2132,7 +2136,7 @@
 		let p = thumbCache.get(key);
 		if (!p) {
 			p = engine
-				.render({
+				.background({
 					set: project.setName,
 					card: i,
 					...renderClock(),
@@ -4645,6 +4649,9 @@
 		},
 		get useServer() {
 			return useServer;
+		},
+		get threads() {
+			return isDesktop() ? appThreads() : 0;
 		},
 		get busy() {
 			return busy;

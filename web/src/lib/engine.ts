@@ -1,8 +1,10 @@
 // Main-thread client for the render worker, plus the shapes the core returns.
 
+import type { Budget } from "./budget";
 import type { Placed } from "./design";
 import type { PrintRequest } from "./exportPlan";
 import type { EvalResult } from "./expr/live";
+import { Ahead, type CardRequest, RenderPool } from "./pool";
 
 export type Severity = "error" | "warning" | "hint";
 
@@ -161,7 +163,9 @@ export type RenderArgs = {
 	now: string;
 	preview: boolean;
 	/** "jpg": a JPEG file from the core's encoder, as `yoshida render --jpg` writes it. */
-	format: "rgba" | "png" | "png16" | "jpg";
+	format: "rgba" | "png" | "png16" | "jpg" | "page";
+	/** "page" (a page of an image PDF, for `pdfPage`): with crop marks. */
+	crop_marks?: boolean;
 	layout?: boolean;
 	/**
 	 * Bitmap pixels per canvas pixel: below 1 a proxy render for the
@@ -350,6 +354,14 @@ export class Engine {
 	version = "";
 	/** "dev" for a preview build from the dev branch, empty for a release build. */
 	channel = "";
+	/** The cards of the last check, to guess which pictures one draws. */
+	private cards = new Map<string, CardInfo[]>();
+	/** Render workers for what can wait (pool.ts); off with one core. */
+	private pool = new RenderPool({
+		previewBusy: () => this.pending.size > 0,
+		fallback: (msg) => this.call(msg),
+		valuesOf: (set, card) => this.cards.get(set)?.[card]?.values,
+	});
 
 	constructor() {
 		this.worker = new Worker(new URL("./worker.ts", import.meta.url), {
@@ -366,7 +378,55 @@ export class Engine {
 			this.pending.delete(id);
 			if (ok) p.resolve(result);
 			else p.reject(new Error(error));
+			if (!this.pending.size) this.pool.pump();
 		};
+	}
+
+	/** How many cores and how much memory background renders may use. */
+	setBudget(b: Budget) {
+		this.pool.setBudget(b);
+	}
+
+	/** How many cards to ask for at a time with `background`. */
+	get lanes() {
+		return this.pool.size;
+	}
+
+	/** Whether background renders have workers of their own, so the preview never waits for one. */
+	get parallel() {
+		return this.pool.on;
+	}
+
+	/** One card drawn beside the preview, where there is more than one core for it. */
+	private card<T>(msg: CardRequest, group?: object): Promise<T> {
+		return this.pool.on ? this.pool.run<T>(msg, group) : this.call<T>(msg);
+	}
+
+	/** Like `render`, for what can wait: not the preview. */
+	background(args: RenderArgs) {
+		return this.card<RenderResult>({ op: "render", args });
+	}
+
+	/** Like `background`, answered with a small WebP file of this quality (`blob`; null when nothing was drawn). */
+	picture(args: Omit<RenderArgs, "format">, quality = 0.85) {
+		return this.card<RenderResult & { blob: Blob | null }>({
+			op: "render",
+			args: { ...args, format: "rgba" },
+			picture: quality,
+		});
+	}
+
+	/**
+	 * The cards of an export, drawn a few ahead on the render workers and
+	 * answered in the order asked (`Ahead`), whichever is done first.
+	 */
+	ahead<T = RenderResult & { files?: Uint8Array[] }>(list: CardRequest[]) {
+		const group = {};
+		return new Ahead<T>(
+			list.map((msg) => () => this.card<T>(msg, group)),
+			() => this.lanes,
+			() => this.pool.drop(group),
+		);
 	}
 
 	private call<T>(
@@ -386,12 +446,17 @@ export class Engine {
 	}
 
 	async init(): Promise<void> {
-		const info = await this.call<{ version: string; channel?: string }>({
+		const info = await this.call<{
+			version: string;
+			channel?: string;
+			module?: WebAssembly.Module;
+		}>({
 			op: "init",
 			url: new URL("yoshida.wasm", document.baseURI).href,
 		});
 		this.version = info.version;
 		this.channel = info.channel ?? "";
+		this.pool.module = info.module ?? null;
 	}
 
 	/**
@@ -401,10 +466,12 @@ export class Engine {
 	 */
 	async setLimits(limits: CoreLimits): Promise<CoreLimits> {
 		const r = await this.call<{ limits: CoreLimits }>({ op: "limits", limits });
+		this.pool.setLimits(limits);
 		return r.limits;
 	}
 
 	setFiles(files: Map<string, Uint8Array>) {
+		this.pool.setFiles(files);
 		// Copies, so the caller keeps its buffers.
 		return this.call<null>({
 			op: "files",
@@ -413,15 +480,18 @@ export class Engine {
 	}
 
 	put(path: string, data: Uint8Array) {
+		this.pool.put(path, data);
 		return this.call<null>({ op: "put", path, data: data.slice() });
 	}
 
 	remove(path: string) {
+		this.pool.remove(path);
 		return this.call<null>({ op: "remove", path });
 	}
 
 	async check(lang?: string) {
 		const r = await this.call<CheckResult>({ op: "check", lang });
+		this.cards = new Map(r.project?.sets.map((s) => [s.name, s.cards]));
 		// Item fields come as "text" or { type, options, default }.
 		for (const s of [...(r.project?.sets ?? []), ...(r.components ?? [])])
 			for (const p of s.params) {
@@ -607,30 +677,38 @@ export class Engine {
 		});
 	}
 
-	pdfPage(args: {
-		set: string;
-		card: number;
-		date: string;
-		now: string;
-		crop_marks: boolean;
-		/**
-		 * Pixels per canvas pixel: of the page image (default 1), or with
-		 * `vector` of the parts that stay pixels (default 2).
-		 */
-		scale?: number;
-		/** Draw the page as vectors instead of as an image. */
-		vector?: boolean;
-	}) {
+	/** `prepared`: the card already drawn by `ahead` as a "page" (with its crop marks). */
+	pdfPage(
+		args: {
+			set: string;
+			card: number;
+			date: string;
+			now: string;
+			crop_marks: boolean;
+			/**
+			 * Pixels per canvas pixel: of the page image (default 1), or with
+			 * `vector` of the parts that stay pixels (default 2).
+			 */
+			scale?: number;
+			/** Draw the page as vectors instead of as an image. */
+			vector?: boolean;
+		},
+		prepared?: Uint8Array,
+	) {
 		return this.call<{
 			pages: number;
 			diagnostics: Diagnostic[];
 			/** Print layout: cards placed so far, and false for a card of another size than the first. */
 			cards?: number;
 			fits?: boolean;
-		}>({
-			op: "pdfPage",
-			args,
-		});
+		}>(
+			{
+				op: "pdfPage",
+				args,
+				prepared,
+			},
+			prepared && [prepared.buffer],
+		);
 	}
 
 	pdfFinish() {
@@ -654,16 +732,24 @@ export class Engine {
 		return this.call<{ cards: number }>({ op: "sheetBegin", cols, rows });
 	}
 
-	sheetCard(args: {
-		set: string;
-		card: number;
-		date: string;
-		now: string;
-		/** Pixels per canvas pixel (default 1). */
-		scale?: number;
-		/** The cell, 0 to cols * rows - 1; the next free cell when left out. */
-		slot?: number;
-	}) {
+	/** `prepared`: the card's RGBA pixels, already drawn by `ahead`. */
+	sheetCard(
+		args: {
+			set: string;
+			card: number;
+			date: string;
+			now: string;
+			/** Pixels per canvas pixel (default 1). */
+			scale?: number;
+			/** The cell, 0 to cols * rows - 1; the next free cell when left out. */
+			slot?: number;
+			/** With `prepared`: the size and the dpi of its render. */
+			width?: number;
+			height?: number;
+			dpi?: number;
+		},
+		prepared?: Uint8Array,
+	) {
 		return this.call<{
 			/** Cards placed in order (not those put into a `slot`). */
 			cards: number;
@@ -672,7 +758,7 @@ export class Engine {
 			/** Every cell is taken. */
 			full: boolean;
 			diagnostics: Diagnostic[];
-		}>({ op: "sheetCard", args });
+		}>({ op: "sheetCard", args, prepared }, prepared && [prepared.buffer]);
 	}
 
 	/**
