@@ -418,6 +418,8 @@ fn designEntry(arena: Allocator, d: *const Design, l: *const design_mod.Layer, s
 pub const Options = struct {
     /// Report every needed text without a string [1124] (`check --lang`).
     hints: bool = false,
+    /// When set, counts those texts (each once), hints or not.
+    missing: ?*usize = null,
 };
 
 /// The project with the texts of language `code` in place of the source
@@ -450,6 +452,8 @@ pub fn apply(arena: Allocator, diags: *diag.List, vfs: project.Vfs, proj: *const
     if (missing) try diags.add(.{ .severity = .warning, .code = 1123, .file = try stringsPath(arena, code), .path = "", .message = try diags.fmt("there is no strings file for '{s}': every text is drawn in the source language ({s})", .{ code, langs.source }), .hint = "add the file, or let the editor's Translate stage write it" });
     var used: std.AutoHashMapUnmanaged(usize, void) = .empty;
     const entries = try collectAll(arena, &out);
+    // The texts without a string so far: sets can share cards and designs.
+    var without: std.StringHashMapUnmanaged(void) = .empty;
 
     // Card texts.
     for (sets, 0..) |*set, si| {
@@ -461,14 +465,18 @@ pub fn apply(arena: Allocator, diags: *diag.List, vfs: project.Vfs, proj: *const
                 try used.put(arena, @intFromPtr(n), {});
                 if (cards == null) cards = try arena.dupe(project.Card, set.cards);
                 try putCardText(arena, &cards.?[e.index], set.design, e, n.data.string);
-            } else if (opts.hints and e.needed) try missingHint(arena, diags, vfs, e, code);
+            } else if ((opts.hints or opts.missing != null) and e.needed) {
+                const k = try std.fmt.allocPrint(arena, "{s}\x00{s}\x00{s}", .{ e.file, e.card.?, e.key });
+                if ((try without.getOrPut(arena, k)).found_existing) continue;
+                if (opts.missing) |n| n.* += 1;
+                if (opts.hints) try missingHint(arena, diags, vfs, e, code);
+            }
         }
         if (cards) |c| set.cards = c;
     }
 
     // Design texts, once per design (sets may share one).
     var done: std.AutoHashMapUnmanaged(usize, []const ?design_mod.Tmpl) = .empty;
-    var hinted: std.StringHashMapUnmanaged(void) = .empty;
     for (sets, 0..) |*set, si| {
         const d = set.design;
         if (done.get(@intFromPtr(d))) |texts| {
@@ -488,10 +496,11 @@ pub fn apply(arena: Allocator, diags: *diag.List, vfs: project.Vfs, proj: *const
                     @memset(texts.?, null);
                 }
                 texts.?[e.index] = t;
-            } else if (opts.hints and e.needed) {
+            } else if ((opts.hints or opts.missing != null) and e.needed) {
                 const k = try std.fmt.allocPrint(arena, "{s}\x00{s}", .{ e.file, e.key });
-                if ((try hinted.getOrPut(arena, k)).found_existing) continue;
-                try missingHint(arena, diags, vfs, e, code);
+                if ((try without.getOrPut(arena, k)).found_existing) continue;
+                if (opts.missing) |n| n.* += 1;
+                if (opts.hints) try missingHint(arena, diags, vfs, e, code);
             }
         }
         set.texts = texts orelse &.{};
@@ -688,15 +697,30 @@ pub const Translation = struct { code: []const u8, project: project.Project };
 
 /// Checks the strings file of every target language that has one
 /// (`yoshida check` without `--lang`): its shape, the templates of design
-/// strings and strings that match no text. No hints. Gives the project
-/// in each of those languages, for the caller to evaluate its cards: what
-/// goes wrong only while a card is drawn shows up there.
+/// strings and strings that match no text. The texts without a string are
+/// one hint per language with their number [1124] (`--lang` lists them),
+/// also for a language that has no strings file yet. Gives the project in
+/// each language with one, for the caller to evaluate its cards: what goes
+/// wrong only while a card is drawn shows up there.
 pub fn checkAll(arena: Allocator, diags: *diag.List, vfs: project.Vfs, proj: *const project.Project) Allocator.Error![]Translation {
     const langs = proj.languages orelse return &.{};
     var out: std.ArrayList(Translation) = .empty;
     for (langs.targets) |code| {
-        if (vfs.read(try stringsPath(arena, code)) == null) continue;
-        try out.append(arena, .{ .code = code, .project = try apply(arena, diags, vfs, proj, code, .{}) });
+        const path = try stringsPath(arena, code);
+        const there = vfs.read(path) != null;
+        var missing: usize = 0;
+        // Without a file only the count is wanted, not the warning.
+        var scratch = diag.List.init(arena);
+        const p = try apply(arena, if (there) diags else &scratch, vfs, proj, code, .{ .missing = &missing });
+        if (missing > 0) try diags.add(.{
+            .severity = .hint,
+            .code = 1124,
+            .file = if (there) path else "yoshida.json",
+            .path = if (there) "" else "/languages",
+            .message = try diags.fmt("{d} text(s) have no '{s}' string{s}: the source text is drawn", .{ missing, code, if (there) "" else " (there is no strings file)" }),
+            .hint = try diags.fmt("check --lang {s} lists them", .{code}),
+        });
+        if (there) try out.append(arena, .{ .code = code, .project = p });
     }
     return out.items;
 }

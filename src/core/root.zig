@@ -13,6 +13,7 @@ pub const exprjson = @import("exprjson.zig");
 pub const design = @import("design.zig");
 pub const project = @import("project.zig");
 pub const lang = @import("lang.zig");
+pub const langfit = @import("langfit.zig");
 pub const raster = @import("raster.zig");
 pub const text = @import("text.zig");
 pub const vector = @import("vector.zig");

@@ -83,8 +83,10 @@ const usage =
     \\        "languages": the strings of lang/CODE.strings.json replace the
     \\        source texts, and render writes into <out>/CODE/. check --lang
     \\        also gives a hint for every text without a string; check
-    \\        without --lang checks every strings file and evaluates the
-    \\        cards in each of those languages too.
+    \\        without --lang checks every strings file, evaluates the cards
+    \\        in each of those languages too and counts the texts without a
+    \\        string. Both warn about text drawn much smaller than in the
+    \\        source language.
     \\jobs    --jobs N is the number of cards worked on at a time (default: one
     \\        per CPU). The files and messages are the same for every N; a
     \\        lower one takes less memory.
@@ -309,7 +311,14 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
         // indexes out of range) only show up while a card is evaluated:
         // in the source language, then in every language with strings.
         var source: cards.Source = .{ .gpa = gpa, .tasks = &.{}, .options = .{ .render = .{ .date = date, .now = now, .utc_offset = utc_offset } }, .files = .{ .disk = &disk }, .image_bytes = cards.imageMemory(memory, jobs) };
-        checked_cards = try checkCards(io, arena, &source, .{ .jobs = jobs, .bytes = memory / 2 }, &proj, translations, args.set, args.card, &diags, err);
+        // --lang: that language, with the source for the text sizes.
+        const only_lang = if (args.lang) |code| (if (proj.languages) |l| !std.mem.eql(u8, l.source, code) else false) else false;
+        if (only_lang) {
+            const one = try arena.alloc(y.lang.Translation, 1);
+            one[0] = .{ .code = args.lang.?, .project = proj };
+            translations = one;
+        }
+        checked_cards = try checkCards(io, arena, &source, .{ .jobs = jobs, .bytes = memory / 2 }, if (only_lang) &source_proj else &proj, translations, args.set, args.card, only_lang, &diags, err);
     }
     // Only `check` looks at the review: open points never keep a card from
     // being rendered.
@@ -713,10 +722,12 @@ fn parseArgs(arena: Allocator, argv: []const [:0]const u8) !Args {
 }
 
 /// Evaluates the cards of `proj` without drawing them (`yoshida check`),
-/// then those of each translation; returns the cards of `proj` checked.
-/// A problem of a translation is told with its language ("in 'en': ...");
-/// one the source language has too is not repeated.
-fn checkCards(io: Io, arena: Allocator, source: *cards.Source, limits: ordered.Limits, proj: *const y.project.Project, translations: []const y.lang.Translation, only_set: ?[]const u8, only_card: ?[]const u8, diags: *y.diag.List, err: *Io.Writer) !usize {
+/// then those of each translation, whose text sizes are compared with the
+/// source's (`y.langfit`). Returns the cards checked in one language.
+/// `only_lang` (`check --lang`): the source is evaluated for its sizes only.
+/// Otherwise a problem of a translation is told with its language ("in
+/// 'en': ..."), and one the source language has too is not repeated.
+fn checkCards(io: Io, arena: Allocator, source: *cards.Source, limits: ordered.Limits, proj: *const y.project.Project, translations: []const y.lang.Translation, only_set: ?[]const u8, only_card: ?[]const u8, only_lang: bool, diags: *y.diag.List, err: *Io.Writer) !usize {
     var tasks: std.ArrayList(cards.Task) = .empty;
     // Where the cards of each language end in `tasks`.
     const ends = try arena.alloc(usize, translations.len + 1);
@@ -733,6 +744,12 @@ fn checkCards(io: Io, arena: Allocator, source: *cards.Source, limits: ordered.L
         end.* = tasks.items.len;
     }
     source.tasks = tasks.items;
+    source.options.sizes = translations.len > 0;
+    // The sizes of the cards in the source language, in the order of `tasks`;
+    // the cards of a translation come in the same order.
+    const sizes = try arena.alloc([]const y.langfit.Size, if (translations.len > 0) ends[0] else 0);
+    @memset(sizes, &.{});
+    var ignored = y.diag.List.init(arena);
     var made = cards.Cards.init(io, source.gpa, source, tasks.items.len, limits);
     defer made.deinit();
     made.start();
@@ -740,13 +757,26 @@ fn checkCards(io: Io, arena: Allocator, source: *cards.Source, limits: ordered.L
     var done: usize = 0;
     for (ends, 0..) |end, ti| {
         const before = diags.items.items.len;
+        const start = done;
         while (done < end) : (done += 1) {
             var c = made.next();
             defer c.deinit(source.gpa);
-            try c.report(diags, err);
-            if (c.drawn and ti == 0) checked += 1;
+            const skip = only_lang and ti == 0;
+            try c.report(if (skip) &ignored else diags, err);
+            if (c.drawn and ti == @intFromBool(only_lang)) checked += 1;
+            if (sizes.len == 0) continue;
+            if (ti == 0) {
+                const kept = try arena.dupe(y.langfit.Size, c.sizes);
+                sizes[done] = kept;
+                continue;
+            }
+            const t = tasks.items[done];
+            const of = done - start;
+            // A set that is broken in one language only would shift them.
+            if (of >= sizes.len or tasks.items[of].index != t.index or !std.mem.eql(u8, tasks.items[of].set.name, t.set.name)) continue;
+            try y.langfit.compare(diags, t.set, t.set.cards[t.index].id, tasks.items[of].set.lang, sizes[of], c.sizes);
         }
-        if (ti == 0) continue;
+        if (ti == 0 or only_lang) continue;
         // What is new in this language (`add` drops what the source
         // language has too) gets the language in front.
         for (diags.items.items[before..]) |*d| d.message = try std.fmt.allocPrint(arena, "in '{s}': {s}", .{ translations[ti - 1].code, d.message });
@@ -1704,7 +1734,7 @@ test "check evaluates the cards in every language with strings" {
     var source: cards.Source = .{ .gpa = std.testing.allocator, .tasks = &.{}, .options = .{ .render = .{ .date = "2026-01-01" } }, .files = .{ .vfs = mem.vfs() } };
     var buf: [64]u8 = undefined;
     var w: Io.Writer = .fixed(&buf);
-    const checked = try checkCards(std.testing.io, a, &source, .{ .jobs = 2, .bytes = 1 << 20 }, &proj, translations, null, null, &diags, &w);
+    const checked = try checkCards(std.testing.io, a, &source, .{ .jobs = 2, .bytes = 1 << 20 }, &proj, translations, null, null, false, &diags, &w);
     try std.testing.expectEqual(@as(usize, 1), checked);
     try std.testing.expectEqual(@as(usize, 1), diags.errorCount());
     try std.testing.expect(std.mem.startsWith(u8, diags.items.items[diags.items.items.len - 1].message, "in 'en': "));

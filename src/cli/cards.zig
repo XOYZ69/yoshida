@@ -40,6 +40,8 @@ pub const Options = struct {
     render: y.render.Options,
     scale: ?f64 = null,
     crop_marks: bool = false,
+    /// Keep the text sizes of evaluated cards in `Card.sizes`.
+    sizes: bool = false,
     image: ImageOutput = .{},
     sixteen: bool = false,
 };
@@ -55,6 +57,8 @@ pub const Card = struct {
     page: ?y.pdf.Page = null,
     /// Too large for WebP: not encoded.
     too_large: bool = false,
+    /// The sizes of its texts (`Options.sizes`), in `arena`.
+    sizes: []const y.langfit.Size = &.{},
     /// Its own problems, in `arena`.
     diags: y.diag.List,
     arena: std.heap.ArenaAllocator.State = .init,
@@ -141,10 +145,15 @@ pub const Source = struct {
             return;
         }
         if (t.make == .dry) ro.dry = true else ro.scale = o.scale orelse 1;
+        var outline: y.render.Outline = .{ .arena = card.diags.arena };
+        if (t.make == .dry and o.sizes) ro.outline = &outline;
         var bmp = (try y.render.renderCard(gpa, &w.assets, t.set, t.index, ro, &card.diags)) orelse return;
         defer bmp.deinit(gpa);
         card.drawn = true;
-        if (t.make == .dry) return;
+        if (t.make == .dry) {
+            card.sizes = try y.langfit.sizes(card.diags.arena, outline.items.items);
+            return;
+        }
         if (o.crop_marks) {
             const marked = try y.raster.withCropMarks(gpa, &bmp);
             bmp.deinit(gpa);
