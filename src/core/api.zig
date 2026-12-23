@@ -102,7 +102,7 @@ fn writeParts(w: *Writer, parts: []const []const u8) Writer.Error!void {
     try w.writeByte('"');
 }
 
-/// `{name, design, design_name, group, cards_file, ok, sheet, back, params, cards}`.
+/// `{name, title, design, design_name, group, cards_file, ok, sheet, back, params, cards}`.
 /// `sheet` is the set's sheet in yoshida.json, `{cols, rows, last}` with
 /// last `none`, `blank`, `back` or `card:ID`, or null; `back` is its back
 /// card as written (`SET` or `SET:ID`) or null.
@@ -111,6 +111,8 @@ pub fn writeSet(w: *Writer, s: *const project.Set) Writer.Error!void {
     const d = s.design;
     try w.writeAll("{\"name\":");
     try json.writeString(w, s.name);
+    try w.writeAll(",\"title\":");
+    if (s.title) |t| try json.writeString(w, t) else try w.writeAll("null");
     try w.writeAll(",\"design\":");
     try json.writeString(w, s.design_path);
     try w.writeAll(",\"design_name\":");

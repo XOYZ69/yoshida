@@ -33,7 +33,7 @@ Files and bytes by kind, the number of designs, sets, cards, params, layers (as 
 
 ## Settings
 
-Every field of [`yoshida.json`](@/docs/project-layout-and-manifest.md): **Name**, **Note**, **UTC offset**, **Find sets** (`discover`), and the sets, which can be added, removed, moved and renamed. A set has its design, card file and group; unfolding it shows the canvas overrides, the param defaults (with fields typed by the design's params), the [sheet and back](@/docs/project-layout-and-manifest.md#sheets-and-backs). Sets that are found by their file names are listed below and can be added to the file. **Reviewer** is the name written next to your review marks and is kept in this browser, not in the project.
+Every field of [`yoshida.json`](@/docs/project-layout-and-manifest.md): **Name**, **Note**, **UTC offset**, **Find sets** (`discover`), and the sets, which can be added, removed, moved and renamed. A set has its title (a name for people; the name stays the identifier), design, card file and group; unfolding it shows the canvas overrides, the param defaults (with fields typed by the design's params), the [sheet and back](@/docs/project-layout-and-manifest.md#sheets-and-backs). Sets that are found by their file names are listed below and can be added to the file. **Reviewer** is the name written next to your review marks and is kept in this browser, not in the project.
 
 Each change is one undo step and keys the editor does not know stay as written. A `yoshida.json` that cannot be read as a JSON object, or that a rewrite would change, is shown read-only with **Open in JSON**.
 

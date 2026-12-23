@@ -47,6 +47,10 @@
         "additionalProperties": false,
         "properties": {
           "name": { "type": "string" },
+          "title": {
+            "type": "string",
+            "description": "A name for people, shown in the editor's set lists. name stays the identifier."
+          },
           "design": { "type": "string" },
           "cards": { "type": "string" },
           "canvas": {

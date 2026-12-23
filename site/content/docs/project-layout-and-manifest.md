@@ -64,6 +64,7 @@ Optional. Needed for CSV card data and for naming sets explicitly.
 | `design` | yes | Path to the design file |
 | `cards` | no | Path to a `.cards.json` or `.cards.csv` file. Without it the set renders one card with defaults |
 | `name` | no | Set name, used for the output folder and `--set`. Default: `set1`, `set2`, ... by position |
+| `title` | no | A name for people, shown in the editor's set lists (for example `"Red monsters"`). `name` stays the identifier: folders, `--set`, `back` and `qa.json` use it. Has no effect on rendering or output |
 | `canvas` | no | Replaces canvas fields of the design for this set only: any of `width`, `height`, `dpi`, `bleed` (plain numbers) and `background` (a color string). See [Set overrides](#set-overrides) |
 | `params` | no | Replaces param defaults of the design for this set only: an object of param name to value. See [Set overrides](#set-overrides) |
 | `group` | no | Heading of the set in the editor's **Design** picker. Default: the design's name, so the sets of one design sit together. Has no effect on rendering or output |

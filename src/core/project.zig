@@ -152,6 +152,9 @@ pub const Set = struct {
     ok: bool = false,
     /// The project's `utc_offset` (hours), for `render.date` and `render.time`.
     utc_offset: f64 = 0,
+    /// The set's `title` in the manifest: a name for people, shown by the
+    /// editor. `name` stays the identifier.
+    title: ?[]const u8 = null,
     /// The set's `group` in the manifest; null means "group by design".
     group: ?[]const u8 = null,
     /// The set's `sheet` in the manifest: the grid of its deck sheets and
@@ -225,6 +228,7 @@ const SetRef = struct {
     cards: ?[]const u8,
     pos: u32,
     src: ?diag.Source,
+    title: ?[]const u8 = null,
     group: ?[]const u8 = null,
     /// The set's object in the manifest, when it has `canvas` or `params` overrides.
     over: ?*const Node = null,
@@ -295,6 +299,12 @@ pub fn load(arena: Allocator, vfs: Vfs, diags: *diag.List) Allocator.Error!Proje
                             }
                             cp = (try checkPath(arena, diags, src, &root, c)) orelse continue;
                         }
+                        var title: ?[]const u8 = null;
+                        if (s.get("title")) |t| {
+                            if (t.data == .string) {
+                                title = t.data.string;
+                            } else try diags.at(.err, 1103, src, t.pos, try pointer(arena, &root, t.pos), "\"title\" must be text", null);
+                        }
                         var group: ?[]const u8 = null;
                         if (s.get("group")) |g| {
                             if (g.data == .string) {
@@ -314,6 +324,7 @@ pub fn load(arena: Allocator, vfs: Vfs, diags: *diag.List) Allocator.Error!Proje
                             .bad = out.bad,
                             .over_root = root_copy,
                             .over = if (has_over) s else null,
+                            .title = title,
                             .group = group,
                             .name = nm orelse try std.fmt.allocPrint(arena, "set{d}", .{i + 1}),
                             .design = dp,
@@ -391,7 +402,7 @@ pub fn load(arena: Allocator, vfs: Vfs, diags: *diag.List) Allocator.Error!Proje
             } else try designs.put(arena, r.design, loaded);
             break :blk loaded;
         };
-        var set: Set = .{ .name = r.name, .design_path = r.design, .cards_path = r.cards, .design = d, .utc_offset = project.utc_offset, .group = r.group, .sheet = r.sheet, .back = r.back, .lang = if (project.languages) |l| l.source else "" };
+        var set: Set = .{ .name = r.name, .design_path = r.design, .cards_path = r.cards, .design = d, .utc_offset = project.utc_offset, .title = r.title, .group = r.group, .sheet = r.sheet, .back = r.back, .lang = if (project.languages) |l| l.source else "" };
         const before = diags.errorCount();
         if (r.cards) |cp| {
             if (vfs.read(cp)) |text| {
@@ -1049,6 +1060,25 @@ test "sets are discovered unless the manifest turns it off" {
         _ = try testProject(a, &mem, &diags);
         try std.testing.expect(diags.errorCount() > 0);
     }
+}
+
+test "a set's title is its manifest title or null, and must be text" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var mem = MemFs.init(std.testing.allocator);
+    defer mem.deinit();
+    try mem.put("designs/a.design.json", test_design);
+    try mem.put("yoshida.json", "{\"format\":1,\"sets\":[{\"name\":\"x\",\"design\":\"designs/a.design.json\",\"title\":\"Red monsters\"},{\"name\":\"y\",\"design\":\"designs/a.design.json\"}]}");
+    var diags = diag.List.init(a);
+    const p = try testProject(a, &mem, &diags);
+    try std.testing.expectEqualStrings("Red monsters", p.sets[0].title.?);
+    try std.testing.expectEqualStrings("x", p.sets[0].name);
+    try std.testing.expect(p.sets[1].title == null);
+    try mem.put("yoshida.json", "{\"format\":1,\"sets\":[{\"design\":\"designs/a.design.json\",\"title\":3}]}");
+    var d2 = diag.List.init(a);
+    _ = try testProject(a, &mem, &d2);
+    try std.testing.expect(d2.errorCount() > 0);
 }
 
 test "a set's group is its manifest group or null" {
