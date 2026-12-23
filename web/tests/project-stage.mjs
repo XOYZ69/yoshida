@@ -5,6 +5,7 @@
 //   node --experimental-strip-types tests/project-stage.mjs
 import {
 	freeSetName,
+	isUtf8,
 	manifestSetName,
 	manifestSets,
 	readManifest,
@@ -16,6 +17,7 @@ import {
 	withSetAdded,
 	withSetMoved,
 	withSetRemoved,
+	withSetRenamed,
 	withValue,
 } from "../src/lib/projectstage/manifest.ts";
 import {
@@ -35,6 +37,7 @@ import {
 	emptyValues,
 	missingCardAssets,
 	missingDesignAssets,
+	ownDiagnostics,
 	ownerOf,
 	projectTodo,
 	qaCounts,
@@ -95,6 +98,33 @@ throws("a change to broken JSON throws (the file is kept)", () =>
 	withValue("{ nope", ["name"], "x"),
 );
 throws("a change to a list throws", () => withValue("[]", ["name"], "x"));
+// A file whose parse and rewrite would change what the core reads is locked.
+for (const [what, t] of [
+	["a key given twice", '{ "format": 1, "name": "A", "name": "B" }'],
+	["a key given twice in a set", '{ "sets": [{ "name": "a", "name": "b" }] }'],
+	["a number too large", '{ "format": 1, "utc_offset": 1e400 }'],
+	[
+		"an integer past 2^53",
+		'{ "sets": [{ "params": { "n": 12345678901234567891 } }] }',
+	],
+]) {
+	ok(`${what} locks the file`, readManifest(t).error !== "");
+	throws(`a change to a file with ${what} throws`, () =>
+		withValue(t, ["note"], "x"),
+	);
+}
+eq(
+	"keys and numbers that survive a rewrite are fine",
+	readManifest(
+		'{ "a": { "k": 1 }, "b": { "k": [1.5e3, -0, 9007199254740991, "}{\\"" ] } }',
+	).error,
+	"",
+);
+ok(
+	"bytes that are not UTF-8 are told apart",
+	isUtf8(new TextEncoder().encode('{"name":"Café"}')) &&
+		!isUtf8(new Uint8Array([0x7b, 0x22, 0xe9, 0x22, 0x7d])),
+);
 
 let t = withValue(base, ["name"], "Deck 2");
 let d = JSON.parse(t);
@@ -200,6 +230,59 @@ ok(
 		"error" in readNumber("101", { max: 100 }),
 );
 ok("text is not a number", "error" in readNumber("abc"));
+ok(
+	"only decimal numbers",
+	["0x5", "0b1", "0o7", "Infinity", "1e", "."].every(
+		(t) => "error" in readNumber(t),
+	) &&
+		readNumber("+2").value === 2 &&
+		readNumber(".5").value === 0.5 &&
+		readNumber("1e1").value === 10,
+);
+
+// Keys named like Object's own are plain keys.
+const named = '{ "sets": [{ "name": "a", "params": { "label": "L" } }] }';
+eq(
+	"a param called constructor or __proto__ is not set",
+	[
+		valueAt(JSON.parse(named), ["sets", 0, "params", "constructor"]),
+		valueAt(JSON.parse(named), ["sets", 0, "params", "__proto__"]),
+		valueAt(JSON.parse(named), ["sets", 0, "params", "toString"]),
+	],
+	[undefined, undefined, undefined],
+);
+const proto = JSON.parse(
+	withValue(named, ["sets", 0, "params", "__proto__"], "P"),
+);
+eq(
+	"a param called __proto__ is written as a key",
+	Object.keys(proto.sets[0].params),
+	["label", "__proto__"],
+);
+
+// A rename takes the backs that name the set along.
+const backs = `{ "sets": [
+	{ "name": "fronts", "design": "d.json", "back": "backs:b2" },
+	{ "name": "backs", "design": "d.json" },
+	{ "name": "more", "design": "d.json", "back": "backs" },
+	{ "name": "other", "design": "d.json", "back": "backsides" }
+] }`;
+const renamed = JSON.parse(withSetRenamed(backs, 1, "rear"));
+eq(
+	"renaming a set renames the backs that name it",
+	renamed.sets.map((x) => [x.name, x.back ?? ""]),
+	[
+		["fronts", "rear:b2"],
+		["rear", ""],
+		["more", "rear"],
+		["other", "backsides"],
+	],
+);
+eq(
+	"an empty name gives the set its default name, in the backs too",
+	JSON.parse(withSetRenamed(backs, 1, "")).sets[2].back,
+	"set2",
+);
 
 eq("an integer override", readParamValue("3", { name: "n", type: "integer" }), {
 	value: 3,
@@ -498,6 +581,85 @@ eq(
 		qa: { unreviewed: 0, approved: 4, "needs-changes": 0, stale: 0 },
 	}),
 	"Nothing left to do",
+);
+
+// A card check repeats the whole project's problems: each set keeps only
+// its own, so checking more sets never counts a problem twice.
+const projectDiags = [
+	diag({ file: "cards/a.cards.json", card: "2", severity: "warning" }),
+	diag({ file: "cards/b.cards.json", card: "x", severity: "warning" }),
+	diag({ file: "yoshida.json", path: "/name", severity: "hint" }),
+	diag({ file: "yoshida.json", path: "/sets/1/back" }),
+	diag({ file: "components/x.component.json" }),
+];
+const checkOf = (extra = []) => ({
+	diagnostics: [...projectDiags, ...extra],
+	outdated: false,
+	ms: 5,
+});
+const twice = projectTodo({
+	sets,
+	diagnostics: projectDiags,
+	checks: new Map([
+		["a", checkOf([diag({ file: "designs/a.design.json", card: "3" })])],
+		["b", checkOf([diag({ file: "designs/a.design.json", card: "x" })])],
+		["c", checkOf()],
+	]),
+	statuses: (s) => s.cards.map(() => "unreviewed"),
+	has,
+	paths: () => [...files],
+	read,
+	manifestSets: ["a", "b"],
+});
+const [tA, tB] = twice.designs[0].sets;
+eq(
+	"a card check keeps only its set's own problems",
+	[
+		[tA.counts.errors, tA.counts.warnings],
+		[tB.counts.errors, tB.counts.warnings],
+		twice.designs[1].sets[0].problems.length,
+	],
+	[[1, 1], [2, 1], 0],
+);
+eq(
+	"checking every set counts each problem once",
+	[twice.counts.errors, twice.counts.warnings, twice.counts.hints],
+	[4, 2, 1],
+);
+eq(
+	"a card of the same id in another set's file is not this set's",
+	ownDiagnostics(
+		[
+			diag({ file: "cards/b.cards.json", card: "1" }),
+			diag({ file: "x.component.json", card: "1" }),
+		],
+		sets[0],
+		sets,
+	).map((d) => d.file),
+	["x.component.json"],
+);
+
+// A file several sets name is one missing file.
+const twoSets = ["p", "q"].map((name) => ({
+	...sets[0],
+	name,
+	cards_file: `cards/${name}.cards.json`,
+	params: [P("art", "image", { default: "" })],
+	cards: [{ id: "1", values: { art: "art/gone.png" } }],
+}));
+const shared = projectTodo({
+	sets: twoSets,
+	diagnostics: [],
+	checks: new Map(),
+	statuses: (s) => s.cards.map(() => "unreviewed"),
+	has: () => false,
+	paths: () => [],
+	read: () => undefined,
+});
+eq(
+	"a missing file named by two sets counts once",
+	[shared.designs[0].missingCount, shared.missingCount],
+	[1, 1],
 );
 
 // 100 sets of 20 cards with 40 params stay quick.

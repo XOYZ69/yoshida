@@ -149,8 +149,8 @@ const pct = (n: number, of: number) =>
                 <td class="n">{d.params}</td>
                 <td class="n" title="{d.layers} written, {d.expanded} with {d.components} component{d.components === 1 ? '' : 's'}">{d.layers}{d.expanded !== d.layers ? ` / ${d.expanded}` : ''}</td>
                 <td class="n mono">{d.width !== null && d.height !== null ? `${d.width}×${d.height}` : m?.width ? `${m.width}×${m.height}` : 'expr'}</td>
-                <td class="n cost" class:old title={c ? `median of ${c.measured} card${c.measured === 1 ? '' : 's'}, slowest ${formatMs(c.max)}, first run ${formatMs(Math.max(...m!.cold))}; bitmap ${formatBytes(m!.width * m!.height * 4)}` : m?.error ?? ''}>
-                  {#if ui.running?.kind === 'measure' && ui.running.label === d.sample}…{:else if m?.error}<span class="errt">failed</span>{:else if c}{formatMs(c.median)}{:else}–{/if}
+                <td class="n cost" class:old title={c ? `median of ${c.measured} card${c.measured === 1 ? '' : 's'}, slowest ${formatMs(c.max)}, first run ${formatMs(Math.max(...m!.cold))}; bitmap ${formatBytes(m!.width * m!.height * 4)}${m!.failed ? `; ${m!.failed} card${m!.failed === 1 ? '' : 's'} drew nothing` : ''}` : m?.error || (m?.failed ? `The render of ${m.failed === 1 ? 'the card' : `all ${m.failed} cards`} drew nothing: see the problems in Design` : '')}>
+                  {#if ui.running?.kind === 'measure' && ui.running.label === d.sample}…{:else if m?.error || (m?.failed && !c)}<span class="errt" data-testid="project-measure-failed">failed</span>{:else if c}{formatMs(c.median)}{:else}–{/if}
                 </td>
                 <td class="n cost" class:old>
                   {#if c}

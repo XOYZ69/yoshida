@@ -64,6 +64,109 @@ export const BACK_RE = /^[^:]+(:.+)?$/;
 const isObject = (v: unknown): v is JsonObject =>
 	!!v && typeof v === "object" && !Array.isArray(v);
 
+/** A key's own value: never one of Object's (`constructor`, `__proto__`, ...). */
+const own = (o: JsonObject, k: string): Json | undefined =>
+	Object.hasOwn(o, k) ? o[k] : undefined;
+
+/** Sets a key as the object's own, also `__proto__` (an assignment would change the prototype). */
+const put = (o: JsonObject, k: string, v: Json) =>
+	Object.defineProperty(o, k, {
+		value: v,
+		writable: true,
+		enumerable: true,
+		configurable: true,
+	});
+
+/**
+ * What in a valid JSON text would change when it is parsed and written
+ * again, which the core reads differently: a key given twice in an object
+ * (only the last would stay), a number too large for a double (it becomes
+ * Infinity, written as null) and a whole number past 2^53 (its last digits
+ * would change). "" when there is none.
+ */
+const NUMBER = /-?\d+(\.\d+)?([eE][+-]?\d+)?/y;
+
+export function rewriteTrouble(text: string): string {
+	let i = 0;
+	const n = text.length;
+	const ws = () => {
+		while (i < n && " \t\n\r".includes(text[i])) i++;
+	};
+	const str = () => {
+		const start = i++;
+		while (i < n && text[i] !== '"') i += text[i] === "\\" ? 2 : 1;
+		i++;
+		return JSON.parse(text.slice(start, i)) as string;
+	};
+	const value = (): string => {
+		ws();
+		const c = text[i];
+		if (c === "{") {
+			i++;
+			const keys = new Set<string>();
+			ws();
+			if (text[i] === "}") {
+				i++;
+				return "";
+			}
+			for (;;) {
+				ws();
+				const k = str();
+				if (keys.has(k)) return `the key "${k}" is given twice`;
+				keys.add(k);
+				ws();
+				i++; // :
+				const t = value();
+				if (t) return t;
+				ws();
+				if (text[i++] === "}") return "";
+			}
+		}
+		if (c === "[") {
+			i++;
+			ws();
+			if (text[i] === "]") {
+				i++;
+				return "";
+			}
+			for (;;) {
+				const t = value();
+				if (t) return t;
+				ws();
+				if (text[i++] === "]") return "";
+			}
+		}
+		if (c === '"') {
+			str();
+			return "";
+		}
+		NUMBER.lastIndex = i;
+		const m = NUMBER.exec(text);
+		if (m) {
+			i += m[0].length;
+			const v = Number(m[0]);
+			if (!Number.isFinite(v)) return `the number ${m[0]} is too large`;
+			if (!m[1] && !m[2] && !Number.isSafeInteger(v))
+				return `the number ${m[0]} has more digits than can be kept`;
+			return "";
+		}
+		// true, false, null
+		while (i < n && /[a-z]/.test(text[i])) i++;
+		return "";
+	};
+	return value();
+}
+
+/** Whether bytes are valid UTF-8 (yoshida.json must be). */
+export function isUtf8(bytes: Uint8Array): boolean {
+	try {
+		new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export function readManifest(text: string | undefined): ManifestRead {
 	if (text === undefined || !text.trim())
 		return { doc: {}, error: "", exists: text !== undefined };
@@ -81,6 +184,13 @@ export function readManifest(text: string | undefined): ManifestRead {
 		return {
 			doc: null,
 			error: "yoshida.json is not a JSON object.",
+			exists: true,
+		};
+	const trouble = rewriteTrouble(text);
+	if (trouble)
+		return {
+			doc: null,
+			error: `yoshida.json cannot be rewritten as it is: ${trouble}.`,
 			exists: true,
 		};
 	return { doc: v, error: "", exists: true };
@@ -102,7 +212,7 @@ export function valueAt(
 	let v: Json | undefined = doc;
 	for (const k of path) {
 		if (typeof k === "number") v = Array.isArray(v) ? v[k] : undefined;
-		else v = isObject(v) ? v[k] : undefined;
+		else v = isObject(v) ? own(v, k) : undefined;
 		if (v === undefined) return undefined;
 	}
 	return v;
@@ -127,7 +237,7 @@ function setIn(doc: JsonObject, path: JsonPath, value: Json | undefined) {
 					? at[k]
 					: undefined
 				: isObject(at)
-					? at[k]
+					? own(at, k)
 					: undefined;
 		if (next === undefined) {
 			if (value === undefined) return;
@@ -136,7 +246,7 @@ function setIn(doc: JsonObject, path: JsonPath, value: Json | undefined) {
 					`there is no item ${k} at ${path.slice(0, i).join(".")}`,
 				);
 			next = {};
-			(at as JsonObject)[k] = next;
+			put(at as JsonObject, k, next);
 		}
 		if (!next || typeof next !== "object")
 			throw new Error(`${path.slice(0, i + 1).join(".")} is not an object`);
@@ -152,7 +262,7 @@ function setIn(doc: JsonObject, path: JsonPath, value: Json | undefined) {
 		if (!isObject(at))
 			throw new Error(`${path.slice(0, -1).join(".")} is not an object`);
 		if (value === undefined) delete at[last];
-		else at[last] = value;
+		else put(at, last, value);
 	}
 	if (value !== undefined) return;
 	// Drop objects the removal left empty, from the inside out.
@@ -225,6 +335,38 @@ export function withSetMoved(
 	return formatJson(doc);
 }
 
+/**
+ * The manifest text with the set at `index` renamed (an empty name removes
+ * the key: the set is called set1, set2, ... again), and every set's `back`
+ * that named it ("NAME" or "NAME:card") naming it by the new name.
+ */
+export function withSetRenamed(
+	text: string | undefined,
+	index: number,
+	name: string,
+): string {
+	const doc = docOf(text);
+	const sets = setsOf(doc);
+	const entry = sets[index];
+	if (!isObject(entry)) throw new Error(`there is no set ${index + 1}`);
+	const before = manifestSetName(entry, index);
+	if (name) put(entry, "name", name);
+	else delete entry.name;
+	const after = manifestSetName(entry, index);
+	// Another set still called the old name keeps the backs that name it.
+	const taken = sets.some(
+		(s, i) => i !== index && manifestSetName(s, i) === before,
+	);
+	if (after !== before && !taken)
+		for (const s of sets) {
+			if (!isObject(s) || typeof s.back !== "string") continue;
+			if (s.back === before) s.back = after;
+			else if (s.back.startsWith(`${before}:`))
+				s.back = after + s.back.slice(before.length);
+		}
+	return formatJson(doc);
+}
+
 /** The name the core gives a set of the manifest: its `name`, else set1, set2, ... */
 export function manifestSetName(
 	entry: Json | undefined,
@@ -271,6 +413,9 @@ export function readNumber(
 	| { error: string; value?: undefined } {
 	const t = raw.trim().replace(",", ".");
 	if (t === "") return { value: undefined };
+	// Decimal only: Number() also reads 0x10, 0b1 and Infinity.
+	if (!/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t))
+		return { error: "Enter a number." };
 	const v = Number(t);
 	if (!Number.isFinite(v)) return { error: "Enter a number." };
 	if (rule.integer && !Number.isInteger(v))

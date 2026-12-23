@@ -411,6 +411,25 @@ ok(
 	Number(hc[4]) > Number(before === "–" ? 0 : before),
 	`${before} -> ${hc[4]}`,
 );
+// Checking another set keeps each problem with its own set.
+const summary = () => p.locator("[data-testid=project-summary]").innerText();
+const afterOne = await summary();
+await setRow("villains").click();
+await p.locator("[data-testid=project-detail-check]").click();
+await until(
+	() =>
+		document
+			.querySelector('[data-testid=project-row-set][data-set="villains"]')
+			?.textContent.includes("checked"),
+	15000,
+);
+ok(
+	"a second card check does not count the first set's problems again",
+	(await summary()) === afterOne &&
+		JSON.stringify(await cells("heroes")) === JSON.stringify(hc),
+	`${afterOne} -> ${await summary()}`,
+);
+await setRow("heroes").click();
 const problem = p
 	.locator("[data-testid=project-detail] [data-testid=project-problem]")
 	.filter({ hasText: /fit/i })
@@ -539,6 +558,12 @@ ok(
 	"an offset out of range is refused",
 	await p.locator(".ferr").filter({ hasText: "14 or less" }).isVisible(),
 );
+await p.fill("[data-testid=setting-utc_offset]", "0x5");
+await p.press("[data-testid=setting-utc_offset]", "Enter");
+ok(
+	"an offset in hex is refused",
+	await p.locator(".ferr").filter({ hasText: "Enter a number" }).isVisible(),
+);
 await p.fill("[data-testid=setting-utc_offset]", "5.5");
 await p.press("[data-testid=setting-utc_offset]", "Enter");
 m = await manifest((d) => d.utc_offset === 5.5);
@@ -581,6 +606,12 @@ m = await manifest((d) => d.sets[0].params?.cost === 3);
 ok(
 	"a param default for the set is saved as a number",
 	m?.sets[0].params.cost === 3,
+);
+ok(
+	"the placeholder is the design's default, not the set's",
+	(await detail
+		.locator("[data-testid=settings-param-cost]")
+		.getAttribute("placeholder")) === "0",
 );
 await detail.locator("[data-testid=settings-sheet]").check();
 m = await manifest((d) => d.sets[0].sheet);
@@ -634,6 +665,31 @@ ok(
 	m?.sets[2].name === "loose" && m.sets[3].name === "tokens",
 );
 
+// Renaming a set renames the backs that name it.
+const villainSet = p.locator('[data-testid=settings-set][data-index="1"]');
+await villainSet.locator("[data-testid=settings-set-more]").click();
+await p
+	.locator("[data-testid=settings-set-detail]")
+	.nth(1)
+	.locator('[aria-label="Back set"]')
+	.click();
+await p.getByRole("option", { name: "heroes", exact: true }).click();
+m = await manifest((d) => d.sets[1].back === "heroes");
+ok("a back set is chosen", m?.sets[1].back === "heroes");
+const heroName = heroSet.locator("[data-testid=settings-set-name]");
+await heroName.fill("heroes2");
+await heroName.press("Enter");
+m = await manifest((d) => d.sets[0].name === "heroes2");
+ok(
+	"renaming the set renames the back that names it",
+	m?.sets[1].back === "heroes2",
+	JSON.stringify(m?.sets[1]),
+);
+await heroName.fill("heroes");
+await heroName.press("Enter");
+m = await manifest((d) => d.sets[0].name === "heroes");
+ok("and back again", m?.sets[1].back === "heroes");
+
 // The reviewer name is the browser's, not the project's.
 await p.fill("[data-testid=setting-reviewer]", "Rin");
 await p.press("[data-testid=setting-reviewer]", "Tab");
@@ -672,6 +728,69 @@ ok(
 await p.click("[data-testid=project-section-settings]");
 await p.locator("[data-testid=settings-locked] button").click();
 ok("Open in JSON shows the file", (await stage()) === "design");
+
+// A key given twice, or bytes that are not UTF-8, would change on a rewrite.
+const twice = '{ "format": 1, "name": "One", "name": "Two" }\n';
+await openZip("twice-test", { ...project, "yoshida.json": twice }, false);
+await p.keyboard.press("1");
+await p.click("[data-testid=project-section-settings]");
+ok(
+	"a manifest with a key given twice locks the settings",
+	(await p.locator("[data-testid=settings-locked]").isVisible()) &&
+		(await p.locator("[data-testid=setting-name]").isDisabled()),
+);
+const latin1 = new Uint8Array([
+	...new TextEncoder().encode('{ "format": 1, "name": "Caf'),
+	0xe9,
+	...new TextEncoder().encode('" }\n'),
+]);
+await openZip("latin1-test", { ...project, "yoshida.json": latin1 }, false);
+await p.keyboard.press("1");
+await p.click("[data-testid=project-section-settings]");
+ok(
+	"a manifest that is not UTF-8 locks the settings",
+	(await p.locator("[data-testid=settings-locked]").isVisible()) &&
+		(await p.locator("[data-testid=setting-name]").isDisabled()),
+);
+
+// A change that makes yoshida.json is undone by removing it again.
+const { "yoshida.json": _, ...noManifest } = project;
+await openZip("nomanifest-test", noManifest, false);
+await p.keyboard.press("1");
+await p.click("[data-testid=project-section-settings]");
+await p.fill("[data-testid=setting-name]", "Named");
+await p.press("[data-testid=setting-name]", "Tab");
+m = await manifest((d) => d.name === "Named");
+ok("a change makes yoshida.json", m?.name === "Named");
+await blur();
+await p.keyboard.press("Control+z");
+let gone = false;
+for (let i = 0; i < 30 && !gone; i++) {
+	await p.waitForTimeout(200);
+	gone = (await stored("yoshida.json")) === null;
+}
+ok("undoing it removes the file, not leaves it empty", gone);
+
+// A design too large to draw shows "failed", not a time.
+await openZip("huge-test", {
+	"designs/h.design.json": {
+		...project["designs/token.design.json"],
+		name: "Huge",
+		canvas: { width: 16000, height: 16000, background: "#FF0000" },
+	},
+});
+await p.keyboard.press("1");
+await p.click("[data-testid=project-section-stats]");
+await p.click("[data-testid=project-measure-all]");
+await until(
+	() => !document.querySelector("[data-testid=project-measure-progress]"),
+	60000,
+);
+ok(
+	"a render that draws nothing is shown as failed",
+	(await p.locator("[data-testid=project-measure-failed]").count()) === 1,
+	await p.locator("[data-testid=project-stats-design]").first().innerText(),
+);
 
 // ------------------------------------------------------------ dark theme
 

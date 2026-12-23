@@ -74,10 +74,11 @@ node tests/ui-organise.mjs http://localhost:4173/
 | `ui-folder.mjs` | linking a project to a folder: writing as you work, outside changes, keeping either version, reconnecting after a reload or a lost permission, unlinking (the folder picker is replaced by a folder in the browser's private file system) |
 | `ui-file-types.mjs` | the Files tab: icons per file kind, selected file details, upload target, size column |
 | `ui-components.mjs` | components (create, include, edit in place, detach, duplicate) and colour tags |
-| `ui-project.mjs` | the Project stage: the to-do overview and its links, card checks in the background, stats and render cost, every setting of `yoshida.json` with undo, a broken manifest left alone, 100 sets with 2,000 cards |
+| `ui-project.mjs` | the Project stage: the to-do overview and its links, card checks in the background (each set keeps its own problems), stats and render cost (a render that draws nothing shows as failed), every setting of `yoshida.json` with undo (also of the change that makes the file), renamed sets and their backs, a manifest left alone when it is broken, has a key twice or is not UTF-8, 100 sets with 2,000 cards |
 | `ui-search.mjs` | search and replace across the project: Ctrl+Shift+F and Ctrl+K, CodeMirror's Ctrl+F and the expression field's key left alone, kinds and options, going to a card, layer or line, replace all and selected as one undo step, a refused change, byte order mark and CRLF kept, the snapshot first |
 | `ui-backup.mjs` | backups and snapshots: the Backup section, snapshots by hand and before a replace or an import that deletes cards, restore with undo, a backup file with reviews and pictures opened again, the backup of all projects |
 | `ui-review-stage.mjs` | the Review stage: thumbnails with status, filters by status, set and problems, keyboard review, the large view, export, the before/after of a changed card (and the message when no approved picture is kept), 100 sets with 2,000 cards with only the cards in view drawn |
+| `ui-editor-undo.mjs` | the code editor's own undo: never the text of the same path in the project shown before, never a change made from outside |
 
 A failed run writes screenshots to `web/test-results/`; CI uploads them as the `ui-test-results` artifact. When you change an example, update the tests that read it: several look for specific cards, layers and values of the poker and board game examples.
 

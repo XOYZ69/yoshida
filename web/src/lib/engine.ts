@@ -1,8 +1,8 @@
 // Main-thread client for the render worker, plus the shapes the core returns.
 
 import type { Placed } from "./design";
-import type { EvalResult } from "./expr/live";
 import type { PrintRequest } from "./exportPlan";
+import type { EvalResult } from "./expr/live";
 
 export type Severity = "error" | "warning" | "hint";
 
@@ -613,6 +613,7 @@ export class Engine {
 	 * times comes back): `times` per card with warm caches, `cold` the first
 	 * render of each, the largest bitmap and the engine's memory afterwards
 	 * (it never shrinks, so it is the most any request needed so far).
+	 * `failed` cards drew no bitmap and are left out of the times.
 	 */
 	measure(args: Omit<RenderArgs, "card">, cards: number[]) {
 		return this.call<{
@@ -621,6 +622,7 @@ export class Engine {
 			width: number;
 			height: number;
 			errors: number;
+			failed: number;
 			memory: number;
 		}>({ op: "measure", args, cards });
 	}

@@ -1371,6 +1371,7 @@
 		sigs: Sigs = new Map(),
 	) {
 		projectGen++;
+		editorSession++;
 		project.reset(name, f, id);
 		autosave.reset(saved);
 		sync.reset(link, sigs);
@@ -2164,6 +2165,8 @@
 	let waiting: (() => void)[] = [];
 	/** Counts the projects opened: a check of the one before is dropped. */
 	let projectGen = 0;
+	/** Counts the projects shown, for the code editor's undo history (one per project). */
+	let editorSession = $state(0);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	function scheduleRefresh() {
@@ -5646,6 +5649,7 @@
 						<Editor
 							text={selectedText}
 							path={selected}
+							session={editorSession}
 							diagnostics={fileDiagnostics}
 							{jump}
 							onchange={(t) => editText(selected!, t)}
@@ -5763,7 +5767,9 @@
 				ui={dataUi}
 				text={currentText}
 				write={(path, text, key) => {
-					history.record(path, currentText(path), key ?? "");
+					// A file the change makes goes again on undo.
+					const before = project.files.has(path) ? currentText(path) : null;
+					history.record(path, before, key ?? "");
 					updateFile(path, text, true);
 				}}
 				undo={() => history.undo()}
@@ -5785,7 +5791,9 @@
 				ui={projectUi}
 				text={currentText}
 				write={(path, text, key) => {
-					history.record(path, currentText(path), key ?? "");
+					// A file the change makes goes again on undo.
+					const before = project.files.has(path) ? currentText(path) : null;
+					history.record(path, before, key ?? "");
 					updateFile(path, text, true);
 				}}
 				undo={() => history.undo()}

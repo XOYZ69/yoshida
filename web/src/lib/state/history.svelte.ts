@@ -34,8 +34,9 @@ export class History {
 	 * Remembers a file's text before a change. Changes with the same key in
 	 * quick succession (typing, scrubbing, nudging) become one undo step, as
 	 * long as they change the same file: the step keeps only that file.
+	 * `before` is null for a file the change makes: undoing it removes it.
 	 */
-	record(path: string, before: string, key = "") {
+	record(path: string, before: string | null, key = "") {
 		const now = performance.now();
 		if (
 			key &&
@@ -49,7 +50,10 @@ export class History {
 		this.#lastKey = key;
 		this.#lastPath = path;
 		this.#lastTime = now;
-		this.#undo = [...this.#undo.slice(-199), [{ path, data: bytesOf(before) }]];
+		this.#undo = [
+			...this.#undo.slice(-199),
+			[{ path, data: before === null ? null : bytesOf(before) }],
+		];
 		this.#redo = [];
 	}
 
