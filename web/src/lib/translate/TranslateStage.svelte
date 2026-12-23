@@ -182,7 +182,9 @@ function writeOne(r: Row, value: string | null) {
 	writeStrings(
 		lang,
 		[{ entry: r.entry, text: value }],
-		`strings:${lang}:${r.key}`,
+		// Each write is its own undo step: they are whole actions (an edit
+		// written, a string removed), never a run of keystrokes to merge.
+		`strings:${lang}:${++bulk}`,
 		value === null ? `Removed the ${lang} string of ${r.entry.card ?? r.entry.file} ${r.entry.key}: the source text is drawn.` : `Wrote the ${lang} string of ${r.entry.card ?? r.entry.file} ${r.entry.key}.`,
 	);
 }
@@ -385,8 +387,8 @@ const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
                 <textarea rows="2" value={e.text ?? ''} placeholder={`falls back to ${langs.source}`} disabled={!!locked} aria-label="String in {lang}" data-testid="details-text"
                   onchange={(ev) => writeOne(r, ev.currentTarget.value === '' ? null : ev.currentTarget.value)}></textarea>
                 <span class="mini">
-                  <button class="link" disabled={!!locked || e.text === e.source} onclick={() => writeOne(r, e.source)}>= source</button>
-                  <button class="link" disabled={!!locked || e.text === null} onclick={() => writeOne(r, null)}>remove</button>
+                  <button class="link" disabled={!!locked || e.text === e.source} onclick={() => writeOne(r, e.source)} data-testid="details-same">= source</button>
+                  <button class="link" disabled={!!locked || e.text === null} onclick={() => writeOne(r, null)} data-testid="details-remove">remove</button>
                 </span>
               </dd>
               <dt>length</dt><dd>{textLength(e.text ?? '')}{r.max !== null ? ` of max_length ${r.max}` : ''} (source {textLength(e.source)})</dd>

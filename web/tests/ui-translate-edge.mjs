@@ -572,6 +572,51 @@ ok(
 );
 await show("all");
 
+// ------------------------------------------------------------ one undo step per write
+
+await openZip("edge-undo", make(abc, enStrings({})));
+await p.keyboard.press("4");
+await eventually(async () => (await rows().count()) > 0);
+await row("b", "title").click();
+await p.keyboard.type("One");
+await p.keyboard.press("Enter");
+await row("b", "title").click();
+await p.keyboard.press("Delete");
+await storedJson(
+	"lang/en.strings.json",
+	(v) => v && !v.cards?.["cards/drinks.cards.json"]?.b,
+);
+await p.keyboard.press("Control+z");
+strings = await storedJson(
+	"lang/en.strings.json",
+	(v) => v?.cards?.["cards/drinks.cards.json"]?.b,
+	3000,
+);
+ok(
+	"writing a string and removing it right after are two undo steps",
+	strings?.cards?.["cards/drinks.cards.json"]?.b?.title === "One",
+	JSON.stringify(strings),
+);
+await row("b", "title").click();
+await p.click("[data-testid=details-same]");
+await p.click("[data-testid=details-remove]");
+await storedJson(
+	"lang/en.strings.json",
+	(v) => v && !v.cards?.["cards/drinks.cards.json"]?.b,
+);
+await blur();
+await p.keyboard.press("Control+z");
+strings = await storedJson(
+	"lang/en.strings.json",
+	(v) => v?.cards?.["cards/drinks.cards.json"]?.b,
+	3000,
+);
+ok(
+	"= source then remove: two undo steps",
+	strings?.cards?.["cards/drinks.cards.json"]?.b?.title === "Birne",
+	JSON.stringify(strings),
+);
+
 // ------------------------------------------------------------ list items written by their key
 
 await openZip(
