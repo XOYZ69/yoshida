@@ -9,6 +9,9 @@ Card review lets you go through a set card by card and record what you decided. 
 
 The **Review** tab in the top bar (key <kbd>5</kbd>) shows every card of every set as a thumbnail with its status, under a heading per set:
 
+<img class="only-light" src="../images/editor-review-light.png" alt="The Review stage: every card as a thumbnail with its status, and the current card large" width="1500" height="950">
+<img class="only-dark" src="../images/editor-review-dark.png" alt="The Review stage: every card as a thumbnail with its status, and the current card large" width="1500" height="950">
+
 - **Status** on the left filters the cards: all, still to review, unreviewed, changed since approval, needs changes, approved. Each line counts the cards it would show.
 - **Problems** keeps the cards with errors, or with errors or warnings: from the project check, the cards' own thumbnails and, after **Check cards**, every card of the sets shown (text that does not fit, missing images).
 - **Sets** shows one set, or all of them (with a filter when there are many).
@@ -31,7 +34,7 @@ For a card that **changed since approval**, **Show what changed** (or <kbd>D</kb
 
 ## Reviewing a set in Design
 
-1. Open the set in the editor, go to the **Card data** tab and pick a card. Every card shows a badge: **Unreviewed**, **Approved**, **Needs changes** or **Changed since approval**.
+1. In the Design stage, pick the design and a card, and open the **Card** tab on the right (or the **Card data** tab on the left; the Data stage has the same controls beside its grid). Every card shows a badge: **Unreviewed**, **Approved**, **Needs changes** or **Changed since approval**.
 2. Look at the card, then use the review controls under it:
    - **Approve** records the card as it is now. It is disabled while the card has open comments.
    - **Needs changes** flags the card.
@@ -51,13 +54,13 @@ The **Overview** (button or <kbd>O</kbd>) lists every card of the project that h
 
 ## Keys
 
-These work when the focus is not in a text field. <kbd>?</kbd> shows the list in the editor.
+These work in the Design stage when the focus is not in a text field. <kbd>?</kbd> shows the list in the editor; in the Data stage, the record view takes <kbd>J</kbd>, <kbd>K</kbd>, <kbd>A</kbd>, <kbd>N</kbd>, <kbd>X</kbd> and <kbd>C</kbd>.
 
 | Keys | Does |
 | --- | --- |
 | <kbd>J</kbd> / <kbd>K</kbd> | Next / previous card |
-| <kbd>]</kbd> / <kbd>[</kbd> | Next / previous design |
-| <kbd>U</kbd> | Next card that needs review, also in other designs |
+| <kbd>]</kbd> / <kbd>[</kbd> | Next / previous set |
+| <kbd>U</kbd> | Next card that needs review, also in other sets |
 | <kbd>A</kbd> | Approve |
 | <kbd>N</kbd> | Needs changes |
 | <kbd>X</kbd> | Remove the mark |

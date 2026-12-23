@@ -40,6 +40,23 @@ Run in `web/`. These need no browser, only the built WASM modules (`npm run wasm
 | `tests/search.mjs` | search and replace across the project: the core's JSON rules, plain and regex queries, file kinds, byte order marks, CRLF and files that are not UTF-8, refusing a replace that breaks a file (a translation's strings file included) or moves CSV cells, where a match leads |
 | `tests/backup.mjs` | snapshots and backups: the bounds, content keys, what a restore changes, backup files with the translations and the browser's data, the backup of all projects |
 | `tests/review-stage.mjs` | the Review stage: card statuses, the status, set and problem filters with their counts, stepping through what a filter keeps, the thumbnail grid's rows, the pixel and value diff, which kept approval pictures go (by last use, the latest of a reviewed card staying) |
+| `tests/barcode-fields.mjs` | the fields a barcode format does not read, as warning 1115 sees them |
+| `tests/clip-to.mjs` | renaming a layer that `clip_to` names |
+| `tests/component-host.mjs` | a component shown in a host design: where it is drawn, the names it takes, the names it misses, the params those become |
+| `tests/data.mjs` | the Data stage: reading and writing card files without losing anything, cell values by type, clipboard ranges, filter and sort |
+| `tests/gradient-edit.mjs` | editing gradients and grid columns |
+| `tests/import.mjs` | card import: CSV, TSV and JSON, decimal commas, the column mapping, the preview's counts and problems, applying it |
+| `tests/jump.mjs` | the jump palette's search |
+| `tests/lang.mjs` | translation through the core (WASM): the strings op, check and render in a language |
+| `tests/manifest.mjs` | the editor's helpers for `yoshida.json` |
+| `tests/picture.mjs` | the pixel size of a picture, for an image's `source` rectangle |
+| `tests/place.mjs` | the place in the address bar |
+| `tests/polygon-points.mjs` | polygon points made by runs |
+| `tests/qa.mjs` | the card review helpers |
+| `tests/telemetry.mjs` | the rules of the usage statistics: levels, the notice, request bodies |
+| `tests/translate.mjs` | the Translate stage: the string table, writing strings files, the translators' table |
+| `tests/typed-consts.mjs` | typed constants in the builder |
+| `tests/watch.mjs` | which cards the watch strip picks |
 
 Run one with the command at the top of the file, for example `node tests/expr-core.mjs`.
 
@@ -81,6 +98,26 @@ node tests/ui-organise.mjs http://localhost:4173/
 | `ui-image-source.mjs` | an image's `source` rectangle in the inspector (all four sides written, removed again) and `flip` |
 | `ui-review-stage.mjs` | the Review stage: thumbnails with status, filters by status, set and problems, keyboard review, the large view, export, the before/after of a changed card (and the message when no approved picture is kept), the guards of marking and the keys (refused marks, held keys, hidden cards, floating windows, Enter after J), shared ids, broken designs, the kept pictures after needs changes, pruning, failing storage, a slow load and a deleted card, 100 sets with 2,000 cards with only the cards in view drawn |
 | `ui-editor-undo.mjs` | the code editor's own undo: never the text of the same path in the project shown before, never a change made from outside |
+| `ui-shell.mjs` | the five stage tabs and keys 1 to 5, the place in the address bar (reload, paste, back and forward), the jump palette |
+| `ui-data.mjs` | the Data stage: grid editing and keys, copy and paste, sort and filter, the record view, the list editor, keeping unknown keys and CSV columns, 2,000 cards |
+| `ui-import.mjs` | card import in the Data stage: mapping, preview, update and delete, one undo step, 5,000 rows |
+| `ui-watch.mjs` | the watch strip and the Card tab |
+| `ui-component-host.mjs` | a component edited inside a design that includes it |
+| `ui-component-params.mjs` | components with params and their args |
+| `ui-components-window.mjs` | the Components window |
+| `ui-barcode.mjs` | the barcode layer in the builder |
+| `ui-gradient-layout.mjs` | the gradient editor and the layout section of the inspector |
+| `ui-polygon-runs.mjs` | a polygon with a point run |
+| `ui-tabletop.mjs` | path layers, tracking, repeat grids, image tint, gradients and a sheet with a last cell |
+| `ui-typed-consts.mjs` | typed constants and path fields |
+| `ui-tree-window.mjs` | the layer list of a big design builds only the rows in view |
+| `ui-qa.mjs` | card review: marks, comments, pins, keys, overview, filter |
+| `ui-sets.mjs` | sets in a new project and **Add set** |
+| `ui-switch.mjs` | switching projects right after an edit |
+| `ui-left-tab.mjs` | the left tab across Builder and JSON view |
+| `ui-place-guards.mjs` | what must not survive opening another project, and keys behind dialogs |
+| `ui-telemetry.mjs` | the usage statistics notice, levels and the live view |
+| `ui-translate-edge.mjs` | edge cases of the Translate stage |
 
 A failed run writes screenshots to `web/test-results/`; CI uploads them as the `ui-test-results` artifact. When you change an example, update the tests that read it: several look for specific cards, layers and values of the poker and board game examples.
 

@@ -106,6 +106,9 @@ The **Translate** stage (key 4) does all of this in the browser:
 
 The language shown is part of the address: `#/translate/<set>/<card>?lang=en`.
 
+<img class="only-light" src="../images/editor-translate-light.png" alt="The Translate stage: each text beside its German string, and the card in both languages" width="1500" height="950">
+<img class="only-dark" src="../images/editor-translate-dark.png" alt="The Translate stage: each text beside its German string, and the card in both languages" width="1500" height="950">
+
 ## On the command line
 
 ```sh

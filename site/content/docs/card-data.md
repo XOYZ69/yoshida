@@ -97,6 +97,6 @@ At most 10000 cards per set. The server renders at most 1000 per request by defa
 
 ## In the editor
 
-The **Card data** tab lists the cards with search, add, duplicate, reorder, rename and delete, for both JSON and CSV files, and shows a form built from the params below the list. **Browse** opens every card as a table or a grid of thumbnails. See [Builder: Card data](@/docs/builder-card-data.md).
+The [**Data** stage](@/docs/builder-data.md) shows a set as a grid with range editing, filtering and import from a spreadsheet, or one card at a time as a form. In the **Design** stage, the **Card data** tab lists the cards with search, add, duplicate, reorder, rename and delete and shows a form built from the params; see [Builder: Card data](@/docs/builder-card-data.md).
 
 Errors that belong to one card (for example 2002 or 3104) are tied to that card's id; see [Diagnostics](@/docs/diagnostics.md).

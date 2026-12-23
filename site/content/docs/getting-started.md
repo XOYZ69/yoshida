@@ -13,6 +13,8 @@ Open the [editor](https://yoshida.xoyz.dev/editor/). It runs in your browser and
 
 A fresh editor shows the **Poker deck** example. The project menu (the project's name in the top bar) has the other examples; **Forge card game** is the best one to start with, because it is small and uses most of what a card game needs.
 
+The tabs in the top bar are the stages of the work: **Project** (what is left to do, settings), **Design** (where you start), **Data** (all cards in a grid), **Translate** and **Review**. Keys <kbd>1</kbd> to <kbd>5</kbd> switch between them. See [Builder](@/docs/builder.md).
+
 <img class="only-light" src="../images/editor-params-light.png" alt="The editor with the poker deck open" width="1500" height="950">
 <img class="only-dark" src="../images/editor-params-dark.png" alt="The editor with the poker deck open, dark theme" width="1500" height="950">
 
@@ -21,7 +23,7 @@ A fresh editor shows the **Poker deck** example. The project menu (the project's
 1. Click a layer on the canvas, or in the **Layers** tab on the left. The inspector on the right shows its fields.
 2. Change a value, for example a colour or a text size. The preview follows as you type.
 3. Use the **Card** picker in the toolbar to step through the cards. Every card uses the same layers with its own values.
-4. Open the **Card data** tab and change a card's text, or add a card. That is all a new card takes.
+4. Open the **Card data** tab and change a card's text, or add a card. That is all a new card takes. For many cards, the **Data** stage has them in a grid and imports them from a spreadsheet ([Data stage](@/docs/builder-data.md)).
 
 A field can hold a formula instead of a fixed value, such as `cost > 3 ? #C0392B : #2B5876`. The **Problems** panel below the canvas tells you what is wrong and where, as you type.
 

@@ -69,17 +69,20 @@ To write or change yoshida files, read the reference first: it is one page with 
 
 ## Optional
 
-- [Overview](https://yoshida.xoyz.dev/docs/builder/): The visual editor that runs in your browser, and how its panels fit together.
+- [Overview](https://yoshida.xoyz.dev/docs/builder/): The visual editor that runs in your browser: its five stages, and how its panels fit together.
+- [Project stage](https://yoshida.xoyz.dev/docs/builder-project/): What is left to do per design and set, the project's size and render cost, and the settings of yoshida.json.
 - [Canvas](https://yoshida.xoyz.dev/docs/builder-canvas/): The live card preview: selecting, moving, resizing and rotating layers.
 - [Layers](https://yoshida.xoyz.dev/docs/builder-layers/): The layer tree: reorder, group, hide and lock layers.
 - [Inspector](https://yoshida.xoyz.dev/docs/builder-inspector/): Every field of the selected layer, with multi-select editing.
 - [Fonts](https://yoshida.xoyz.dev/docs/builder-fonts/): Find, preview, import and assign fonts, with their licenses.
 - [Params](https://yoshida.xoyz.dev/docs/builder-params/): Add and edit the params a card can set, in groups.
 - [Components](https://yoshida.xoyz.dev/docs/builder-components/): Make, edit, include and manage components, with their params and the args of each include.
-- [Card data](https://yoshida.xoyz.dev/docs/builder-card-data/): Edit the cards of a set as a form or a table, in JSON or CSV.
+- [Card data](https://yoshida.xoyz.dev/docs/builder-card-data/): Edit the cards of the design you are working on: the list, the form and the Card tab.
+- [Data stage](https://yoshida.xoyz.dev/docs/builder-data/): All cards of a set in a grid or one at a time, with filtering, range editing and import from a spreadsheet.
 - [Files](https://yoshida.xoyz.dev/docs/builder-files/): The project's files as a folder tree: add, rename, move and delete.
 - [Problems](https://yoshida.xoyz.dev/docs/builder-problems/): Every error, warning and hint in one panel, with jump-to-source.
 - [Expression editor](https://yoshida.xoyz.dev/docs/builder-expression-editor/): Suggestions, signatures, hover info, formatting and the formula window for expression fields.
+- [Card review](https://yoshida.xoyz.dev/docs/qa-review/): Approve cards, mark the ones that need changes, and see what changed since you looked.
 - [Search, replace and backups](https://yoshida.xoyz.dev/docs/search-and-backup/): Search and replace across every file of a project, download backups, and go back to a snapshot.
 - [Shortcuts](https://yoshida.xoyz.dev/docs/builder-shortcuts/): Keyboard shortcuts for the editor.
 - [Saving, Images and Privacy](https://yoshida.xoyz.dev/docs/saving-images-and-privacy/): Where the editor keeps your work, and what leaves your machine.

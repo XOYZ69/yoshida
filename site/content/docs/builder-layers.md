@@ -21,7 +21,7 @@ The **Layers** tab lists the design's layers **topmost first**, as a tree.
 
 ## Adding
 
-- The toolbar adds a rect, ellipse, text, image, polygon or path (a heart in a box, to replace with your own path data), centred and above the selected layer.
+- The toolbar adds a rect, ellipse, text, image, barcode, polygon or path (a heart in a box, to replace with your own path data), centred and above the selected layer.
 - **Right-click on empty space** (in the list or on the canvas) to add a layer, an empty group, a divider or a component.
 - The **Component** button at the end of the Add bar lists the project's components and includes the one you pick.
 

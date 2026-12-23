@@ -3,7 +3,7 @@ title = "Builder: Components"
 description = "Make, edit, include and manage components, with their params and the args of each include."
 +++
 
-A [component](@/docs/layer-group.md#shared-components-include) is a file of layers that groups in several designs include. The builder edits a component in two ways: in place, inside a design that includes it (see [Layers: Components](@/docs/builder-layers.md#components)), and on its own, like a design. This page is about the second, about the args of each include and about the **Components** window.
+A [component](@/docs/layer-group.md#shared-components-include) is a file of layers that groups in several designs include. The builder edits a component in two ways: in place, inside a design that includes it (see [Layers: Components](@/docs/builder-layers.md#components)), and by itself as a file, either drawn on its own or inside a host design. This page is about the second, about the args of each include and about the **Components** window.
 
 ## Where components show
 
@@ -13,7 +13,7 @@ A [component](@/docs/layer-group.md#shared-components-include) is a file of laye
 
 ## Editing a component on its own
 
-Pick a component in the design picker, or **Edit** in the Components window. The canvas then shows the component alone on an empty card, and the tabs work on the component file:
+Pick a component in the design picker, or **Edit** in the Components window. A component that has everything it needs is drawn alone on an empty card, and the tabs work on the component file:
 
 - **Layers** lists the component's layers. Everything works as in a design: select, drag, the inspector, undo.
 - **Params** edits the component's `params`, as for a design. A param without a default is required: every include must give it. Renaming a param also renames the arg in every group that includes the component, in one undo step.
@@ -21,7 +21,20 @@ Pick a component in the design picker, or **Edit** in the Components window. The
 
 Live values in expression fields use the preview values. Exports, the card browser, card review and sample cards are off for a component; pick a design to use them.
 
-A component that uses names of the design that includes it (a param, constant, font or function it does not have itself) cannot be shown alone. Picking it opens the first design that includes it, with the including group selected, and the status line says so; a component that no design includes opens on its own, with its problems. Give the component params for those names (or use **Extract to component** again) to edit it on its own. The Components window marks such components with **needs host**.
+## Editing a component in a host
+
+A component that uses names of the design that includes it (a param, constant, font, function or layer it does not have itself) cannot be drawn alone. It then opens with its own layers, drawn inside a design that includes it, the **host**: the one you came from, the one you picked last, or the first. The top of the left panel has:
+
+- **Shown in**: the host design, or **On its own**. A component that can be drawn alone can also be shown in a host from here.
+- **From the host**: the names the component takes from the design around it, with their values. **Param** next to a param, constant or loop index makes it a param of the component; designs that have the name pass it on with args, so their cards stay the same.
+- A button with the host's name (or <kbd>Esc</kbd> with nothing selected) goes back to the host design, with the including group selected.
+
+The canvas shows the host's card, with everything outside the component dimmed. The **Card** picker chooses among the host's cards, and the Card data tab and Card tab edit them. Changes to layers go to the component file, so they show in every design that includes it. The address holds the host (`?host=`).
+
+A component that no design includes and that cannot be drawn alone lists the missing names instead, and **Add param** makes each a param of the component. The Components window marks components that use names of their host with **needs host**.
+
+<img class="only-light" src="../images/editor-component-host-light.png" alt="A component edited inside a design that includes it, with the names it takes from that design" width="1500" height="950">
+<img class="only-dark" src="../images/editor-component-host-dark.png" alt="A component edited inside a design that includes it, with the names it takes from that design" width="1500" height="950">
 
 ## New component
 

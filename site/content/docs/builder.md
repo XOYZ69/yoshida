@@ -1,9 +1,29 @@
 +++
 title = "Builder"
-description = "The visual editor that runs in your browser, and how its panels fit together."
+description = "The visual editor that runs in your browser: its five stages, and how its panels fit together."
 +++
 
-The editor opens in **Builder** mode: a visual editor for designs and card data. Everything it does is written back to ordinary project files, so the JSON is always one click away under **Advanced (JSON)**, for anything the builder does not cover (a code editor with JSON highlighting, folding, search, bracket matching and problem markers).
+The editor works in five **stages**, one tab each in the top bar. All of them show the same project and the same current set, card and layer, so you can switch at any time:
+
+| Key | Stage | For | Page |
+| --- | --- | --- | --- |
+| <kbd>1</kbd> | **Project** | Every design and set with what is left to do, stats, the settings of `yoshida.json`, backups | [Project stage](@/docs/builder-project.md) |
+| <kbd>2</kbd> | **Design** | The visual builder (or the JSON): layers, params, card data, files | this page |
+| <kbd>3</kbd> | **Data** | All cards of a set in a grid or one at a time, and card import | [Data stage](@/docs/builder-data.md) |
+| <kbd>4</kbd> | **Translate** | The texts of the cards in other languages | [Translation](@/docs/translation.md#in-the-editor) |
+| <kbd>5</kbd> | **Review** | Approve cards, see what changed, export | [Card review](@/docs/qa-review.md) |
+
+The number keys work outside text fields; in the card grid, where a digit starts typing into a cell, use <kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>5</kbd>.
+
+## Finding things
+
+<kbd>Ctrl</kbd>+<kbd>K</kbd> opens a jump palette: type to find a design, set, card, component, layer (of the design in view), file or command. Start the query with `#` for cards only, `@` layers, `/` files or `>` commands. <kbd>Enter</kbd> picks; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> opens a design, set or card in the **Data** stage. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> [searches and replaces](@/docs/search-and-backup.md) the text of every file.
+
+The place you are at is part of the page address: the stage, set, card and selected layer, for example `#/design/numbers/AS?layer=index_rank` (a [component in its host](@/docs/builder-components.md) adds `host=`, the Translate stage `lang=`). Reloading the page and the browser's back and forward buttons keep it, and an address can be bookmarked. It names a place in the project you have open; it does not carry the project.
+
+## The Design stage
+
+Design opens in **Builder** view: a visual editor for designs and card data. Everything it does is written back to ordinary project files, so the JSON is always one click away under **Advanced (JSON)**, for anything the builder does not cover (a code editor with JSON highlighting, folding, search, bracket matching and problem markers).
 
 <img class="only-light" src="../images/editor-params-light.png" alt="The editor with the Params tab open" width="1500" height="950">
 <img class="only-dark" src="../images/editor-params-dark.png" alt="The editor with the Params tab open" width="1500" height="950">
@@ -12,23 +32,23 @@ The editor opens in **Builder** mode: a visual editor for designs and card data.
 
 | Area | What it is | Page |
 | --- | --- | --- |
-| Top bar | The project menu (new, open, **New design**, **Add set**, **Add files**, **Save to folder**, **Export project file**, rename, saved projects, examples), whether it is saved, **Builder / Advanced (JSON)**, undo and redo, **Save** (when a folder is linked), the theme | [Saving, Images and Privacy](@/docs/saving-images-and-privacy.md) |
-| Toolbar | **Add** a layer, pick the **Design** and the **Card**, **Export** as **PNG**, **ZIP** or **PDF**, the **Export…** dialog, **Render on server** (when the server offers it) | below |
+| Top bar (all stages) | The [project menu](@/docs/saving-images-and-privacy.md#the-project-menu), whether it is saved, the five stage tabs, **Export** as **PNG**, **ZIP** or **PDF** and the **Export…** dialog, **Render on server** (when the server offers it), the folder chip of a linked project, **ƒ** (the function reference, <kbd>F1</kbd>), **Privacy**, the theme | [Saving, Images and Privacy](@/docs/saving-images-and-privacy.md) |
+| Toolbar (Design) | **Add** a layer, pick the **Design** and the **Card**, **Builder / Advanced (JSON)**, undo and redo | below |
 | Left panel | **Layers**, **Params**, **Card data**, **Files** tabs | [Layers](@/docs/builder-layers.md), [Params](@/docs/builder-params.md), [Card data](@/docs/builder-card-data.md), [Files](@/docs/builder-files.md) |
-| Canvas | The live card with selection, move, resize, rotate | [Canvas](@/docs/builder-canvas.md) |
-| Right panel | The inspector for the selected layer, or the design settings | [Inspector](@/docs/builder-inspector.md) |
+| Canvas | The live card with selection, move, resize, rotate; under it the status line and the **watch strip** | [Canvas](@/docs/builder-canvas.md) |
+| Right panel | The inspector for the selected layers, or the design settings; the **Card** tab has the current card's fields and review | [Inspector](@/docs/builder-inspector.md), [Card data](@/docs/builder-card-data.md#the-card-tab) |
 | Problems panel | Every error, warning and hint, and **Check all cards** | [Problems](@/docs/builder-problems.md) |
 
 Every panel can be resized: drag the lines between the left panel, the canvas, the right panel and the problems panel (in Advanced view: the files, editor and preview columns). Double-click a line to reset it. Sizes are remembered in the browser. Dialogs and the card browser move by their title bar and resize from the corner.
 
 ## Toolbar
 
-- **Add a layer**: rect, ellipse, text, image or polygon. The new layer is centred and placed above the selected layer.
-- **Design** picks the design being edited (with its card count and card file). With several groups (a set's `group` in the manifest, by default its design) the list has a heading per group, and a project with more than four sets gets a filter box. **New design…** in the project menu creates a blank design with its own card file. Below the designs, the **Components** group opens a component on its own (see [Components](@/docs/builder-components.md)).
+- **Add a layer**: rect, ellipse, text, image, barcode, polygon or path, or **Component** to include one. The new layer is centred and placed above the selected layer.
+- **Design** picks the design being edited (with its card count and card file), and with it the set shown in every stage. With several groups (a set's `group` in the manifest, by default its design) the list has a heading per group, and a project with more than four sets gets a filter box. **New design…** in the project menu creates a blank design with its own card file. Below the designs, the **Components** group opens a component on its own (see [Components](@/docs/builder-components.md)).
 - **Card** picks the card shown in the preview. The arrows step through the cards; the middle opens a searchable list that stays fast with thousands of cards. At its bottom, **Browse** opens the [card browser](@/docs/builder-card-data.md#browse).
-- **Export**: **PNG** exports the card you see; **ZIP** exports all cards of the set as PNG files; **PDF** exports all cards of the set as one PDF, one page per card, with crop marks when the design has a `canvas.bleed`. The pages are drawn as vectors, so shapes and text stay sharp at any zoom and the file is small; the **Export…** dialog can make pages as images instead (see [SVG and vector PDF](@/docs/saving-images-and-privacy.md#svg-and-vector-pdf)).
+- **Export** (in the top bar, so it is there in every stage): **PNG** exports the card you see; **ZIP** exports all cards of the set as PNG files; **PDF** exports all cards of the set as one PDF, one page per card, with crop marks when the design has a `canvas.bleed`. The pages are drawn as vectors, so shapes and text stay sharp at any zoom and the file is small; the **Export…** dialog can make pages as images instead (see [SVG and vector PDF](@/docs/saving-images-and-privacy.md#svg-and-vector-pdf)).
 - **Export…** opens the [export dialog](#export-dialog) for everything else: other formats, a higher resolution, crop marks, or every design at once.
-- **Render on server** appears when the editor is served by `yoshida-server` with rendering on. Switched on, **ZIP** and **PDF** are rendered by the server instead of the browser (see [Server and Docker](@/docs/server-and-docker.md#using-server-rendering-from-the-editor)). **PNG** always renders in the browser.
+- **Render on server** appears when the editor is served by `yoshida-server` with rendering on. A switch next to the export buttons; switched on, **ZIP** and **PDF** are rendered by the server instead of the browser (see [Server and Docker](@/docs/server-and-docker.md#using-server-rendering-from-the-editor)). **PNG** always renders in the browser.
 
 While an export or a check runs, a progress window covers the editor (the editor behind it is blurred): the steps, how many cards are done, the time left (from the average time per card so far; for a PDF rendered in the browser it is an estimate from the last export) and an activity log. **Cancel** stops a ZIP export, an export from the dialog, or a server render. When something fails, the window stays open with the reason until you close it.
 
@@ -36,14 +56,14 @@ While an export or a check runs, a progress window covers the editor (the editor
 
 **Export…** at the end of the export buttons opens a dialog. **Enter** exports, **Escape** closes it; when a typed value is out of range (a quality above 100, a dpi the designs cannot reach), the first **Enter** puts the nearest one in the field and the next exports. It remembers its settings in this browser. A format's settings show while the format is chosen; the others show what they are for.
 
-<img class="only-light" src="../images/editor-export-light.png" alt="The export dialog with PNG and PDF chosen for the poker number cards, at 600 dpi" width="612" height="480">
-<img class="only-dark" src="../images/editor-export-dark.png" alt="The export dialog with PNG and PDF chosen for the poker number cards, at 600 dpi" width="612" height="480">
+<img class="only-light" src="../images/editor-export-light.png" alt="The export dialog with PNG and PDF chosen for the poker number cards, at 600 dpi" width="692" height="582">
+<img class="only-dark" src="../images/editor-export-dark.png" alt="The export dialog with PNG and PDF chosen for the poker number cards, at 600 dpi" width="692" height="582">
 
 - **What**: **This card**, **This design** (all its cards) or **All designs** (every design of the project; designs with errors are skipped and named in the dialog). The line below says which card or design, and how many cards. When the design in view has errors, the dialog starts with **All designs**.
 - **Formats**, one or more:
   - **PNG**: **Bit depth** **8 bit** or **16 bit** per channel (16 bit keeps smooth gradients for print and editing, in files about twice as large; PNG has no 10 bit mode), and **Compression**: **Fast**, **Default** (what the PNG button uses) or **Smallest**. The pixels are the same at every level; only the file size and the time change.
   - **JPEG**: **Quality** 1 to 100 (default 90): the slider moves in steps of 5, the field next to it takes any value. JPEG has no transparency, so transparent parts are shown on the **Background** color (default white). The file is made by yoshida's own encoder, the same file as [`yoshida render --jpg`](@/docs/command-line.md#jpeg-and-webp) with `--quality` and `--background` writes. It carries the dpi of the export (the design's dpi times the scale), so it prints at the design's size.
-  - **WebP**: **Quality** 1 to 100 (default 90, a slider and a field like JPEG's). 100 is lossless, the same pixels as the PNG, like `--webp --quality 100`. **Background** is off to start with, so the file keeps the transparency; switched on, transparent parts are shown on its color. WebP files carry no dpi and are at most 16383 pixels on each side. The file is made by the browser's own WebP encoder (yoshida's is left out of the editor to keep it small), so it is not the same file as the command line's. A browser without lossless WebP (Chrome and Edge have it; the dialog checks) writes near-lossless WebP at 100, not lossless, and the dialog says so under the quality; with **Render on server** the server writes lossless WebP for whole designs. A browser that cannot write WebP at all gets WebP turned off with the reason ("use a yoshida server or the command line"), unless whole designs render on the server.
+  - **WebP**: **Quality** 1 to 100 (default 90, a slider and a field like JPEG's). 100 is lossless, the same pixels as the PNG, like `--webp --quality 100`. **Background** is off to start with, so the file keeps the transparency; switched on, transparent parts are shown on its color. WebP files carry no dpi and are at most 16383 pixels on each side. The file is made by the browser's own WebP encoder (yoshida's is left out of the editor to keep it small), so it is not the same file as the command line's. A browser without lossless WebP (Chrome, Edge and WebKitGTK 2.54 have it; the dialog checks) writes near-lossless WebP at 100, not lossless, and the dialog says so under the quality; with **Render on server** the server writes lossless WebP for whole designs. A browser that cannot write WebP at all gets WebP turned off with the reason ("use a yoshida server or the command line"), unless whole designs render on the server.
   - **SVG**: one vector file per card, sharp at any size, with text as letter outlines and the printed size when the design has a `canvas.dpi` (see [Command Line: SVG](@/docs/command-line.md#svg)).
   - **PDF**: one PDF per design, one page per card. **Pages as**: **Vector** (the default: shapes and text stay sharp at any size, and the file is much smaller) or **Image** (each card as an image, like the PNG). The **PDF** button makes vector pages. **Crop marks**: **Auto** (when the design has a `canvas.bleed`, like the PDF button), **On** or **Off**. **Layout**: **A card a page**, or **Print sheets**: the cards side by side on paper pages, to print at home or at a copy shop, like [`yoshida render --pdf --page`](@/docs/command-line.md#print-layout). **Paper** is **A3**, **A4**, **A5**, **A6**, **Letter**, **Legal**, **Tabloid** (each **Portrait** or **Landscape**) or **Custom** (width and height in mm); **Gap** is the room between cards and **Margin** the least room at the edges of the page, in mm. As many cards as fit are centred on the page, and the line next to the settings says the printed size of the cards and how many fit ("Cards print at 63.5 × 88.9 mm, 3 × 3 a page"). Print the PDF at 100 % (actual size), not "fit to page", or the cards come out the wrong size. Crop marks go around the grid at every trim line. **Backs** picks a design whose first card is shown behind every card: after each page of fronts comes a page of backs, placed for the printer's **Duplex** setting (**Flip on long edge** or **Flip on short edge**) so each back lands behind its front. That design then gets no PDF of its own (its PNG and other files are still written). The print layout always renders in this browser.
   - **Sheet**: the cards of a design tiled left to right, top to bottom into one image, a deck image for a tabletop simulator. **Columns** and **Rows** set the grid (10 x 7 to start with, 1 to 100 each). **File** is **PNG** (the default, every pixel kept), **JPEG** or **WebP**: much smaller files, which some simulators load faster, with their own **Quality** (default 90) and **Background**, as for the card formats above. A design with more cards than one sheet holds gets several, `<design>-1.png`, `<design>-2.png` and so on (`.jpg`, `.webp`); every sheet has the full grid, with empty cells transparent in a PNG or WebP sheet and white (or the background) in a JPEG sheet. A sheet can be at most 20000 pixels on each side, a WebP sheet 16383; the dialog says so when the grid or the resolution makes it larger. **Last cell** keeps the bottom-right cell of every sheet, like `--sheet-last`: **A card** (no kept cell), **Empty**, **The back** (a card of another design: pick the design and its card, the first by default) or **One card** of the design (left out of the others). With a kept cell each sheet holds one card less, and a line under the settings says how many. A design used as the back gets no sheets of its own when other designs are exported with it. The grid, the last cell and the back start from the design's [`sheet` and `back`](@/docs/project-layout-and-manifest.md#sheets-and-backs) in `yoshida.json` when it has them. A PNG or JPEG sheet is the same file as [`yoshida render --sheet`](@/docs/command-line.md#sheets) (with `--jpg`) writes; a WebP sheet comes from the browser's encoder, like WebP cards.
@@ -73,19 +93,22 @@ Hovering a button or a field shows what it does in a tooltip drawn like the expr
 
 ## Pages
 
-- [Canvas](@/docs/builder-canvas.md): selecting, moving, resizing, rotating, snapping, zoom and pan
+- [Project stage](@/docs/builder-project.md): what is left to do, stats, project settings
+- [Data stage](@/docs/builder-data.md): the card grid, the record view, import
+- [Canvas](@/docs/builder-canvas.md): selecting, moving, resizing, rotating, snapping, zoom and pan, the watch strip
 - [Layers](@/docs/builder-layers.md): the layer tree, groups, dividers, the layer menu
 - [Inspector](@/docs/builder-inspector.md): fields, align and distribute, design settings
 - [Fonts](@/docs/builder-fonts.md): finding, previewing and importing fonts, and their licenses
 - [Params](@/docs/builder-params.md): editing params, groups, enum options
 - [Components](@/docs/builder-components.md): editing a component on its own, args, the Components window
-- [Card data](@/docs/builder-card-data.md): the card list, the form, the browser
+- [Card data](@/docs/builder-card-data.md): the card list, the form and the Card tab in Design
 - [Files](@/docs/builder-files.md): the project's files, uploads, renames
 - [Problems](@/docs/builder-problems.md): the problems panel
 - [Expression editor](@/docs/builder-expression-editor.md): highlighting, completion, reference
-- [Card review](@/docs/qa-review.md): approve cards and track what changed
+- [Card review](@/docs/qa-review.md): approve cards, see what changed, export
+- [Translate stage](@/docs/translation.md#in-the-editor): strings per language
 - [Search, replace and backups](@/docs/search-and-backup.md): search and replace in every file, backups, snapshots
 - [Shortcuts](@/docs/builder-shortcuts.md)
 
-<img class="only-light" src="../images/editor-project-menu-light.png" alt="The project menu" width="509" height="596">
-<img class="only-dark" src="../images/editor-project-menu-dark.png" alt="The project menu" width="509" height="596">
+<img class="only-light" src="../images/editor-project-menu-light.png" alt="The project menu" width="577" height="765">
+<img class="only-dark" src="../images/editor-project-menu-dark.png" alt="The project menu" width="577" height="765">

@@ -154,6 +154,9 @@ blurb = "The visual editor in your browser, panel by panel."
 title = "Overview"
 path = "docs/builder.md"
 [[group.item]]
+title = "Project stage"
+path = "docs/builder-project.md"
+[[group.item]]
 title = "Canvas"
 path = "docs/builder-canvas.md"
 [[group.item]]
@@ -175,6 +178,9 @@ path = "docs/builder-components.md"
 title = "Card data"
 path = "docs/builder-card-data.md"
 [[group.item]]
+title = "Data stage"
+path = "docs/builder-data.md"
+[[group.item]]
 title = "Files"
 path = "docs/builder-files.md"
 [[group.item]]
@@ -183,6 +189,9 @@ path = "docs/builder-problems.md"
 [[group.item]]
 title = "Expression editor"
 path = "docs/builder-expression-editor.md"
+[[group.item]]
+title = "Card review"
+path = "docs/qa-review.md"
 [[group.item]]
 title = "Search, replace and backups"
 path = "docs/search-and-backup.md"

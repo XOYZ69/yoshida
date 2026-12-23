@@ -45,6 +45,11 @@ src/core/        the I/O-free core (module "yoshida")
   api.zig          JSON project summary and layer layout shared by WASM and server
   sheetplan.zig    which card goes into which cell of a sheet (reserved last cell)
   manifest.zig     the JSON list of written files (--manifest)
+  lang.zig         translation: the languages, strings files and a project drawn in a language
+  limits.zig       the size limits and how a front end raises them
+  symbol.zig       what every barcode encoder returns; barcode.zig picks one
+  qr.zig, linear.zig, datamatrix.zig, aztec.zig, pdf417.zig (pdf417_table.zig)   the barcode encoders
+  svgread.zig      prepares an SVG file (text, patterns) for the SVG image reader
   fmt.zig          canonical JSON formatter (yoshida fmt)
   c.zig            bindings and the libc shims the C code needs
   assets/          bundled fonts: Lato (default) and a Noto Sans Symbols 2 subset (symbol fallback), both OFL
@@ -88,7 +93,11 @@ The C code (`stb_image`, `stb_truetype`, `simplewebp`) is compiled freestanding 
 
 `web/src/` is organised as:
 
-- `App.svelte`: the application shell (state, undo, keyboard, panels).
+- `App.svelte`: the application shell: the top bar, the Design stage, the other stages (loaded on demand), the keyboard.
+- `lib/ui/StageTabs.svelte`, `lib/place.ts`: the five stages and the place (stage, set, card, layer, language) in the address; `lib/jump.ts` and `lib/ui/JumpPalette.svelte`: <kbd>Ctrl</kbd>+<kbd>K</kbd>.
+- `lib/watch.ts`, `lib/ui/WatchStrip.svelte`: which cards the watch strip shows, and the strip.
+- `lib/components/host.ts`, `lib/components/ComponentHost.svelte`: a component edited inside a design that includes it.
+- `lib/qa.ts`: the card review helpers (`qa.json`).
 - `lib/engine.ts`, `lib/worker.ts`: talk to the WASM module in a Web Worker; the worker fetches `https://` images the core reports as missing.
 - `lib/design.ts`, `lib/cards.ts`, `lib/project.ts`, `lib/paths.ts`: reading and editing designs, card files and project files (renames rewrite references).
 - `lib/store.ts`: IndexedDB autosave.

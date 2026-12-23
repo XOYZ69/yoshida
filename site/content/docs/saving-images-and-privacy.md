@@ -12,15 +12,15 @@ Every change is saved automatically in the browser's storage (IndexedDB), with *
 - The editor asks the browser to keep this storage (`navigator.storage.persist()`), but **clearing site data still deletes it**. Use **Export project file** or **Backup and snapshots…** (project menu) to keep a copy; **Back up all projects** saves every project of the browser in one file (see [Search, replace and backups](@/docs/search-and-backup.md#backups)).
 - Before a change that touches many files (a replace across the project, an import that deletes cards, a restore, a reload from the linked folder) the editor keeps a [snapshot](@/docs/search-and-backup.md#snapshots) of the project in the same storage, so you can go back after a reload too.
 
-<img class="only-light" src="../images/editor-project-menu-light.png" alt="The project menu" width="509" height="596">
-<img class="only-dark" src="../images/editor-project-menu-dark.png" alt="The project menu" width="509" height="596">
+<img class="only-light" src="../images/editor-project-menu-light.png" alt="The project menu" width="577" height="765">
+<img class="only-dark" src="../images/editor-project-menu-dark.png" alt="The project menu" width="577" height="765">
 
 ## The project menu
 
 The project's name in the top bar opens the menu, in sections:
 
 - **Start**: new project, open a folder, open a project file (`.yoshida`).
-- **This project**: new design (with its own card file), add files, link to a folder, export the project file, backup and snapshots, rename, delete from this browser.
+- **This project**: new design (with its own card file), add set, fonts, add files, link to a folder (and reload from it), export the project file, backup and snapshots, project settings (UTC offset and your name for reviews; all of `yoshida.json` is in the [Project stage](@/docs/builder-project.md#settings)), rename, delete from this browser.
 - **Saved in this browser** and **Examples**.
 
 Next to it the editor shows whether the project is saved in this browser.

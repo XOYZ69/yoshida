@@ -52,7 +52,7 @@ Not planned or implemented yet:
 - Miter and bevel line joins.
 - Mixed sizes and colors in text.
 - A strict mode for components, in which a component sees only its own params, constants and functions.
-- **Card import and merge:** adding cards from another file (`"import": "cards/extra.cards.json"` in a card file, or `yoshida import`), with a rule for cards that have the same id. The open questions are whether the later file wins or the clash is error 2004, and how the editor writes a change back to the file it came from.
+- **Card merging in the files:** a card file that takes cards from another one (`"import": "cards/extra.cards.json"`, or `yoshida import`), with a rule for cards that have the same id. The editor can [import cards](@/docs/builder-data.md#import) into a set's card file, but the format has no such reference and the command line no import.
 - **Output templates:** naming the written files and folders (`"output": "{set}/{card.id}-{rarity}.png"`) instead of the fixed `<out>/<set>/<card id>.png`. Card ids are checked to be safe as file names for this reason, so a template would have to keep every part safe and unique, and report a clash as an error before anything is written.
 - Named time zones and month and day names in other languages.
 
@@ -64,7 +64,7 @@ These are candidates for a later 1.x or 2 format. See [Limits and Versioning](@/
 - The server does not download images at all; upload them with the project.
 - The CLI downloads images; behind a TLS-intercepting proxy the download can fail. Use `--offline` and local files then.
 
-## Builder
+## Editor
 
 - **Linking a project to a folder** works in Chromium browsers only (Chrome, Edge, Brave, Opera). Firefox and Safari cannot write to a folder from a web page; there the project lives in the browser and in `.yoshida` files. Changes made outside the editor are found by looking at the folder every few seconds and when the window gets focus, not by a file watcher, and the browser may ask again for access to the folder in a new session.
 - Layers inside a **rotated group** show unrotated selection boxes on the canvas.
@@ -72,7 +72,14 @@ These are candidates for a later 1.x or 2 format. See [Limits and Versioning](@/
 - **Repeated layers** are moved as a whole: the offset applies to every iteration. A repeated group with a `translate` is moved by changing the translate.
 - **Polygons** rotate around their bounds centre, which moves when points change.
 - Children of a group with a **layout** can still be dragged on the canvas, but the layout places them, so the drag has no effect; move them with the layout fields or their order.
-- **WebP** from the export dialog uses the browser's encoder: a browser that cannot write WebP (Safari) gets it only through a yoshida server or the CLI.
+- **WebP** from the export dialog uses the browser's encoder: a browser that cannot write WebP gets it only through a yoshida server or the CLI. The dialog checks and says so. (The desktop app on Linux can, with WebKitGTK 2.54.)
+- **Import** fills a set that has a card file only, does not remember column mappings, and does not import rows as items of a card's list.
+- The **watch strip** shows cards, but there is no "fit across the watched cards", and no check of a whole set in the background while you design.
+- **Translation** in the editor: review per language is in the Translate stage only (the Review stage shows the source language), there are no comments or pins per language, and the Design canvas always shows the source language.
+- **Review:** pins are placed in Design only, there is no sheet view and the grid does not mark what changed in the thumbnails; the before/after needs an approval made in this browser.
+- **Search** does not look into SVG files.
+- **Snapshots** are not part of a backup file, and opening a backup makes a new project instead of restoring into the open one.
+- The command line does not read `qa.json`, so it cannot report review status.
 
 See [Builder: Canvas](@/docs/builder-canvas.md).
 

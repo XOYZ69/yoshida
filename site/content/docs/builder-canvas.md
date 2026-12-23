@@ -38,6 +38,16 @@ The canvas snaps to the canvas edges and centre and to other layers. Hold <kbd>C
 
 Zoom goes from 5 % to 800 %. The picture size and render time are shown under the canvas.
 
+## Watch strip
+
+**Watch** under the canvas shows small real renders of several cards of the set, so you see what a change does to more than the card in front of you. The current card comes first, then the pinned ones, then up to eight cards picked from the data because they test the design hardest: the longest text of a text param, the most items of a list param, a card for each value of an enum param, and the smallest and largest value of a number param (enum and number params only when they change the look). Each thumbnail says why it is there.
+
+- **Click** a thumbnail to make it the current card.
+- The **pin** on a thumbnail keeps that card in the strip. Pins are kept in this browser, per project and set.
+- A thumbnail with problems is marked, and the **Watch** button counts them.
+
+The thumbnails are drawn one at a time, only while the editor is idle, and only when something they depend on changed. Nothing is drawn while the strip is closed, during a drag, in the JSON view or in another stage. The strip is open to start with in a window at least 900 pixels tall and closed in a lower one; the editor remembers what you choose.
+
 ## Right-click
 
 Right-click on a layer opens the [layer menu](@/docs/builder-layers.md#layer-menu). Right-click on empty space adds a layer, an empty group or a divider.
