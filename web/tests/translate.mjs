@@ -8,6 +8,14 @@
 
 import { splitDelimited } from "../src/lib/data/importer.ts";
 import {
+	fitIn,
+	inView,
+	langState,
+	scaleFor,
+	textsOfCard,
+	tilesFor,
+} from "../src/lib/translate/previewgrid.ts";
+import {
 	filterRows,
 	makeRows,
 	nextMissing,
@@ -24,6 +32,7 @@ import {
 	planTable,
 	readStrings,
 	statusOf,
+	stringIn,
 	validCode,
 	withoutPointer,
 	withStrings,
@@ -584,6 +593,83 @@ plan = planTable(
 	"en",
 );
 ok("a column named translation", plan.column === "translation");
+
+// ------------------------------------------------------------ the preview
+
+{
+	const side = tilesFor("side", 2, 400, 400, 750, 1050);
+	const stack = tilesFor("stack", 2, 400, 400, 750, 1050);
+	ok("side by side: two columns", side.cols === 2 && side.row === 400);
+	ok("one above the other: two rows", stack.cols === 1 && stack.row === 200);
+	const big = tilesFor("side", 2, 800, 800, 750, 1050);
+	const at = (t) => fitIn(t, 750, 1050);
+	ok("a larger panel, a larger card", at(big).w > at(side).w * 1.8);
+	const g = tilesFor("grid", 6, 900, 700, 750, 1050);
+	ok("a grid that fits shows all", !g.scrolls && g.cols === 3);
+	ok("wide cards stack up", tilesFor("grid", 3, 400, 700, 900, 300).cols === 1);
+	const many = tilesFor("grid", 25, 464, 400, 750, 1050);
+	ok("too many scroll", many.scrolls && many.cols === 4 && many.w >= 96);
+	const top = inView(many, 25, 0, 400);
+	ok("in view at the top", top.from === 0 && top.to < 24, JSON.stringify(top));
+	const end = inView(many, 25, many.row * 7 - 400, 400);
+	ok("in view at the end", end.to === 24 && end.from > 0, JSON.stringify(end));
+	const none = tilesFor("grid", 3, 0, 0, 750, 1050);
+	ok("no room, no size", fitIn(none, 750, 1050).w === 0);
+	ok(
+		"scale: sharp, in steps, at most full",
+		scaleFor(100, 750) >= 200 / 750 &&
+			scaleFor(100, 750) === scaleFor(101, 750) &&
+			scaleFor(900, 750) === 1,
+	);
+}
+{
+	const doc = {
+		cards: {
+			"cards/c.cards.json": {
+				a: { title: "Apple", "steps.Mix.name": "Stir" },
+			},
+		},
+		designs: { "d.json": { "label.text": "STRENGTH" } },
+	};
+	const step = entry({ key: "steps.0.name", item_key: "Mix" });
+	const label = entry({
+		kind: "design",
+		file: "d.json",
+		card: null,
+		key: "label.text",
+		set: "other",
+	});
+	ok("the string of a card text", stringIn(doc, entry({})) === "Apple");
+	ok("of a list item, by its key", stringIn(doc, step) === "Stir");
+	ok("of a design text", stringIn(doc, label) === "STRENGTH");
+	ok(
+		"none",
+		stringIn(doc, entry({ card: "b" })) === null &&
+			stringIn(null, label) === null,
+	);
+	const all = [
+		entry({}),
+		entry({ key: "body" }),
+		entry({ key: "no", needed: false }),
+		entry({ card: "b", index: 1 }),
+		label,
+	];
+	const texts = textsOfCard(all, "s", 0, new Set(["d.json"]));
+	ok(
+		"a card's texts, with its design's",
+		texts.length === 4 && texts.includes(label),
+	);
+	const st = langState(texts, { doc, error: "", exists: true });
+	ok(
+		"missing counts what is needed",
+		st.needed === 3 && st.missing.length === 1 && st.missing[0].key === "body",
+	);
+	ok(
+		"no strings file: all missing",
+		langState(texts, { doc: null, error: "", exists: false }).missing.length ===
+			3,
+	);
+}
 
 console.log(failed ? `\n${failed} check(s) failed` : "\nall passed");
 process.exit(failed ? 1 : 0);

@@ -158,6 +158,34 @@ function keyIn(place: JsonObject, e: StringChange["entry"]): string {
 	return e.key;
 }
 
+/** The string a strings file has for a text, as the core finds it (core/lang.zig, lookup); null without. */
+export function stringIn(
+	doc: JsonObject | null,
+	e: StringChange["entry"],
+): string | null {
+	const top = doc && own(doc, e.kind === "card" ? "cards" : "designs");
+	let place = isObj(top) ? own(top, e.file) : undefined;
+	if (e.kind === "card" && isObj(place)) place = own(place, e.card ?? "");
+	if (!isObj(place)) return null;
+	const v = own(place, keyIn(place, e));
+	return typeof v === "string" ? v : null;
+}
+
+const reads = new WeakMap<Uint8Array, StringsRead>();
+/** `readStrings`, once per file content: several languages are looked at with every change. */
+export function readStringsOnce(
+	code: string,
+	bytes: Uint8Array | undefined,
+): StringsRead {
+	if (!bytes) return readStrings(code, bytes);
+	let r = reads.get(bytes);
+	if (!r) {
+		r = readStrings(code, bytes);
+		reads.set(bytes, r);
+	}
+	return r;
+}
+
 /**
  * The strings file's text after the changes. A missing file starts as
  * `{ "format": 1, "lang": code }`. A card or file left without strings goes;
