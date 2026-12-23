@@ -2635,12 +2635,26 @@
 	}
 
 	/** Writes a search's replacements: a snapshot, then one undo step. */
-	async function replaceInProject(plan: ReplacePlan, what: string): Promise<string> {
+	async function replaceInProject(
+		replan: (files: ReadonlyMap<string, Uint8Array>) => ReplacePlan,
+		what: string,
+	): Promise<string> {
 		const blocked = folderBlocked();
 		if (blocked) return `Nothing replaced: ${blocked}`;
-		if (!plan.changes.length) return "Nothing to replace.";
+		if (!replan(project.files).changes.length) return "Nothing to replace.";
 		track("feature", "search.replace");
+		const gen = projectGen;
 		const kept = await backups.take(`before ${what}`);
+		// The files may have changed while the snapshot was kept (an edit, a
+		// change in the linked folder, another project): planned again now.
+		if (gen !== projectGen) return "Nothing replaced: another project was opened.";
+		const blockedNow = folderBlocked();
+		if (blockedNow) return `Nothing replaced: ${blockedNow}`;
+		const plan = replan(project.files);
+		if (!plan.changes.length)
+			return plan.refused.length
+				? `Nothing replaced: ${plan.refused.map((r) => `${r.path} ${r.why}`).join("; ")}.`
+				: "Nothing replaced: the files changed and nothing is left to replace.";
 		const changes = plan.changes.map((c) => ({ path: c.path, data: c.data }));
 		history.recordMany(changes.map((c) => snap(c.path)));
 		await writeFiles(changes);

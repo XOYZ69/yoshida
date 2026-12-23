@@ -174,6 +174,24 @@ export function expand(
 	return out;
 }
 
+/**
+ * The files of `marked` (the bytes they had when something was noted about
+ * them, e.g. unticked matches) that are changed or gone in `files`.
+ */
+export function changedSince(
+	marked: ReadonlyMap<string, Uint8Array>,
+	files: ReadonlyMap<string, Uint8Array>,
+): string[] {
+	const out: string[] = [];
+	for (const [p, was] of marked) {
+		const now = files.get(p);
+		if (now === was) continue;
+		if (!now || now.length !== was.length || now.some((b, i) => b !== was[i]))
+			out.push(p);
+	}
+	return out.sort();
+}
+
 export type Match = {
 	/** Stable across searches of the same text: the offset and the matched text. */
 	key: string;

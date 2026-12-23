@@ -15,6 +15,7 @@ import {
 	fileProblem,
 } from "../src/lib/search/check.ts";
 import {
+	changedSince,
 	compile,
 	csvCellAt,
 	decodeText,
@@ -498,6 +499,43 @@ ok("compile: bad regex", "error" in compile(q({ text: "(", regex: true })));
 		3,
 	);
 	ok("exactly the limit is not capped", !exact.capped && exact.total === 3);
+}
+{
+	// Exclusions were made against the files as they were: a changed file
+	// is named, so its unticked matches are not replaced by offset.
+	const a = enc("one");
+	const b = enc("two");
+	const marked = new Map([
+		["a.md", a],
+		["b.md", b],
+	]);
+	eq(
+		"unchanged files",
+		changedSince(
+			marked,
+			new Map([
+				["a.md", a],
+				["b.md", b],
+			]),
+		),
+		[],
+	);
+	eq(
+		"same bytes, new array: unchanged",
+		changedSince(
+			marked,
+			new Map([
+				["a.md", enc("one")],
+				["b.md", b],
+			]),
+		),
+		[],
+	);
+	eq(
+		"a changed and a deleted file",
+		changedSince(marked, new Map([["a.md", enc("ONE")]])),
+		["a.md", "b.md"],
+	);
 }
 {
 	// CRLF applies to the typed text only, not to what was captured.

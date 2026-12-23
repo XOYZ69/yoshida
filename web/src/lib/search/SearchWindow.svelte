@@ -14,6 +14,7 @@ import {
 	KINDS,
 	type Match,
 	planReplace,
+	type Query,
 	type ReplacePlan,
 	SEARCH_LIMIT,
 	type SearchResult,
@@ -34,8 +35,14 @@ let {
 	files: ReadonlyMap<string, Uint8Array>;
 	/** Shows the place of a match. */
 	go: (spot: Spot) => void;
-	/** Writes a plan as one undo step; resolves to what to tell. */
-	apply: (plan: ReplacePlan, what: string) => Promise<string>;
+	/**
+	 * Writes the plan `replan` makes of the files as they are then (after the
+	 * snapshot it keeps first) as one undo step; resolves to what to tell.
+	 */
+	apply: (
+		replan: (files: ReadonlyMap<string, Uint8Array>) => ReplacePlan,
+		what: string,
+	) => Promise<string>;
 	/** The linked folder's name: replacing writes there too. */
 	linked?: string | null;
 } = $props();
@@ -45,6 +52,8 @@ const SHOWN = 1500;
 let findEl: HTMLInputElement | undefined = $state();
 let listEl: HTMLDivElement | undefined = $state();
 let result = $state.raw<SearchResult | null>(null);
+/** The files `result` was found in: a match unticked is known against these bytes. */
+let searched: ReadonlyMap<string, Uint8Array> = new Map();
 let preview = $state.raw<ReplacePlan | null>(null);
 /** The replace field was used: matches show what they become. */
 let armed = $state(false);
@@ -56,9 +65,31 @@ $effect(() => {
 	const q = ui.query;
 	const f = files;
 	const show = armed || q.replace !== "";
-	const excluded = ui.excluded;
+	void ui.excluded;
 	const t = setTimeout(() => {
 		result = q.text ? searchFiles(f, q) : null;
+		searched = f;
+		// Matches left out of a file that changed since no longer say which
+		// ones: the file's matches are all left out now, and the window says
+		// so, rather than another match at that offset left out (or this
+		// one replaced).
+		const stale = ui.staleIn(f);
+		if (stale.length) {
+			ui.drop(stale);
+			for (const path of stale) {
+				const keys = result?.files.find((r) => r.path === path)?.matches;
+				if (keys?.length)
+					ui.setOn(
+						path,
+						keys.map((m) => m.key),
+						false,
+						f.get(path),
+					);
+			}
+			message = `${stale.join(", ")} changed since matches in ${stale.length === 1 ? "it were" : "them were"} unticked: all ${stale.length === 1 ? "its" : "their"} matches are unticked now. Tick the ones to replace.`;
+			return;
+		}
+		const excluded = ui.excluded;
 		preview =
 			show && result?.total
 				? planReplace(f, q, (p, m) => !excluded.has(`${p}\u0000${m.key}`))
@@ -126,14 +157,31 @@ function open(f: FileResult, m: Match) {
 	go(spotAt(f.path, t.text, m.start, m.line, m.col));
 }
 
+/** The plan of a replace against `fs`; refused when unticked matches no longer hold. */
+function planFor(
+	fs: ReadonlyMap<string, Uint8Array>,
+	q: Query,
+	all: boolean,
+): ReplacePlan {
+	if (all) return planReplace(fs, q);
+	const stale = ui.staleIn(fs);
+	if (stale.length)
+		return {
+			changes: [],
+			refused: stale.map((path) => ({
+				path,
+				why: "changed since matches in it were unticked; check the ticks again",
+				count: 0,
+			})),
+			count: 0,
+		};
+	return planReplace(fs, q, (p, m) => ui.isOn(p, m.key));
+}
+
 async function run(all: boolean) {
 	if (busy || !result?.total) return;
 	const q = ui.query;
-	const plan = planReplace(
-		files,
-		q,
-		all ? undefined : (p, m) => ui.isOn(p, m.key),
-	);
+	const plan = planFor(files, q, all);
 	if (!plan.changes.length) {
 		message = plan.refused.length
 			? `Nothing replaced: ${plan.refused.map((r) => `${r.path} ${r.why}`).join("; ")}.`
@@ -143,7 +191,7 @@ async function run(all: boolean) {
 	busy = true;
 	try {
 		message = await apply(
-			plan,
+			(fs) => planFor(fs, q, all),
 			`replace "${q.text.length > 30 ? `${q.text.slice(0, 30)}…` : q.text}" with "${q.replace.length > 30 ? `${q.replace.slice(0, 30)}…` : q.replace}"`,
 		);
 		ui.reset();
@@ -257,7 +305,7 @@ const fileSize = (p: string) => formatSize(files.get(p)?.byteLength ?? 0);
           {@const warn = warned.get(r.file.path)}
           <div class="file" class:refused={!!why} data-testid="search-file" data-path={r.file.path}>
             <button class="fold" aria-label={ui.folded.has(r.file.path) ? 'Show matches' : 'Hide matches'} aria-expanded={!ui.folded.has(r.file.path)} onclick={() => ui.fold(r.file.path)}>{ui.folded.has(r.file.path) ? '▸' : '▾'}</button>
-            <input type="checkbox" checked={st === 'on'} indeterminate={st === 'some'} aria-label="Replace in {r.file.path}" onchange={(e) => ui.setOn(r.file.path, r.file.matches.map((m) => m.key), e.currentTarget.checked)} />
+            <input type="checkbox" checked={st === 'on'} indeterminate={st === 'some'} aria-label="Replace in {r.file.path}" onchange={(e) => ui.setOn(r.file.path, r.file.matches.map((m) => m.key), e.currentTarget.checked, searched.get(r.file.path))} />
             <span class="path" title="{r.file.path} · {fileSize(r.file.path)}">{r.file.path}</span>
             <span class="kind">{KINDS.find((k) => k.id === r.file.kind)?.label}</span>
             {#if why}<span class="flag err" title="Left as it is: it {why}" data-testid="search-refused">⚠ stays: {why}</span>{:else if warn}<span class="flag warn" title="It {warn}">▲ {warn}</span>{/if}
@@ -266,7 +314,7 @@ const fileSize = (p: string) => formatSize(files.get(p)?.byteLength ?? 0);
         {:else}
           {@const m = r.match}
           <div class="match" class:off={!ui.isOn(r.file.path, m.key)}>
-            <input type="checkbox" checked={ui.isOn(r.file.path, m.key)} aria-label="Replace at line {m.line}" onchange={(e) => ui.setOn(r.file.path, [m.key], e.currentTarget.checked)} />
+            <input type="checkbox" checked={ui.isOn(r.file.path, m.key)} aria-label="Replace at line {m.line}" onchange={(e) => ui.setOn(r.file.path, [m.key], e.currentTarget.checked, searched.get(r.file.path))} />
             <button class="hit" title="Go to line {m.line}, column {m.col}" onclick={() => open(r.file, m)} data-testid="search-hit" data-path={r.file.path} data-line={m.line}>
               <span class="ln">{m.line}</span>
               <span class="pre">{m.before}</span>{#if armed || ui.query.replace}<del>{m.text}</del><ins>{m.replacement}</ins>{:else}<mark>{m.text}</mark>{/if}<span class="post">{m.after}</span>

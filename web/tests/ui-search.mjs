@@ -469,6 +469,112 @@ ok(
 );
 await p.click("[data-testid=search-regex]");
 
+// ------------------------------------------------------------ a file changed after matches were unticked
+
+// A match is known by its offset: after notes.md changes, its unticked
+// match must not be replaced, nor another one left out in its place.
+await search("Ann");
+await p.waitForTimeout(300);
+await p
+	.locator(
+		'[data-testid=search-file][data-path="notes.md"] input[type=checkbox]',
+	)
+	.uncheck();
+await p.locator('[data-testid=search-hit][data-path="notes.md"]').click();
+await eventually(() =>
+	p
+		.locator(".cm-content")
+		.first()
+		.innerText()
+		.then(
+			(t) => /Ann is a hero/.test(t),
+			() => false,
+		),
+);
+// The search window covers the JSON view: focus it as a click would.
+await p.evaluate(() => document.querySelector(".cm-content")?.focus());
+await p.keyboard.press("Control+Home");
+await p.keyboard.type("Bo and ");
+ok(
+	"notes.md changed in the JSON view",
+	await eventually(
+		async () => (await stored("notes.md")) === "Bo and Ann is a hero.\n",
+	),
+	JSON.stringify(await stored("notes.md")),
+);
+await p.keyboard.press("Control+Shift+F");
+await p.waitForTimeout(500);
+ok(
+	"the window says the changed file's matches are unticked now",
+	/notes\.md changed since/.test(
+		await p.locator("[data-testid=search-message]").innerText(),
+	),
+	await p.locator("[data-testid=search-message]").innerText(),
+);
+await p.click("[data-testid=search-replace-selected]");
+await p.waitForTimeout(800);
+ok(
+	"replace selected leaves the changed file alone",
+	(await stored("notes.md")) === "Bo and Ann is a hero.\n",
+	JSON.stringify(await stored("notes.md")),
+);
+ok(
+	"and replaces the ticked files",
+	/"Anne"/.test((await stored("cards/heroes.cards.json")) ?? ""),
+);
+await blur();
+await p.keyboard.press("Control+z");
+await eventually(async () =>
+	/"Ann"/.test((await stored("cards/heroes.cards.json")) ?? ""),
+);
+
+// ------------------------------------------------------------ the files change while the snapshot is kept
+
+// The snapshot is held (its content keys wait) while notes.md is edited:
+// the replace is planned again against the files as they are then, so the
+// edit is neither lost nor written over.
+await p.keyboard.press("Control+Shift+F");
+await search("Ann");
+await p.waitForTimeout(300);
+await p.evaluate(() => {
+	window.__hold = new Promise((r) => {
+		window.__release = r;
+	});
+	const subtle = crypto.subtle;
+	const digest = subtle.digest.bind(subtle);
+	subtle.digest = async (...a) => {
+		await window.__hold;
+		return digest(...a);
+	};
+});
+await p.click("[data-testid=search-replace-all]");
+await p.waitForTimeout(300);
+await p.locator('[data-testid=search-hit][data-path="notes.md"]').click();
+await p.waitForTimeout(400);
+// The search window covers the JSON view: focus it as a click would.
+await p.evaluate(() => document.querySelector(".cm-content")?.focus());
+await p.keyboard.press("Control+End");
+await p.keyboard.type("More.");
+ok(
+	"notes.md edited while the snapshot is kept",
+	await eventually(
+		async () => (await stored("notes.md")) === "Bo and Ann is a hero.\nMore.",
+	),
+	JSON.stringify(await stored("notes.md")),
+);
+await p.evaluate(() => window.__release());
+ok(
+	"the replace is planned again: the edit stays",
+	await eventually(
+		async () => (await stored("notes.md")) === "Bo and Anne is a hero.\nMore.",
+	),
+	JSON.stringify(await stored("notes.md")),
+);
+await blur();
+await p.keyboard.press("Control+z");
+await p.waitForTimeout(400);
+await p.keyboard.press("Control+Shift+F");
+
 // ------------------------------------------------------------ an expression field keeps its key
 
 await p.keyboard.press("Escape");
