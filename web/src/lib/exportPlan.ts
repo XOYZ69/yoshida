@@ -246,7 +246,12 @@ export const cleanLast = (v: unknown, fallback: string) =>
 		: fallback;
 
 /** A typed length in mm within `lo` to `hi`: out of range is clamped, anything else gives `fallback`. */
-export const cleanMm = (v: unknown, lo: number, hi: number, fallback: number) =>
+export const cleanMm = (
+	v: unknown,
+	lo: number,
+	hi: number,
+	fallback: number,
+) =>
 	typeof v === "number" && Number.isFinite(v)
 		? Math.max(lo, Math.min(hi, Math.round(v * 10) / 10))
 		: fallback;
@@ -499,13 +504,6 @@ export type ExportPlan = {
 
 export const fileExt = (f: ExportFormat) => extensions[f];
 
-/** Path of a card image inside the ZIP. */
-export const imagePath = (set: string, card: string, f: ExportFormat) =>
-	`${set}/${card}.${extensions[f]}`;
-
-/** Path of a set's PDF inside the ZIP. */
-export const pdfPath = (set: string) => `${set}.pdf`;
-
 /**
  * How many sheets of `cols` x `rows` hold `cards` cards; with `reserved`
  * the last cell of each is kept, so a sheet holds one card less.
@@ -607,21 +605,6 @@ export function sheetLastProblem(
 }
 
 /**
- * Path of sheet `n` (from 1) of a set inside the ZIP: `<set>.png`, or
- * `<set>-<n>.png` when the set takes `many` sheets (the names the command
- * line writes), with `.jpg` or `.webp` for those formats.
- */
-export const sheetPath = (
-	set: string,
-	n: number,
-	many: boolean,
-	format: SheetFormat = "png",
-) => {
-	const ext = extensions[format];
-	return many ? `${set}-${n}.${ext}` : `${set}.${ext}`;
-};
-
-/**
  * Why a sheet of `cols` x `rows` cards of `size` pixels cannot be made
  * (the core's limits for a sheet, the WebP format's for a WebP sheet), or ""
  * when it can.
@@ -690,9 +673,11 @@ export function imageOptions(
  * quality and no background; a JPEG without a background is drawn over
  * white.
  */
-export function lossyFields(
-	o: { format: SheetFormat } & LossyOptions,
-): { format: "png" | "jpg" | "webp"; quality?: number; background?: string } {
+export function lossyFields(o: { format: SheetFormat } & LossyOptions): {
+	format: "png" | "jpg" | "webp";
+	quality?: number;
+	background?: string;
+} {
 	if (o.format === "png") return { format: "png" };
 	return {
 		format: o.format === "jpeg" ? "jpg" : "webp",
@@ -752,8 +737,7 @@ export function planExport(
 				: set.cards.map((_, i) => i);
 		if (cards.length) targets.push({ set: set.name, cards });
 	}
-	const back =
-		pdf && s.pdfLayout === "print" && s.printBack ? s.printBack : "";
+	const back = pdf && s.pdfLayout === "print" && s.printBack ? s.printBack : "";
 	const noPdf =
 		back && targets.some((t) => t.set !== back)
 			? targets.filter((t) => t.set === back).map((t) => t.set)
@@ -821,6 +805,43 @@ export function planExport(
 		fileName,
 		zip,
 	};
+}
+
+/** A file of an export, for the core's `names` (engine.ts, NamedFile). */
+export type ExportFile = {
+	set: string;
+	card?: number;
+	ext: string;
+	sheet?: number;
+};
+
+export const exportFileKey = (f: ExportFile) =>
+	[f.set, f.card ?? "", f.ext, f.sheet ?? ""].join("|");
+
+/** Every file `plan` writes, in the order of its targets. */
+export function exportFiles(
+	plan: ExportPlan,
+	s: Pick<
+		ExportSettings,
+		"sheetCols" | "sheetRows" | "sheetFormat" | "sheetLast"
+	>,
+	sets: PlanSet[],
+): ExportFile[] {
+	const out: ExportFile[] = [];
+	for (const { set, cards } of plan.targets) {
+		for (const card of cards)
+			for (const f of plan.imageFormats)
+				out.push({ set, card, ext: extensions[f] });
+		if (plan.pdf && !plan.noPdf.includes(set)) out.push({ set, ext: "pdf" });
+		if (!plan.sheet || plan.noSheet.includes(set)) continue;
+		const ids = sets.find((x) => x.name === set)?.cards ?? [];
+		const n = planSheets(cards, ids, s.sheetCols, s.sheetRows, s.sheetLast)
+			.sheets.length;
+		const ext = extensions[s.sheetFormat];
+		if (n === 1) out.push({ set, ext });
+		else for (let i = 1; i <= n; i++) out.push({ set, ext, sheet: i });
+	}
+	return out;
 }
 
 /** One line before the Export button: what will be written. */
@@ -1166,11 +1187,7 @@ export function fallbackSample(
 	h: number,
 	s: Pick<
 		ExportSettings,
-		| "pngDepth"
-		| "pngCompression"
-		| "jpegQuality"
-		| "webpQuality"
-		| "pdfVector"
+		"pngDepth" | "pngCompression" | "jpegQuality" | "webpQuality" | "pdfVector"
 	> &
 		Partial<Pick<ExportSettings, "sheetFormat" | "sheetQuality">>,
 ): FormatSample {
@@ -1178,7 +1195,11 @@ export function fallbackSample(
 	const png =
 		1.2 *
 		(s.pngDepth === 16 ? 1.9 : 1) *
-		(s.pngCompression === "fast" ? 1.3 : s.pngCompression === "smallest" ? 0.9 : 1);
+		(s.pngCompression === "fast"
+			? 1.3
+			: s.pngCompression === "smallest"
+				? 0.9
+				: 1);
 	// Bytes per pixel of a JPEG or a WebP at quality `quality`; a WebP at 100 is lossless.
 	const lossy = (kind: "jpeg" | "webp", quality: number) => {
 		const q = Math.max(0.01, Math.min(1, quality / 100));
@@ -1259,7 +1280,9 @@ export function estimateSizes(
 	const zip = plan.zip ? plan.files * ZIP_ENTRY_BYTES + ZIP_END_BYTES : 0;
 	return {
 		perFormat,
-		total: Math.round(parts.reduce((a, b) => a + b, 0) + (parts.length ? zip : 0)),
+		total: Math.round(
+			parts.reduce((a, b) => a + b, 0) + (parts.length ? zip : 0),
+		),
 		missing,
 	};
 }

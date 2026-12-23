@@ -327,7 +327,7 @@ ok(
 	ok("sheet: with PNG and every design", pl.files === 43 + 2 && mod.planSummary(pl) === "45 files in game.zip: 43 PNG, 2 Sheet", mod.planSummary(pl));
 	pl = mod.planExport({ scope: "design", formats: ["sheet"] }, "game", sets, "a", 0);
 	ok("sheet: 10 x 7 without a grid", pl.sheets === 1);
-	ok("sheet: count and names", mod.sheetCount(0, 10, 7) === 0 && mod.sheetCount(70, 10, 7) === 1 && mod.sheetCount(71, 10, 7) === 2 && mod.sheetPath("a", 1, false) === "a.png" && mod.sheetPath("a", 2, true) === "a-2.png");
+	ok("sheet: count", mod.sheetCount(0, 10, 7) === 0 && mod.sheetCount(70, 10, 7) === 1 && mod.sheetCount(71, 10, 7) === 2);
 	ok(
 		"sheet: the size limits",
 		mod.sheetProblem({ w: 750, h: 1050 }, 10, 7) === "" &&
@@ -343,13 +343,18 @@ ok(
 	ok("sheet: a JPEG sheet is <project>-<set>.jpg", !pl.zip && pl.fileName === "game-a.jpg", pl.fileName);
 	pl = plan({ sheetFormat: "webp" });
 	ok("sheet: a WebP sheet is <project>-<set>.webp", !pl.zip && pl.fileName === "game-a.webp", pl.fileName);
-	ok(
-		"sheet: names with .jpg and .webp",
-		mod.sheetPath("a", 1, false, "jpeg") === "a.jpg" &&
-			mod.sheetPath("a", 3, true, "jpeg") === "a-3.jpg" &&
-			mod.sheetPath("a", 1, false, "webp") === "a.webp" &&
-			mod.sheetPath("a", 2, true, "png") === "a-2.png",
-	);
+	// The files the core is asked to name: as many as the plan counts.
+	const filesOf = (over) => {
+		const st = { ...mod.defaultExportSettings, ...over };
+		const q = mod.planExport(st, "game", sets, "a", 0);
+		return { n: q.files, keys: mod.exportFiles(q, st, sets).map(mod.exportFileKey) };
+	};
+	let ef = filesOf({ formats: ["sheet"], sheetCols: 5, sheetRows: 3, sheetFormat: "jpeg" });
+	ok("files: numbered sheets", ef.n === 3 && ef.keys.join() === "a||jpg|1,a||jpg|2,a||jpg|3", ef.keys.join());
+	ef = filesOf({ scope: "all", formats: ["png", "webp", "pdf", "sheet"] });
+	ok("files: every format of every design", ef.keys.length === ef.n && new Set(ef.keys).size === ef.n && ef.keys.includes("b|2|webp|") && ef.keys.includes("b||pdf|") && ef.keys.includes("b||png|"), `${ef.keys.length} of ${ef.n}`);
+	ef = filesOf({ scope: "all", formats: ["pdf", "sheet"], pdfLayout: "print", printBack: "b", sheetLast: "back", sheetBack: "b" });
+	ok("files: none for the backs", ef.keys.length === ef.n && ef.keys.every((k) => k.startsWith("a|")), ef.keys.join());
 	ok(
 		"sheet: a WebP sheet is at most 16383 px a side",
 		mod.sheetProblem({ w: 750, h: 1050 }, 20, 1, "webp") === "" &&

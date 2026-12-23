@@ -6,6 +6,7 @@
 //   node tests/ui-perf.mjs [http://localhost:4173/]
 import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
+import "./downloads.mjs";
 
 const base =
 	process.argv[2] ?? process.env.BASE_URL ?? "http://localhost:4173/";

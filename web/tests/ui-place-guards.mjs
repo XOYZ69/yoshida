@@ -9,6 +9,7 @@
 import { readFile } from "node:fs/promises";
 import { strFromU8, unzipSync, zipSync } from "fflate";
 import { chromium } from "playwright";
+import "./downloads.mjs";
 
 const base =
 	process.argv[2] ?? process.env.BASE_URL ?? "http://localhost:4173/";

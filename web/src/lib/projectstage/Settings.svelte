@@ -376,6 +376,10 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
     <span class="l">Note</span>
     <textarea rows="3" value={str(doc.note)} disabled={locked} onchange={(e) => setText(['note'], e.currentTarget.value)} data-testid="setting-note"></textarea>
   </label>
+  <label class="f">
+    <span class="l">File names</span>
+    <input class="mono" value={str(doc.output_name)} disabled={locked} placeholder={"{set}/{id}"} title={"Names of exported files: {project} {set} {set_title} {design} {id} {n} {lang} or a param of the design; / makes folders"} onchange={(e) => setText(['output_name'], e.currentTarget.value.trim())} data-testid="setting-output_name" />
+  </label>
   {@render num(['utc_offset'], 'UTC offset', offsetRule, 'hours', false, '0')}
   <p class="help">For render.date and render.time; -14 to 14, empty for UTC. <button class="link" disabled={locked} onclick={() => setValue(['utc_offset'], hereOffset() || undefined)} data-testid="setting-offset-here">Use this {isDesktop() ? 'computer' : 'browser'}'s</button></p>
   <label class="f">
@@ -479,6 +483,10 @@ const offsetRule = { min: -UTC_OFFSET_LIMIT, max: UTC_OFFSET_LIMIT };
                 </div>
                 {#if unknownKeys(sheet, SHEET_KEYS).length}<p class="help">Kept as written: {unknownKeys(sheet, SHEET_KEYS).join(', ')}</p>{/if}
               {/if}
+            </div>
+            <div class="grp">
+              <h4>File names <span class="hint">of this set's exports, instead of the project's</span></h4>
+              <input class="mono" aria-label="File names of the set" value={str(entry.output_name)} disabled={locked} placeholder={str(doc.output_name) || "{set}/{id}"} onchange={(e) => setText(['sets', i, 'output_name'], e.currentTarget.value.trim())} data-testid="setting-sets.{i}.output_name" />
             </div>
             <div class="grp">
               <h4>Back <span class="hint">for sheets with a back slot and print layouts with backs</span></h4>

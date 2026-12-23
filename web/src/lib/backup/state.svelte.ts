@@ -4,8 +4,9 @@
 // restore is one undo step.
 
 import { hostWord, keptWhere } from "../desktop.ts";
-import { download, type Files, filesFromZip, PROJECT_MIME } from "../project";
+import { type Files, filesFromZip, PROJECT_MIME } from "../project";
 import { listPictures, pictureKey, putPicture } from "../review/approved";
+import { type Destination, saver } from "../saveto/saver.svelte";
 import type { Snapshot } from "../state/history.svelte";
 import type { Project } from "../state/project.svelte";
 import {
@@ -339,10 +340,20 @@ export class Backups {
 		try {
 			const { files } = await loadSnapshot(meta.id);
 			const name = backupName(`${meta.name}-snapshot`, new Date(meta.at));
-			download(name, backupZip(meta.name, files), PROJECT_MIME);
-			this.#p.say(`Downloaded the snapshot as ${name}.`);
+			const dest = await saver.open(name, "file");
+			if (!dest) return;
+			try {
+				const where = await dest.save(
+					name,
+					backupZip(meta.name, files),
+					PROJECT_MIME,
+				);
+				this.#p.say(`The snapshot as a project file: ${where}.`);
+			} finally {
+				await dest.close();
+			}
 		} catch (e) {
-			this.#p.say(`Could not read the snapshot: ${(e as Error).message}.`);
+			this.#p.say(`Could not save the snapshot: ${(e as Error).message ?? e}.`);
 		}
 	};
 
@@ -350,17 +361,26 @@ export class Backups {
 	downloadProject = async () => {
 		const p = this.#p;
 		if (!p.files.size) return;
+		const name = backupName(p.name);
+		const dest = await saver.open(name, "file");
+		if (!dest) return;
 		this.busy = "download";
 		try {
 			const extra = this.includeBrowser
 				? await browserDataOf(this.keys())
 				: null;
-			const name = backupName(p.name);
-			download(name, backupZip(p.name, p.files, extra), PROJECT_MIME);
-			p.say(
-				`Downloaded ${name}: ${p.files.size} file(s)${extra?.pictures.length ? `, ${extra.pictures.length} picture(s) of approved cards` : ""}. Open it with Open project file….`,
+			const where = await dest.save(
+				name,
+				backupZip(p.name, p.files, extra),
+				PROJECT_MIME,
 			);
+			p.say(
+				`${where}: ${p.files.size} file(s)${extra?.pictures.length ? `, ${extra.pictures.length} picture(s) of approved cards` : ""}. Open it with Open project file….`,
+			);
+		} catch (e) {
+			p.say(`Could not save the backup: ${(e as Error).message ?? e}.`);
 		} finally {
+			await dest.close();
 			this.busy = "";
 		}
 	};
@@ -369,12 +389,16 @@ export class Backups {
 	downloadAll = async () => {
 		const p = this.#p;
 		this.busy = "all";
+		let dest: Destination | null = null;
 		try {
 			const metas = await listProjects();
 			if (!metas.length) {
 				p.say(`No project is saved ${keptWhere()} yet.`);
 				return;
 			}
+			const name = backupName("yoshida-projects", new Date(), ".zip");
+			dest = await saver.open(name, "file", false);
+			if (!dest) return;
 			const list: { name: string; data: Uint8Array; updated: number }[] = [];
 			for (const m of metas) {
 				// The open project as it is now, even before its next save.
@@ -392,14 +416,14 @@ export class Backups {
 					updated: m.updated,
 				});
 			}
-			const name = backupName("yoshida-projects", new Date(), ".zip");
-			download(name, projectsZip(list), "application/zip");
+			const where = await dest.save(name, projectsZip(list), "application/zip");
 			p.say(
-				`Downloaded ${name} with ${list.length} project(s). Open it with Open project file… to add them back.`,
+				`${where} with ${list.length} project(s). Open it with Open project file… to add them back.`,
 			);
 		} catch (e) {
-			p.say(`Could not back up the projects: ${(e as Error).message}.`);
+			p.say(`Could not back up the projects: ${(e as Error).message ?? e}.`);
 		} finally {
+			await dest?.close();
 			this.busy = "";
 		}
 	};

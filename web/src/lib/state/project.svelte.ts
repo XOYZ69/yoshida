@@ -2,7 +2,8 @@
 // state modules read, instead of each getting its own getters.
 import type { CardInfo, CheckResult, SetInfo } from "../engine";
 import type { Stage } from "../place";
-import type { Files } from "../project";
+import { type Files, MANIFEST, textOf } from "../project";
+import { readManifest } from "../projectstage/manifest";
 
 /**
  * Where the editor is: the stage, the set (design) shown, its card and the
@@ -47,6 +48,12 @@ export class Project {
 		this.#extraSets = extraSets;
 	}
 
+	/** The project's template for file names (`output_name` in yoshida.json), "" without one. */
+	outputName = $derived.by(() => {
+		const f = this.files.get(MANIFEST);
+		const v = f && readManifest(textOf(f)).doc?.output_name;
+		return typeof v === "string" ? v : "";
+	});
 	sets = $derived.by(() => this.check?.project.sets ?? []);
 	currentSet = $derived.by(
 		() =>

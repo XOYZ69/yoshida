@@ -12,10 +12,11 @@
 
 import { untrack } from "svelte";
 import type { StringEntry } from "../engine";
-import { download, MANIFEST, textOf } from "../project";
+import { MANIFEST, textOf } from "../project";
 import type { Go } from "../projectstage/go";
 import { readManifest } from "../projectstage/manifest";
 import { statusLabel } from "../qa";
+import { saver } from "../saveto/saver.svelte";
 import { setLabelByName } from "../settings/state.svelte";
 import { Panel, sidePanels, winH, winW } from "../state/layout.svelte";
 import type { Project } from "../state/project.svelte";
@@ -207,7 +208,9 @@ const twins = $derived(
 const fill = $derived(fillIdentical(allTexts));
 /** The row whose "overwrite different strings" question is open, by key and string. */
 let asking = $state("");
-const askKey = $derived(sel ? `${lang}\u0000${sel.key}\u0000${sel.entry.text}` : "");
+const askKey = $derived(
+	sel ? `${lang}\u0000${sel.key}\u0000${sel.entry.text}` : "",
+);
 
 /**
  * The selected string into the identical texts without one, and with
@@ -216,7 +219,9 @@ const askKey = $derived(sel ? `${lang}\u0000${sel.key}\u0000${sel.entry.text}` :
 function applyIdentical(overwrite: boolean) {
 	const text = sel?.entry.text;
 	if (!twins || text === null || text === undefined) return;
-	const list = overwrite ? [...twins.missing, ...twins.differing] : twins.missing;
+	const list = overwrite
+		? [...twins.missing, ...twins.differing]
+		: twins.missing;
 	asking = "";
 	writeMany(
 		lang,
@@ -356,15 +361,27 @@ function removeUnused(pointer: string) {
 
 // ------------------------------------------------------------ for translators
 
-function exportTable(d: "," | "\t") {
+async function exportTable(d: "," | "\t") {
 	const list = shown.map((r) => r.entry);
 	const ext = d === "," ? "csv" : "tsv";
-	download(
-		`${project.name || "project"}-${lang}.${ext}`,
-		new TextEncoder().encode(writeTable(list, lang, d)),
-		d === "," ? "text/csv" : "text/tab-separated-values",
-	);
-	project.say(`Exported ${list.length} text(s) as ${ext.toUpperCase()}.`);
+	const name = `${project.name || "project"}-${lang}.${ext}`;
+	const data = new TextEncoder().encode(writeTable(list, lang, d));
+	const dest = await saver.open(name, "export");
+	if (!dest) return;
+	try {
+		const where = await dest.save(
+			name,
+			data,
+			d === "," ? "text/csv" : "text/tab-separated-values",
+		);
+		project.say(
+			`Exported ${list.length} text(s) as ${ext.toUpperCase()}. ${where}.`,
+		);
+	} catch (e) {
+		project.say(`Could not export: ${(e as Error).message ?? e}`);
+	} finally {
+		await dest.close();
+	}
 }
 
 let transfer = $state<"table" | "paste" | null>(null);

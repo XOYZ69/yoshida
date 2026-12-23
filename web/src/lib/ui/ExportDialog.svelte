@@ -6,6 +6,7 @@
 // stays short.
 
 import { hostWord, isDesktop } from "../desktop.ts";
+import type { NamedFile, NamesResult } from "../engine";
 import {
 	clampScale,
 	cleanGrid,
@@ -19,6 +20,7 @@ import {
 	type ExportFormat,
 	type ExportSettings,
 	estimateSizes,
+	exportFiles,
 	type FormatSample,
 	fallbackSample,
 	fitScale,
@@ -54,6 +56,7 @@ import {
 	spreadCards,
 	WEBP_MAX_SIDE,
 } from "../exportPlan";
+import { saver } from "../saveto/saver.svelte";
 import { Panel, winH, winW } from "../state/layout.svelte";
 import ColorPicker from "./ColorPicker.svelte";
 import Grip from "./Grip.svelte";
@@ -72,6 +75,8 @@ let {
 	measuring,
 	sample,
 	useServer = $bindable(false),
+	template,
+	names,
 	onexport,
 	onclose,
 }: {
@@ -94,7 +99,11 @@ let {
 	sample?: (r: SampleRequest) => Promise<SampleSet>;
 	/** Render on server (whole designs in every format), the same setting as the toolbar switch. */
 	useServer?: boolean;
-	onexport: (s: ExportSettings) => void;
+	/** The project's file name template (`output_name`), "" for the default names. */
+	template: string;
+	/** The names the core gives the files with a template. */
+	names: (files: NamedFile[], template: string) => Promise<NamesResult>;
+	onexport: (s: ExportSettings, template: string) => void;
 	onclose: () => void;
 } = $props();
 
@@ -504,6 +513,61 @@ const sheetWebpOff = $derived(
 );
 
 /** Why Export is off, said in place of the summary; empty when it is on. */
+// --------------------------------------------------------------- file names
+
+// svelte-ignore state_referenced_locally
+let nameText = $state(template);
+const files = $derived(
+	exportFiles(
+		plan,
+		{
+			sheetCols: cleanGrid(s.sheetCols, defaultExportSettings.sheetCols),
+			sheetRows: cleanGrid(s.sheetRows, defaultExportSettings.sheetRows),
+			sheetFormat: s.sheetFormat,
+			sheetLast: cleanLast(s.sheetLast, "none"),
+		},
+		sets,
+	),
+);
+let named = $state.raw<NamesResult | null>(null);
+$effect(() => {
+	const list = files;
+	const text = nameText.trim();
+	let off = false;
+	const timer = setTimeout(async () => {
+		try {
+			const r = await names(list, text);
+			if (!off) named = r;
+		} catch {
+			// The project does not load: the summary says why.
+			if (!off) named = null;
+		}
+	}, 120);
+	return () => {
+		off = true;
+		clearTimeout(timer);
+	};
+});
+const nameProblem = $derived(
+	plan.files && named?.problem
+		? `${named.problem.message}${named.problem.hint ? ` (${named.problem.hint})` : ""}`
+		: "",
+);
+/** The first names the files get. */
+const nameExample = $derived.by(() => {
+	const all = named?.names ?? [];
+	if (!all.length) return "";
+	// A file on its own has no folder around it, and a default name keeps its card's id.
+	if (!plan.zip) return soleName;
+	return `${all.slice(0, 2).join(", ")}${all.length > 2 ? ", …" : ""}`;
+});
+/** The name of the one file, or of the ZIP. */
+const soleName = $derived(
+	!plan.zip && named?.custom[0] && !named.problem
+		? named.names[0].slice(named.names[0].lastIndexOf("/") + 1)
+		: plan.fileName,
+);
+
 const blocked = $derived.by(() => {
 	if (!formats.length)
 		return !s.formats.length
@@ -527,7 +591,7 @@ const blocked = $derived.by(() => {
 	if (printFit.problem) return `Print layout: ${printFit.problem}.`;
 	return "";
 });
-const canExport = $derived(!blocked && plan.files > 0);
+const canExport = $derived(!blocked && !nameProblem && plan.files > 0);
 
 // ------------------------------------------------------------ size estimate
 // A few cards of the design in view are rendered in each chosen format (half
@@ -776,18 +840,21 @@ function submit() {
 	// A typed value that changes when it is committed is shown first.
 	const changed = commitDpi();
 	if (cleanQualities() || changed || !canExport) return;
-	onexport({
-		...s,
-		formats,
-		sheetCols: cleanGrid(s.sheetCols, defaultExportSettings.sheetCols),
-		sheetRows: cleanGrid(s.sheetRows, defaultExportSettings.sheetRows),
-		sheetLast: cleanLast(s.sheetLast, "none"),
-		sheetBack: s.sheetLast === "back" ? s.sheetBack : "",
-		printBack: backName,
-		...cleanPrint(),
-		scale: sliderScale,
-		dpi: byDpi ? clampDpi(s.dpi) : s.dpi,
-	});
+	onexport(
+		{
+			...s,
+			formats,
+			sheetCols: cleanGrid(s.sheetCols, defaultExportSettings.sheetCols),
+			sheetRows: cleanGrid(s.sheetRows, defaultExportSettings.sheetRows),
+			sheetLast: cleanLast(s.sheetLast, "none"),
+			sheetBack: s.sheetLast === "back" ? s.sheetBack : "",
+			printBack: backName,
+			...cleanPrint(),
+			scale: sliderScale,
+			dpi: byDpi ? clampDpi(s.dpi) : s.dpi,
+		},
+		nameText.trim(),
+	);
 }
 
 /** A dropdown list or color picker is open; it takes Enter and Escape. */
@@ -838,7 +905,8 @@ function onkeydown(e: KeyboardEvent) {
 
 /** Keys while the focus is outside the dialog (a control it was on went away). */
 function onWindowKey(e: KeyboardEvent) {
-	if (!box || box.contains(document.activeElement)) return;
+	// The choice of a folder is open on top.
+	if (!box || saver.chooser || box.contains(document.activeElement)) return;
 	e.stopPropagation();
 	if (e.key === "Escape") {
 		e.preventDefault();
@@ -1153,6 +1221,18 @@ $effect(() => {
         {/if}
       </div>
 
+      <label class="label" for="export-names">File names</label>
+      <div class="body">
+        <input id="export-names" class="names" class:bad={!!nameProblem} type="text" spellcheck="false" autocomplete="off" bind:value={nameText} placeholder={"{set}/{id}"} aria-invalid={!!nameProblem} aria-describedby="export-names-note" title={"Placeholders: {project} {set} {set_title} {design} {id} {n} {lang}, and any text or number param of the design. / makes folders. Kept in yoshida.json."} data-testid="export-names" />
+        <p class="note" class:warn={!!nameProblem} id="export-names-note" aria-live="polite" data-testid="export-names-note">{nameProblem || nameExample}</p>
+      </div>
+
+      <span class="label">Save to</span>
+      <div class="body saveto">
+        <span data-testid="export-saveto">{saver.next.text}</span>
+        {#if saver.next.change}<button type="button" class="link" onclick={saver.change} data-testid="export-saveto-change">{saver.record.place ? "Change…" : "Choose…"}</button>{/if}
+      </div>
+
       {#if canServer && !isDesktop()}
         <span class="label" id="export-where">Rendering</span>
         <div class="body where">
@@ -1168,7 +1248,7 @@ $effect(() => {
 
     <div class="foot">
       <div class="sum">
-        <p class="summary" class:warn={!!blocked} id="export-summary" aria-live="polite">{blocked || planSummary(plan)}</p>
+        <p class="summary" class:warn={!!blocked} id="export-summary" aria-live="polite">{blocked || planSummary({ ...plan, fileName: soleName })}</p>
         {#if totalText}<p class="total" class:wait={estimate.pending} title={totalTitle}>{totalText}</p>{/if}
       </div>
       <button type="button" class="ghost" onclick={onclose}>Cancel</button>
@@ -1249,6 +1329,30 @@ $effect(() => {
     align-items: center;
     gap: 6px;
     font-size: 13px;
+  }
+  .names {
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 26px;
+    font-family: var(--mono, monospace);
+    font-size: 12px;
+  }
+  .names.bad {
+    border-color: var(--warn);
+  }
+  #export-names-note {
+    overflow-wrap: anywhere;
+  }
+  .saveto {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 13px;
+    line-height: 26px;
+  }
+  .saveto span {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .where .switch {
     align-self: flex-start;

@@ -8,7 +8,7 @@
 // settings panel and download.
 
 import { keptWhere } from "../desktop.ts";
-import { download } from "../project";
+import { saver } from "../saveto/saver.svelte";
 import {
 	effectiveLevel,
 	eventsBody,
@@ -258,7 +258,7 @@ export function closeSettings() {
 }
 
 /** Saves the local log and the settings as one JSON file. Nothing is requested from the server. */
-export function downloadData() {
+export async function downloadData() {
 	const data = {
 		about: `Everything this editor sent (or queued) to the server that hosts it, as logged ${keptWhere()}. Times exist only here; the server receives no timestamps and no ID.`,
 		generated: new Date().toISOString(),
@@ -273,9 +273,16 @@ export function downloadData() {
 		},
 		events: telemetry.log,
 	};
-	download(
-		"yoshida-telemetry-log.json",
-		new TextEncoder().encode(JSON.stringify(data, null, "\t")),
-		"application/json",
-	);
+	const name = "yoshida-telemetry-log.json";
+	const dest = await saver.open(name, "file", false);
+	if (!dest) return;
+	try {
+		await dest.save(
+			name,
+			new TextEncoder().encode(JSON.stringify(data, null, "\t")),
+			"application/json",
+		);
+	} finally {
+		await dest.close();
+	}
 }

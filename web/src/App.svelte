@@ -144,7 +144,6 @@
 		bytesOf,
 		type CardListOp,
 		cardIdRe,
-		download,
 		type Example,
 		editCardList,
 		type Files,
@@ -209,6 +208,9 @@
 	} from "./lib/state/exporter.svelte";
 	import { Autosave } from "./lib/state/autosave.svelte";
 	import { FolderSync } from "./lib/state/folder.svelte";
+	import { withValue } from "./lib/projectstage/manifest";
+	import SaveHost from "./lib/saveto/SaveHost.svelte";
+	import { saver } from "./lib/saveto/saver.svelte";
 	import { History, type Snapshot } from "./lib/state/history.svelte";
 	import { DesignPanels } from "./lib/state/layout.svelte";
 	import SettingsWindow from "./lib/settings/SettingsWindow.svelte";
@@ -244,9 +246,7 @@
 		formatScale,
 		hasBleed,
 		imageOptions,
-		imagePath,
 		lossyFields,
-		pdfPath,
 		printRequest,
 		type PlanSet,
 		type SampleRequest,
@@ -255,7 +255,6 @@
 		setMaxSide,
 		planSheets,
 		resolveBack,
-		sheetPath,
 		withCardSizes,
 	} from "./lib/exportPlan";
 	import {
@@ -1298,11 +1297,19 @@
 	}
 
 	/** The whole project, images and fonts included, as one .yoshida file. */
-	function exportProject() {
+	async function exportProject() {
 		track("feature", "project.export");
 		const fileName = `${slug(project.name)}${PROJECT_EXT}`;
-		download(fileName, projectZip(project.name, project.files), PROJECT_MIME);
-		project.status = `Exported ${project.files.size} file(s) as ${fileName}.`;
+		const dest = await saver.open(fileName, "file");
+		if (!dest) return;
+		try {
+			const where = await dest.save(fileName, projectZip(project.name, project.files), PROJECT_MIME);
+			project.status = `Exported ${project.files.size} file(s). ${where}.`;
+		} catch (e) {
+			project.status = `Could not export the project: ${(e as Error).message ?? e}`;
+		} finally {
+			await dest.close();
+		}
 	}
 
 	// ---------------------------------------------------------------- saving in the browser
@@ -1365,6 +1372,7 @@
 		Watch.forget(meta.id);
 		void forgetPictures(meta.id);
 		Backups.forget(meta.id);
+		saver.forget(meta.id);
 		await autosave.list();
 		if (meta.id === project.id) {
 			await closeProject();
@@ -4650,6 +4658,18 @@
 		set lastRender(v) {
 			lastRender = v;
 		},
+		setOutputName: async (template) => {
+			const before = project.files.has(MANIFEST) ? currentText(MANIFEST) : null;
+			const next = withValue(before ?? undefined, ["output_name"], template || undefined);
+			history.record(MANIFEST, before, "");
+			await updateFile(MANIFEST, next, true);
+		},
+	});
+	saver.attach({
+		project,
+		get link() {
+			return sync.link;
+		},
 	});
 
 	const typeLabels: Record<LayerType, string> = {
@@ -5941,6 +5961,8 @@
 		measuring={exporter.measuring}
 		sample={exporter.sampleExport}
 		bind:useServer
+		template={project.outputName}
+		names={exporter.fileNames}
 		onexport={exporter.exportWith}
 		onclose={exporter.closeExport}
 	/>
@@ -6099,6 +6121,7 @@
 
 <DialogHost />
 <MenuHost />
+<SaveHost />
 <ProgressHost />
 <TooltipHost />
 
