@@ -9,21 +9,12 @@ type Action = { label: string; run: () => void };
 let {
 	stage,
 	actions,
-}: { stage: Exclude<Stage, "design" | "data">; actions: Action[] } = $props();
+}: { stage: Exclude<Stage, "design" | "data" | "project">; actions: Action[] } = $props();
 
 const TEXT: Record<
-	Exclude<Stage, "design" | "data">,
+	Exclude<Stage, "design" | "data" | "project">,
 	{ title: string; later: string; today: string[] }
 > = {
-	project: {
-		title: "Project",
-		later:
-			"An overview of every design and set with what is still to do, the project's size and render cost, and its settings.",
-		today: [
-			"The project menu (the project name, top left) opens, saves, renames and exports projects.",
-			"The Design picker in Design lists every design and set; Check all cards in Problems checks a whole set.",
-		],
-	},
 	translate: {
 		title: "Translate",
 		later:

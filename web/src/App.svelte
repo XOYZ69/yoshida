@@ -292,6 +292,9 @@
 	import JumpPalette from "./lib/ui/JumpPalette.svelte";
 	import StageSoon from "./lib/ui/StageSoon.svelte";
 	import DataStage from "./lib/data/DataStage.svelte";
+	import ProjectStage from "./lib/projectstage/ProjectStage.svelte";
+	import { ProjectStageUi } from "./lib/projectstage/state.svelte";
+	import type { Go as ProjectGo } from "./lib/projectstage/go";
 	import { cardText, hasBom, setCardValueById } from "./lib/data/cardsfile";
 	import { DataUi } from "./lib/data/state.svelte";
 	import StageTabs from "./lib/ui/StageTabs.svelte";
@@ -749,6 +752,8 @@
 
 	/** The Data stage's view state, kept while other stages are shown. */
 	const dataUi = new DataUi();
+	/** The Project stage's section, filters, card checks and render times. */
+	const projectUi = new ProjectStageUi({ project, engine });
 	const review = new Review({
 		project,
 		write: (next) => writeQaDoc(next),
@@ -2504,6 +2509,23 @@
 				filesHighlight = item.id;
 			}
 		}
+	}
+
+	/** Carries out a link of the Project stage: the stage and place that fix what it lists. */
+	function projectGo(g: ProjectGo) {
+		if (g.set && (g.set !== project.setName || g.card !== undefined)) goToCard(g.set, g.card ?? null);
+		if (g.stage === "data" && g.set && (g.filter !== undefined || g.qa)) {
+			const v = dataUi.of(`${project.id ?? project.name}|${g.set}`);
+			if (g.filter !== undefined) v.filter = g.filter;
+			v.qa = g.qa ?? "all";
+		}
+		setStage(g.stage);
+		if (g.stage !== "design") return;
+		if (g.diagnostic) {
+			if (mode !== "build") switchMode("build");
+			openDiagnostic(g.diagnostic);
+		} else if (g.layer) onJump({ kind: "layer", id: g.layer, label: g.layer });
+		else if (g.file) onJump({ kind: "file", id: g.file, label: g.file });
 	}
 
 	function runCommand(id: string) {
@@ -5583,9 +5605,23 @@
 				createCards={createSampleCards}
 				createPath={sampleCardsPath}
 			/>
+		{:else if project.stage === "project"}
+			<ProjectStage
+				{project}
+				{review}
+				ui={projectUi}
+				text={currentText}
+				write={(path, text, key) => {
+					history.record(path, currentText(path), key ?? "");
+					updateFile(path, text, true);
+				}}
+				undo={() => history.undo()}
+				redo={() => history.redo()}
+				go={projectGo}
+			/>
 		{:else if project.stage !== "design"}
 			<StageSoon
-				stage={project.stage}
+				stage={project.stage === "review" ? "review" : "translate"}
 				actions={[
 					{ label: "Back to Design", run: () => setStage("design") },
 					...(project.stage === "review"
