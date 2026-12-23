@@ -461,5 +461,47 @@ const opts = { mode: "update", missing: "keep", empty: "clear", decimal: "," };
 	ok("5,000 rows in well under a second", ms < 1500, `${ms.toFixed(0)} ms`);
 }
 
+{
+	// Update and delete: a second card with the same id and an entry the core
+	// cannot read are not the import's to delete; they are kept and named.
+	const t = JSON.stringify({
+		format: 1,
+		cards: [
+			{ id: "x", name: "first x" },
+			{ id: "x", name: "second x" },
+			"garbage",
+			{ name: "noid" },
+			{ id: "y", name: "Y" },
+		],
+	});
+	const f = readCards("a.cards.json", t);
+	const src = readSource("in.csv", "id,name\nx,X!\ny,Y!\n");
+	const map = guessMapping(src.header, params);
+	const plan = planImport(src, map, params, f, {
+		mode: "update",
+		missing: "delete",
+		empty: "keep",
+		decimal: ".",
+	});
+	eq("update+delete: only cards that are really missing go", plan.removedIds, [
+		"004",
+	]);
+	eq(
+		"update+delete: duplicates and unreadable entries are kept and named",
+		plan.kept,
+		[
+			{ row: 1, id: "x", why: "duplicate" },
+			{ row: 2, id: "003", why: "unreadable" },
+		],
+	);
+	applyImport(f, plan, map);
+	eq("update+delete: the file keeps them", JSON.parse(writeCards(f)).cards, [
+		{ id: "x", name: "X!" },
+		{ id: "x", name: "second x" },
+		"garbage",
+		{ id: "y", name: "Y!" },
+	]);
+}
+
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 process.exit(failed ? 1 : 0);

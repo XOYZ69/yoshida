@@ -364,6 +364,17 @@ const summaryParts = $derived.by(() => {
 			cls: "e",
 			title: plan.removedIds.join(", "),
 		});
+	if (plan.kept.length) {
+		const name = (k: ImportPlan["kept"][number]) =>
+			k.why === "duplicate"
+				? `${k.id} (a second card with that id)`
+				: `card ${k.row + 1} (cannot be read)`;
+		out.push({
+			text: `${plural(plan.kept.length, "card")} not deleted: ${plan.kept.slice(0, 3).map(name).join(", ")}${plan.kept.length > 3 ? ", …" : ""}; fix ${plan.kept.length === 1 ? "it" : "them"} in the file`,
+			cls: "w",
+			title: plan.kept.map(name).join("\n"),
+		});
+	}
 	return out;
 });
 

@@ -543,6 +543,12 @@ export type ImportPlan = {
 	removed: number[];
 	/** Ids of the removed cards, in file order. */
 	removedIds: string[];
+	/**
+	 * Delete: cards of the set it does not delete although the import does
+	 * not name them: a second card with an id (the import's row changes the
+	 * first) and entries the core cannot read. Fixed by hand.
+	 */
+	kept: { row: number; id: string; why: "duplicate" | "unreadable" }[];
 	counts: {
 		new: number;
 		changed: number;
@@ -597,6 +603,7 @@ export function planImport(
 		rows: [],
 		removed: [],
 		removedIds: [],
+		kept: [],
 		counts,
 		columnProblems,
 	};
@@ -759,11 +766,17 @@ export function planImport(
 				const t = existing.get(row.id);
 				if (t !== undefined) seen.add(t);
 			}
-		for (let i = 0; i < count; i++)
-			if (!seen.has(i)) {
+		for (let i = 0; i < count; i++) {
+			if (seen.has(i)) continue;
+			const id = rowId(file, i);
+			if (!rowOk(file, i)) plan.kept.push({ row: i, id, why: "unreadable" });
+			else if (existing.get(id) !== i)
+				plan.kept.push({ row: i, id, why: "duplicate" });
+			else {
 				plan.removed.push(i);
-				plan.removedIds.push(rowId(file, i));
+				plan.removedIds.push(id);
 			}
+		}
 		counts.removed = plan.removed.length;
 	}
 	return plan;
