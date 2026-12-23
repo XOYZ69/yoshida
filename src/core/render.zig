@@ -2904,28 +2904,72 @@ const Ctx = struct {
     /// The canvas rectangle (x0, y0, x1, y1) a group's scratch bitmap
     /// covers; null when it is empty.
     fn groupBounds(ctx: *Ctx, l: *const Layer, r: *const Resolved) Failed!?[4]f64 {
-        // Effects work on the group's own bounds (like a single layer's);
-        // otherwise the children draw onto a canvas-sized bitmap, grown to
-        // the bounds when rotation can bring off-canvas parts into view.
-        var x0: f64 = @floor(@min(0, r.left - 64));
-        var y0: f64 = @floor(@min(0, r.top - 64));
-        var x1: f64 = @ceil(@max(ctx.canvas_w, r.left + r.w + 64));
-        var y1: f64 = @ceil(@max(ctx.canvas_h, r.top + r.h + 64));
+        var x0: f64 = undefined;
+        var y0: f64 = undefined;
+        var x1: f64 = undefined;
+        var y1: f64 = undefined;
         if (l.effects.len > 0) {
+            // Effects work on the group's own bounds (like a single layer's).
             const g = 2 + try ctx.effectGrow(l);
             x0 = @floor(r.left - g);
             y0 = @floor(r.top - g);
             x1 = @ceil(r.left + r.w + g);
             y1 = @ceil(r.top + r.h + g);
+        } else {
+            // Otherwise what the children can draw (with room to spare), cut
+            // to the part that can show on the canvas: the canvas itself,
+            // or the canvas turned back by the group's rotation.
+            const ext = (try ctx.childrenExtent(ctx.indexOf(l))) orelse return null;
+            x0, y0, x1, y1 = plainGroupBox(ext, r.rotate, r.pivot, ctx.canvas_w, ctx.canvas_h);
         }
         if (x1 - x0 < 1 or y1 - y0 < 1) return null;
-        if ((r.rotate == 0 and l.effects.len == 0) or (x1 - x0) * (y1 - y0) * ctx.k * ctx.k > limitF(limits.image_pixels)) {
+        if ((x1 - x0) * (y1 - y0) * ctx.k * ctx.k > limitF(limits.image_pixels)) {
             x0 = 0;
             y0 = 0;
             x1 = ctx.canvas_w;
             y1 = ctx.canvas_h;
         }
         return .{ x0, y0, x1, y1 };
+    }
+
+    /// The scratch rectangle of a group without effects: the children's
+    /// extent `ext` with 64 pixels to spare, within the part of the plane
+    /// that can show on the canvas once turned by `rotate` around `pivot`.
+    fn plainGroupBox(ext: [4]f64, rotate: f64, pivot: [2]f64, cw: f64, ch: f64) [4]f64 {
+        const view = if (rotate == 0) [4]f64{ 0, 0, cw, ch } else rotatedBox(.{ 0, 0, cw, ch }, -rotate, pivot);
+        return .{
+            @floor(@max(ext[0] - 64, view[0] - 2)),
+            @floor(@max(ext[1] - 64, view[1] - 2)),
+            @ceil(@min(ext[2] + 64, view[2] + 2)),
+            @ceil(@min(ext[3] + 64, view[3] + 2)),
+        };
+    }
+
+    /// The canvas rectangle the children of group `gi` can draw in: each
+    /// visible child's bounds with room for strokes, glyphs and effects,
+    /// turned by the child's rotation. A child group counts with its own
+    /// bounds; null when no child is visible.
+    fn childrenExtent(ctx: *Ctx, gi: usize) Failed!?[4]f64 {
+        const l = &ctx.d.layers[gi];
+        var b = [4]f64{ std.math.inf(f64), std.math.inf(f64), -std.math.inf(f64), -std.math.inf(f64) };
+        var ci = gi + 1;
+        while (ci < l.end) : (ci += 1) {
+            const child = &ctx.d.layers[ci];
+            if (child.parent != gi) continue;
+            const list: []const Resolved = if (child.repeat != null) try ctx.repeatInstances(ci) else (try ctx.resolve(ci))[0..1];
+            for (list) |*cr| {
+                if (!cr.visible) continue;
+                var cb: [4]f64 = if (child.kind == .group) .{ cr.left, cr.top, cr.left + cr.w, cr.top + cr.h } else layerBounds(child, cr);
+                if (child.effects.len > 0) {
+                    const g = try ctx.effectGrow(child);
+                    cb = .{ cb[0] - g, cb[1] - g, cb[2] + g, cb[3] + g };
+                }
+                if (cr.rotate != 0) cb = rotatedBox(cb, cr.rotate, cr.pivot);
+                b = .{ @min(b[0], cb[0]), @min(b[1], cb[1]), @max(b[2], cb[2]), @max(b[3], cb[3]) };
+            }
+        }
+        if (!(b[0] <= b[2] and b[1] <= b[3]) or !std.math.isFinite(b[0] + b[1] + b[2] + b[3])) return null;
+        return b;
     }
 
     /// A transparent bitmap for the canvas rectangle (x0, y0)-(x1, y1), in
@@ -3144,6 +3188,23 @@ const Ctx = struct {
             else => {},
         };
         return @min(grow, 1000);
+    }
+
+    /// The box around rectangle `b` (x0, y0, x1, y1) turned `deg` degrees
+    /// clockwise around `pivot`.
+    fn rotatedBox(b: [4]f64, deg: f64, pivot: [2]f64) [4]f64 {
+        const a = deg * std.math.pi / 180;
+        const cs = @cos(a);
+        const sn = @sin(a);
+        var out = [4]f64{ std.math.inf(f64), std.math.inf(f64), -std.math.inf(f64), -std.math.inf(f64) };
+        for ([4][2]f64{ .{ b[0], b[1] }, .{ b[2], b[1] }, .{ b[0], b[3] }, .{ b[2], b[3] } }) |q| {
+            const dx = q[0] - pivot[0];
+            const dy = q[1] - pivot[1];
+            const x = pivot[0] + dx * cs - dy * sn;
+            const y = pivot[1] + dx * sn + dy * cs;
+            out = .{ @min(out[0], x), @min(out[1], y), @max(out[2], x), @max(out[3], y) };
+        }
+        return out;
     }
 
     /// The canvas rectangle (x0, y0, x1, y1) a layer can draw in: its
@@ -4657,6 +4718,19 @@ test "look hash: a refactor that draws the same pixels keeps it, a changed image
     defer blue.deinit(gpa);
     try std.testing.expect(red.lookHash() != blue.lookHash());
     try std.testing.expect(red.lookHash() != plain.lookHash());
+}
+
+test "a rotated group without effects gets a scratch bitmap of its children, not of the canvas" {
+    // A 50 x 50 child on a 2000 x 2000 canvas, turned 30 degrees.
+    const box = Ctx.plainGroupBox(.{ 100, 100, 150, 150 }, 30, .{ 125, 125 }, 2000, 2000);
+    try std.testing.expect(box[2] - box[0] <= 50 + 2 * 64 + 2);
+    try std.testing.expect(box[3] - box[1] <= 50 + 2 * 64 + 2);
+    // Children far off the canvas are cut to what can turn into view.
+    const far = Ctx.plainGroupBox(.{ -5000, 0, 100, 100 }, 90, .{ 50, 50 }, 200, 200);
+    try std.testing.expect(far[0] >= -200 and far[2] <= 166);
+    // Not turned: never more than the canvas.
+    const flat = Ctx.plainGroupBox(.{ -500, -500, 5000, 5000 }, 0, .{ 0, 0 }, 300, 200);
+    try std.testing.expectEqual([4]f64{ -2, -2, 302, 202 }, flat);
 }
 
 test "plain and translucent groups" {
