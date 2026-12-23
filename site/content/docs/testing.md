@@ -55,6 +55,7 @@ Run in `web/`. These need no browser, only the built WASM modules (`npm run wasm
 | `tests/qa.mjs` | the card review helpers |
 | `tests/qa-core.mjs` | the review status of the cards in `src/core/testdata/qa.json`, which `src/core/qa.zig` is tested with too; `--write` updates the file |
 | `tests/telemetry.mjs` | the rules of the usage statistics: levels, the notice, request bodies |
+| `tests/drafts.mjs` | draft translations with a fake `fetch`: addresses allowed, the request, reading answers, drafts that lose markup, errors without the key, cancel, the marks |
 | `tests/translate.mjs` | the Translate stage: the string table, writing strings files, the translators' table |
 | `tests/typed-consts.mjs` | typed constants in the builder |
 | `tests/watch.mjs` | which cards the watch strip picks |
@@ -110,6 +111,7 @@ node tests/ui-organise.mjs http://localhost:4173/
 | `ui-saveto.mjs` | file names and where exports go: a fake desktop bridge, fake browser file dialogs, the plain download |
 | `ui-settings.mjs` | the settings window: themes, set lists, quick export buttons, performance |
 | `ui-set-list.mjs` | the grouped, foldable set lists |
+| `ui-drafts.mjs` | draft translations against a fake service the test starts on `127.0.0.1`: off by default, the settings and the key (in memory, remembered, forgotten for another server), the question before the first use, only missing texts sent and written, one undo step, the marks (accept, edit, undo, reload, backup), refused drafts, cancel, errors |
 | `ui-translate-preview.mjs` | the layouts of the Translate preview |
 | `ui-panel-fit.mjs` | panels that fit their content without scrolling |
 | `ui-component-host.mjs` | a component edited inside a design that includes it |

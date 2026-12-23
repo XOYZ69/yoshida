@@ -364,6 +364,21 @@ ok(
 	"progress leaves out free texts",
 	JSON.stringify(progress(rows)) === '{"done":2,"total":2}',
 );
+const r1 = makeRows(
+	[entry({ card: "x", text: "X" }), entry({ card: "y", text: "Y" })],
+	{
+		params: new Map(),
+		diagnostics: [],
+		fit: () => undefined,
+		draft: (e) => e.card === "x",
+	},
+);
+ok(
+	"a draft is not yet translated",
+	filterRows(r1, { ...f, status: "drafts" }).length === 1 &&
+		filterRows(r1, { ...f, status: "done" })[0].entry.card === "y" &&
+		statusCounts(r1, f).drafts === 1,
+);
 const r2 = makeRows(
 	[entry({ card: "x" }), entry({ card: "y", text: "Y" }), entry({ card: "z" })],
 	{ params: new Map(), diagnostics: [], fit: () => undefined },

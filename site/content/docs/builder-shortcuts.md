@@ -43,7 +43,7 @@ The [card review keys](@/docs/qa-review.md#keys) (<kbd>J</kbd>/<kbd>K</kbd> card
 | Stage | Keys |
 | --- | --- |
 | Data | [The grid keys](@/docs/builder-data.md#grid); in the record view <kbd>J</kbd>/<kbd>K</kbd>, <kbd>A</kbd>, <kbd>N</kbd>, <kbd>X</kbd>, <kbd>C</kbd> |
-| Translate | [The string table](@/docs/translation.md#in-the-editor): arrows, <kbd>Enter</kbd>, <kbd>Delete</kbd>, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> fill identical texts, <kbd>Alt</kbd>+<kbd>Down</kbd> next missing |
+| Translate | [The string table](@/docs/translation.md#in-the-editor): arrows, <kbd>Enter</kbd>, <kbd>Delete</kbd>, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> fill identical texts, <kbd>Alt</kbd>+<kbd>Down</kbd> next missing, <kbd>Alt</kbd>+<kbd>Enter</kbd> accept a draft and go to the next |
 | Review | [The review keys](@/docs/qa-review.md#keys), with <kbd>L</kbd> / <kbd>Shift</kbd>+<kbd>L</kbd> for the next or previous language |
 | Project | Arrows move through the overview, <kbd>Enter</kbd> opens a set |
 

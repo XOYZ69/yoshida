@@ -129,6 +129,7 @@ const enc = (s) => new TextEncoder().encode(s);
 	]);
 	const browser = {
 		pins: { heroes: ["h1", "h2"] },
+		drafts: { en: { "/cards/a/1/t": "x.y" } },
 		pictures: [
 			{
 				hash: "abc",
@@ -165,6 +166,7 @@ const enc = (s) => new TextEncoder().encode(s);
 	eq("open: name from the folder", back.name, "my-game");
 	const data = readBrowserData(back.editor);
 	eq("open: pins back", data?.pins, browser.pins);
+	eq("open: draft marks back", data?.drafts, browser.drafts);
 	eq(
 		"open: picture back",
 		[data?.pictures[0].hash, [...(data?.pictures[0].bytes ?? [])]],

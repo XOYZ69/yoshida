@@ -925,7 +925,7 @@ const detailsH = new Panel("translate.details", {
     </div>
     <div class="status" data-testid="translate-status">
       {#if lang}{progress.get(lang)?.done ?? 0} of {progress.get(lang)?.total ?? 0} texts have a string in {lang}{#if draftCount}, {draftCount} of them drafts to accept{/if}{/if}
-      <span class="keys"><kbd>Enter</kbd> edit · <kbd>Del</kbd> remove · <kbd>Ctrl Enter</kbd> fill identical · <kbd>Alt ↓</kbd> next missing{#if draftCount} · <kbd>Alt Enter</kbd> accept draft{/if}</span>
+      <span class="keys"><kbd>Enter</kbd> edit · <kbd>Del</kbd> remove · <kbd>Ctrl Enter</kbd> fill identical · <kbd>Alt ↓</kbd> next missing{#if draftCount}{" "}· <kbd>Alt Enter</kbd> accept draft{/if}</span>
     </div>
   {/if}
 </section>
@@ -1102,6 +1102,10 @@ const detailsH = new Panel("translate.details", {
     font-size: 12px;
     height: 24px;
     padding: 0 8px;
+  }
+  .tool .link {
+    height: auto;
+    padding: 0;
   }
   .callout ul {
     margin: 4px 0;

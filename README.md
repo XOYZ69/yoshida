@@ -17,7 +17,7 @@
 yoshida is the card creator I always wanted. Way too complicated, way too many possibilities... and now with a functional browser version.
 Design your cards and just apply the data, press export and happy playing, printing, whatever you wanna do.
 
-Designs are simple JSON files that are easy to share, modify and abuse as much as you want. The editor runs in your browser and your cards stay there; there is also a **desktop app (beta)** for Windows and Linux. (Rendering on a server is an **optional** switch for self-hosted setups; only then does your data leave your machine.)
+Designs are simple JSON files that are easy to share, modify and abuse as much as you want. The editor runs in your browser and your cards stay there; there is also a **desktop app (beta)** for Windows and Linux. (Two things are off until you switch them on, and only they send anything of a project: rendering on a self-hosted server, and draft translations from a service you choose.)
 
 <!-- The same screenshot as the docs, retaken with `npm run docs:screenshots` in web/. -->
 <p align="center">
