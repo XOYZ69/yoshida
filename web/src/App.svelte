@@ -291,15 +291,10 @@
 	import TooltipHost from "./lib/ui/TooltipHost.svelte";
 	import Window from "./lib/ui/Window.svelte";
 	import JumpPalette from "./lib/ui/JumpPalette.svelte";
-	import TranslateStage from "./lib/translate/TranslateStage.svelte";
 	import { TranslateUi } from "./lib/translate/state.svelte";
-	import DataStage from "./lib/data/DataStage.svelte";
-	import ProjectStage from "./lib/projectstage/ProjectStage.svelte";
 	import { ProjectStageUi } from "./lib/projectstage/state.svelte";
-	import ReviewStage from "./lib/review/ReviewStage.svelte";
 	import { ReviewStageUi } from "./lib/review/state.svelte";
 	import { forgetPictures } from "./lib/review/approved";
-	import SearchWindow from "./lib/search/SearchWindow.svelte";
 	import { SearchUi } from "./lib/search/state.svelte";
 	import type { ReplacePlan, Spot as MatchSpot } from "./lib/search/find";
 	import { Backups, restoreBrowserData } from "./lib/backup/state.svelte";
@@ -331,6 +326,48 @@
 
 	// CodeMirror is only needed in the Advanced view; load it on demand.
 	const loadEditor = () => import("./lib/Editor.svelte");
+
+	// The stages other than Design and the search window are loaded on first
+	// use (and in the background once the editor is idle), so the code the
+	// editor needs to start stays small.
+	type Comp<T extends { default: unknown }> = T["default"];
+	let DataStage = $state<Comp<typeof import("./lib/data/DataStage.svelte")>>();
+	let ProjectStage =
+		$state<Comp<typeof import("./lib/projectstage/ProjectStage.svelte")>>();
+	let ReviewStage = $state<Comp<typeof import("./lib/review/ReviewStage.svelte")>>();
+	let TranslateStage =
+		$state<Comp<typeof import("./lib/translate/TranslateStage.svelte")>>();
+	let SearchWindow = $state<Comp<typeof import("./lib/search/SearchWindow.svelte")>>();
+	const lazyParts = {
+		data: () =>
+			import("./lib/data/DataStage.svelte").then((m) => (DataStage = m.default)),
+		project: () =>
+			import("./lib/projectstage/ProjectStage.svelte").then(
+				(m) => (ProjectStage = m.default),
+			),
+		review: () =>
+			import("./lib/review/ReviewStage.svelte").then(
+				(m) => (ReviewStage = m.default),
+			),
+		translate: () =>
+			import("./lib/translate/TranslateStage.svelte").then(
+				(m) => (TranslateStage = m.default),
+			),
+		search: () =>
+			import("./lib/search/SearchWindow.svelte").then(
+				(m) => (SearchWindow = m.default),
+			),
+	};
+	const lazyAsked = new Set<string>();
+	function loadPart(name: string) {
+		const load = lazyParts[name as keyof typeof lazyParts];
+		if (!load || lazyAsked.has(name)) return;
+		lazyAsked.add(name);
+		load().catch((e) => {
+			lazyAsked.delete(name);
+			console.error(e);
+		});
+	}
 
 	const engine = new Engine();
 	// "dev" for a preview build, known once the engine has loaded.
@@ -1080,6 +1117,22 @@
 		if (keep.length !== project.selectedLayers.length) project.selectedLayers = keep;
 	});
 
+	$effect(() => loadPart(project.stage));
+	$effect(() => {
+		if (searchUi.open) loadPart("search");
+	});
+	onMount(() => {
+		// The other stages in the background, after the first card is drawn.
+		const later = (fn: () => void) =>
+			"requestIdleCallback" in window
+				? requestIdleCallback(fn, { timeout: 4000 })
+				: setTimeout(fn, 1500);
+		const t = setTimeout(
+			() => later(() => Object.keys(lazyParts).forEach(loadPart)),
+			2500,
+		);
+		return () => clearTimeout(t);
+	});
 	onMount(async () => {
 		try {
 			await engine.init();
@@ -5799,6 +5852,7 @@
 		</footer>
 		</div>
 		{#if project.stage === "data"}
+			{#if !DataStage}<p class="muted pad stage-loading">Loading…</p>{:else}
 			<DataStage
 				{project}
 				{review}
@@ -5822,7 +5876,9 @@
 				createPath={sampleCardsPath}
 				snapshot={(why) => void backups.take(why)}
 			/>
+			{/if}
 		{:else if project.stage === "project"}
+			{#if !ProjectStage}<p class="muted pad stage-loading">Loading…</p>{:else}
 			<ProjectStage
 				{project}
 				{review}
@@ -5840,7 +5896,9 @@
 				{backups}
 				saved={autosave.projects}
 			/>
+			{/if}
 		{:else if project.stage === "review"}
+			{#if !ReviewStage}<p class="muted pad stage-loading">Loading…</p>{:else}
 			<ReviewStage
 				{project}
 				{review}
@@ -5855,7 +5913,9 @@
 				undo={() => history.undo()}
 				redo={() => history.redo()}
 			/>
+			{/if}
 		{:else if project.stage === "translate"}
+			{#if !TranslateStage}<p class="muted pad stage-loading">Loading…</p>{:else}
 			<TranslateStage
 				{project}
 				{engine}
@@ -5884,9 +5944,10 @@
 					!busy &&
 					!switching}
 			/>
+			{/if}
 		{/if}
 	</div>
-	{#if searchUi.open && project.files.size}
+	{#if searchUi.open && project.files.size && SearchWindow}
 		<SearchWindow
 			ui={searchUi}
 			files={project.files}
