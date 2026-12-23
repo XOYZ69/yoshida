@@ -384,6 +384,78 @@ ok(
 	JSON.stringify(strings),
 );
 
+// ------------------------------------------------------------ a review in a language and the strings of another design
+
+{
+	const two = make(
+		[{ id: "a", title: "Apfel" }],
+		enStrings({ a: { title: "Apple" } }),
+	);
+	two["yoshida.json"].sets.push({
+		name: "foods",
+		design: "designs/food.design.json",
+		cards: "cards/foods.cards.json",
+	});
+	two["designs/food.design.json"] = {
+		...design,
+		name: "Food",
+		layers: [
+			{
+				id: "dish",
+				type: "text",
+				text: "{title}",
+				at: { x: 10, y: 10 },
+				size: 20,
+			},
+			{
+				id: "essen",
+				type: "text",
+				text: "ESSEN",
+				at: { x: 10, y: 120 },
+				size: 20,
+			},
+		],
+	};
+	two["cards/foods.cards.json"] = {
+		format: 1,
+		cards: [{ id: "f", title: "Brot" }],
+	};
+	await openZip("edge-review", two);
+}
+await p.keyboard.press("4");
+await eventually(async () => (await rows().count()) > 0);
+await row("a", "title").click();
+await p.click("[data-testid=lang-approve]");
+await storedJson("qa.json", (v) => v?.cards?.["cards/drinks.cards.json#en"]?.a);
+await row("essen", "text").click();
+await p.keyboard.type("FOOD");
+await p.keyboard.press("Enter");
+await storedJson(
+	"lang/en.strings.json",
+	(v) => v?.designs?.["designs/food.design.json"]?.["essen.text"] === "FOOD",
+);
+await row("a", "title").click();
+await p.waitForTimeout(400);
+ok(
+	"a string of another design leaves an approval in the language as it is",
+	/Approved/.test(await p.locator("[data-testid=lang-review]").innerText()) &&
+		!/Changed/.test(await p.locator("[data-testid=lang-review]").innerText()),
+	await p.locator("[data-testid=lang-review]").innerText(),
+);
+await row("label", "text").click();
+await p.keyboard.type("STRENGTH");
+await p.keyboard.press("Enter");
+await row("a", "title").click();
+ok(
+	"a string of its own design makes it stale",
+	await eventually(async () =>
+		/Changed since approval/.test(
+			await p.locator("[data-testid=lang-review]").innerText(),
+		),
+	),
+	await p.locator("[data-testid=lang-review]").innerText(),
+);
+
 // ------------------------------------------------------------ list items written by their key
 
 await openZip(

@@ -88,7 +88,12 @@ export function hashText(s: string): string {
 }
 
 /** What a card's render depends on besides its own values. */
-export type DesignInputs = { print: string; usesId: boolean };
+export type DesignInputs = {
+	print: string;
+	usesId: boolean;
+	/** The files read for the print: the design and what it includes and imports. */
+	files: string[];
+};
 
 /** The text of a JSON file with key order and layout removed, so a reformat or a reordering does not count as an edit. */
 function normalized(text: string): string {
@@ -157,7 +162,7 @@ export function designFingerprint(
 		}
 	};
 	visit(designPath);
-	const out = { print: hashText(parts.join("\0")), usesId };
+	const out = { print: hashText(parts.join("\0")), usesId, files: [...seen] };
 	fingerprints.set(designPath, { deps, out });
 	return out;
 }
@@ -175,6 +180,37 @@ const fingerprints = new Map<
 	string,
 	{ deps: [string, Uint8Array | undefined][]; out: DesignInputs }
 >();
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj =>
+	!!v && typeof v === "object" && !Array.isArray(v);
+const ownOf = (o: unknown, k: string) =>
+	isObj(o) && Object.hasOwn(o, k) ? o[k] : undefined;
+
+/**
+ * The print of a card in a language: the design inputs' print, the card's
+ * strings (`cards` → `cardsFile` → `id` of the parsed strings file) and the
+ * design strings of the files the design uses (`inputs.files`), so that a
+ * changed string makes its approval stale and a string of another design
+ * does not.
+ */
+export function langPrint(
+	inputs: DesignInputs,
+	strings: unknown,
+	cardsFile: string,
+	id: string,
+): string {
+	const own = ownOf(ownOf(ownOf(strings, "cards"), cardsFile), id);
+	const designs = ownOf(strings, "designs");
+	const used: Obj = {};
+	for (const f of inputs.files) {
+		const v = ownOf(designs, f);
+		if (v !== undefined) used[f] = v;
+	}
+	return hashText(
+		`${inputs.print}\0strings:${stableJson(own ?? null)}\0${stableJson(used)}`,
+	);
+}
 
 /** What the fingerprint needs from one file, worked out once per file content. */
 function fileInfo(bytes: Uint8Array): FileInfo {
