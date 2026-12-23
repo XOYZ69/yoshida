@@ -12,6 +12,7 @@ let {
 	thumbs,
 	current,
 	height,
+	width,
 	aspect,
 	stale,
 	label,
@@ -25,6 +26,8 @@ let {
 	current: number;
 	/** Thumbnail height in CSS px. */
 	height: number;
+	/** The widest a thumbnail gets in CSS px: a wider card is drawn less tall. */
+	width: number;
 	/** Width over height of the design's canvas, until a thumbnail is drawn. */
 	aspect: number;
 	stale: (id: string, index: number) => boolean;
@@ -48,10 +51,15 @@ function paint(canvas: HTMLCanvasElement, image: ImageData | null) {
 	return { update: draw };
 }
 
-const widthOf = (t: Thumb | undefined) =>
-	Math.round(
-		t?.image ? (height * t.image.width) / t.image.height : height * aspect,
-	);
+/** A thumbnail's box: `height` tall, or less for a card wider than `width` allows. */
+function boxOf(t: Thumb | undefined) {
+	const a = t?.image ? t.image.width / t.image.height : aspect;
+	const w = Math.min(width, height * (a > 0 ? a : 1));
+	return {
+		w: Math.round(w),
+		h: Math.round(Math.min(height, w / (a > 0 ? a : 1))),
+	};
+}
 </script>
 
 <div class="watch" data-testid="watch-strip" role="list" aria-label="Watched cards">
@@ -61,13 +69,21 @@ const widthOf = (t: Thumb | undefined) =>
 		{#each picks as p (p.id)}
 			{@const t = thumbs.get(p.id)}
 			{@const old = !t || stale(p.id, p.index)}
-			<div class="cell" role="listitem" class:current={p.index === current} data-card={p.id}>
+			{@const box = boxOf(t)}
+			<div
+				class="cell"
+				role="listitem"
+				class:current={p.index === current}
+				data-card={p.id}
+				style:max-width="{width}px"
+			>
 				<button
 					class="thumb"
 					class:old
 					class:failed={t?.failed}
-					style:width="{widthOf(t)}px"
-					style:height="{height}px"
+					style:width="{box.w}px"
+					style:height="{box.h}px"
+					style:margin-block="{(height - box.h) / 2}px"
 					onclick={() => onpick(p.index)}
 					title="{label(p.index)} — {p.reasons.join(', ')}{t?.message ? `\n${t.message}` : ''}"
 					aria-label="Show card {p.id} ({p.reasons.join(', ')})"
@@ -127,7 +143,6 @@ const widthOf = (t: Thumb | undefined) =>
 		flex-direction: column;
 		align-items: center;
 		flex: none;
-		max-width: 120px;
 	}
 	.thumb {
 		all: unset;

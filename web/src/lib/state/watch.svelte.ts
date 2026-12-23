@@ -21,12 +21,16 @@ import {
 	pickWatchCards,
 	pinKey,
 	thumbScale,
+	type WatchCandidate,
 	type WatchPick,
+	watchCandidates,
 } from "../watch";
 import type { Project } from "./project.svelte";
 
 /** Height of a thumbnail in CSS pixels. */
 export const THUMB_H = 84;
+/** The widest a thumbnail gets, in CSS pixels (a landscape card is less tall). */
+export const THUMB_W = 120;
 /** Wait after the last preview, click or key before rendering a thumbnail. */
 const QUIET_MS = 350;
 /** Retry this often while the editor is busy. */
@@ -50,8 +54,6 @@ export type Thumb = {
 export type WatchTarget = {
 	set: SetInfo;
 	current: number;
-	/** The canvas height of the set's design (from the last preview), for the scale. */
-	canvasHeight: number;
 	pick: (index: number) => void;
 };
 
@@ -60,12 +62,17 @@ type Host = {
 	readonly engine: Pick<Engine, "render">;
 	/** What to watch; null when nothing can be (no set, a component on its own). */
 	target: () => WatchTarget | null;
+	/**
+	 * The canvas of the watched set's cards, before a card's own size (the
+	 * set's override, else the design's); 0 where it is not known.
+	 */
+	canvas: () => { w: number; h: number };
 	/** Whether the Design stage's builder is on screen. */
 	shown: () => boolean;
-	/** Whether the worker is free: no preview drawing, drag, pending check or export. */
+	/** Whether the worker is free: no preview drawing, drag, pending write, check or export. */
 	idle: () => boolean;
-	/** Whether an enum or number param changes the look (see paramsThatChangeLook). */
-	looks: () => (name: string) => boolean;
+	/** The enum and number params that change the look (see paramsThatChangeLook). */
+	looks: () => ReadonlySet<string>;
 	/** Keys of the project check's problems, so a card's own ones can be told apart. */
 	checked: () => Set<string>;
 	diagnosticKey: (d: Diagnostic) => string;
@@ -127,15 +134,30 @@ export class Watch {
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	#running = false;
 	#lastInput = 0;
+	/** When the pending timer fires. */
+	#due = 0;
 	#pinsFor = "";
+	/** The project key and set of the pins loaded. */
+	#pinsProject = "";
+	#pinsSet = "";
+	/** Counts project switches: a render that ran across one is dropped. */
+	#gen = 0;
+	/** The candidates of the last data, kept while only the current card or the pins change. */
+	#cand: {
+		cards: unknown;
+		params: unknown;
+		looks: string;
+		value: WatchCandidate[];
+	} | null = null;
 	/** The slowest recent thumbnail render, in ms (decays as faster ones come). */
 	#slowest = 0;
 
 	constructor(host: Host) {
 		this.#host = host;
 		// Open by default where the canvas keeps room: from 900px of window height.
-		const pref = loadPref<{ open: boolean | null }>(prefKey, { open: null });
-		this.open = pref.open ?? window.innerHeight >= 900;
+		const pref = loadPref<{ open: unknown }>(prefKey, { open: null });
+		this.open =
+			typeof pref.open === "boolean" ? pref.open : window.innerHeight >= 900;
 		// Clicks and keys mean the user is working: a thumbnail render waits.
 		const mark = () => {
 			this.#lastInput = performance.now();
@@ -160,13 +182,27 @@ export class Watch {
 
 	/** Loads the pins of the watched set when it changed. */
 	syncPins(set: SetInfo | undefined) {
-		const k = set ? pinKey(this.#projectKey(), set.name) : "";
+		const project = this.#projectKey();
+		const k = set ? pinKey(project, set.name) : "";
 		if (k === this.#pinsFor) return;
 		const was = this.#pinsFor;
+		const gotId =
+			!!set &&
+			set.name === this.#pinsSet &&
+			this.#pinsProject.startsWith("name:") &&
+			!project.startsWith("name:");
 		this.#pinsFor = k;
-		// An example saved in this browser on its first change gets an id:
-		// the same set keeps its pins and pictures.
-		if (set && was === pinKey(`name:${this.#host.project.name}`, set.name)) {
+		this.#pinsProject = set ? project : "";
+		this.#pinsSet = set?.name ?? "";
+		// An example saved in this browser on its first change (or a project
+		// renamed before it had an id) gets an id: the same set keeps its pins
+		// and pictures, under the new key.
+		if (gotId) {
+			try {
+				localStorage.removeItem(was);
+			} catch {
+				// Nothing to move.
+			}
 			this.#savePins();
 			return;
 		}
@@ -180,6 +216,54 @@ export class Watch {
 			}
 		this.pins = pins;
 		this.thumbs = new Map();
+	}
+
+	/** Another project (or none) is shown: nothing of this one carries over. */
+	reset() {
+		this.#gen++;
+		this.#stop();
+		this.#pinsFor = "";
+		this.#pinsProject = "";
+		this.#pinsSet = "";
+		this.#cand = null;
+		this.pins = [];
+		this.thumbs = new Map();
+	}
+
+	/** A card of set `set` got another id: its pin follows. */
+	renamePin(set: string, from: string, to: string) {
+		const k = pinKey(this.#projectKey(), set);
+		if (k === this.#pinsFor) {
+			if (!this.pins.includes(from)) return;
+			this.pins = this.pins.map((p) => (p === from ? to : p));
+			this.#savePins();
+			return;
+		}
+		try {
+			const raw = JSON.parse(localStorage.getItem(k) ?? "[]");
+			if (Array.isArray(raw) && raw.includes(from))
+				localStorage.setItem(
+					k,
+					JSON.stringify(raw.map((p) => (p === from ? to : p))),
+				);
+		} catch {
+			// Not remembered.
+		}
+	}
+
+	/** Removes the pins of a project deleted from this browser. */
+	static forget(projectId: string) {
+		const prefix = pinKey(projectId, "");
+		try {
+			const gone: string[] = [];
+			for (let i = 0; i < localStorage.length; i++) {
+				const k = localStorage.key(i);
+				if (k?.startsWith(prefix)) gone.push(k);
+			}
+			for (const k of gone) localStorage.removeItem(k);
+		} catch {
+			// Nothing stored.
+		}
 	}
 
 	#savePins() {
@@ -207,12 +291,36 @@ export class Watch {
 	picks = $derived.by<WatchPick[]>(() => {
 		const t = this.#host.target();
 		if (!t) return [];
-		return pickWatchCards(t.set.params, t.set.cards, {
+		const opts = {
 			current: t.current,
 			pinned: keepPins(this.pins, t.set.cards),
-			looks: this.#host.looks(),
-		});
+		};
+		return pickWatchCards(
+			t.set.params,
+			t.set.cards,
+			opts,
+			this.#candidates(t.set),
+		);
 	});
+
+	/** The picks from the data, measured again only when the data or the params change. */
+	#candidates(set: SetInfo) {
+		const l = this.#host.looks();
+		const looks = [...l].sort().join("\u0000");
+		const c = this.#cand;
+		if (
+			c &&
+			c.cards === set.cards &&
+			c.params === set.params &&
+			c.looks === looks
+		)
+			return c.value;
+		const value = watchCandidates(set.params, set.cards, {
+			looks: (n) => l.has(n),
+		});
+		this.#cand = { cards: set.cards, params: set.params, looks, value };
+		return value;
+	}
 
 	/**
 	 * The files that every card can read, as one string: all but card data
@@ -230,9 +338,12 @@ export class Watch {
 		return parts.join("|");
 	});
 
-	#scale(t: WatchTarget, card: CardInfo) {
-		const h = card.canvas?.height ?? t.canvasHeight;
-		return thumbScale(h, THUMB_H, window.devicePixelRatio || 1);
+	/** The thumbnail scale of a card: its own canvas size, else the set's. */
+	#scale(card: CardInfo) {
+		const base = this.#host.canvas();
+		const w = card.canvas?.width ?? base.w;
+		const h = card.canvas?.height ?? base.h;
+		return thumbScale(h, THUMB_H, window.devicePixelRatio || 1, w, THUMB_W);
 	}
 
 	/** What a card's render depends on; it is rendered again when this changes. */
@@ -246,7 +357,7 @@ export class Watch {
 			c.id,
 			JSON.stringify(c.values),
 			JSON.stringify(c.canvas ?? null),
-			this.#scale(t, c).toFixed(4),
+			this.#scale(c).toFixed(4),
 			this.#files,
 		].join("\u0000");
 	}
@@ -277,10 +388,17 @@ export class Watch {
 		this.#timer = undefined;
 	}
 
-	/** Something changed (an edit, a finished preview): render what is out of date, later. */
+	/**
+	 * Something changed (an edit, a finished preview): render what is out of
+	 * date, later. A sooner step already planned stays: it checks for itself
+	 * that the editor is idle and quiet.
+	 */
 	poke = (delay = QUIET_MS) => {
+		const due = performance.now() + delay;
+		if (this.#timer !== undefined && this.#due <= due && this.live) return;
 		this.#stop();
 		if (!this.live) return;
+		this.#due = due;
 		this.#timer = setTimeout(() => void this.#step(), delay);
 	};
 
@@ -294,17 +412,30 @@ export class Watch {
 	}
 
 	/**
+	 * The key of card `index` of `set` as the main preview starts to draw it
+	 * ("" when it is not watched): give it to `offer` with the picture.
+	 */
+	keyBefore(set: string, index: number) {
+		const t = this.#host.target();
+		if (!this.live || !t || t.set.name !== set) return "";
+		return `${this.#gen}\u0000${this.keyOf(t, index)}`;
+	}
+
+	/**
 	 * The main preview just drew card `index` of `set`: its picture, made
 	 * smaller, is that card's thumbnail, so the strip does not render it again.
+	 * `before` is `keyBefore` from when the render started: when the card's
+	 * inputs changed meanwhile, the picture is older than them and is dropped.
 	 */
-	offer(set: string, index: number, r: RenderResult) {
+	offer(set: string, index: number, before: string, r: RenderResult) {
 		const t = this.#host.target();
-		if (!this.live || !t || t.set.name !== set || !r.width) return;
+		if (!this.live || !t || t.set.name !== set || !r.width || !before) return;
 		const pick = this.picks.find((p) => p.index === index);
 		if (!pick) return;
 		const key = this.keyOf(t, index);
+		if (before !== `${this.#gen}\u0000${key}`) return;
 		if (this.thumbs.get(pick.id)?.key === key) return;
-		const scale = this.#scale(t, t.set.cards[index]);
+		const scale = this.#scale(t.set.cards[index]);
 		const cw = r.canvas_width || r.width;
 		const ch = r.canvas_height || r.height;
 		const w = Math.max(1, Math.round(cw * scale));
@@ -345,7 +476,8 @@ export class Watch {
 		const next = this.wanted[0];
 		if (!t || !next) return;
 		const card = t.set.cards[next.pick.index];
-		const scale = this.#scale(t, card);
+		const scale = this.#scale(card);
+		const gen = this.#gen;
 		this.#running = true;
 		this.rendering = true;
 		const t0 = performance.now();
@@ -385,6 +517,7 @@ export class Watch {
 		this.#slowest = Math.max(thumb.ms, this.#slowest * 0.7);
 		// The set changed meanwhile (another set, another project): drop it.
 		if (
+			gen === this.#gen &&
 			this.#host.target()?.set.name === t.set.name &&
 			this.picks.some((p) => p.id === next.pick.id)
 		) {

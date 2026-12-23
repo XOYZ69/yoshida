@@ -6,7 +6,9 @@ import {
 	paramsThatChangeLook,
 	pickWatchCards,
 	pinKey,
+	setCanvas,
 	thumbScale,
+	watchCandidates,
 } from "../src/lib/watch.ts";
 
 let failed = 0;
@@ -156,6 +158,12 @@ ok(
 	!picks.some((p) => p.reasons.includes("current")) && picks.length > 0,
 );
 eq("no cards: nothing", pickWatchCards(params, [], { current: 0 }), []);
+const kept = watchCandidates(params, cards, {});
+eq(
+	"candidates kept from the data give the same picks for another current card",
+	pickWatchCards(params, cards, { current: 4, pinned: ["a"] }, kept),
+	pickWatchCards(params, cards, { current: 4, pinned: ["a"] }),
+);
 
 // --- What changes the look.
 picks = pickWatchCards(params, cards, {
@@ -211,6 +219,57 @@ eq(
 	[],
 );
 eq(
+	"names equal to keywords, types and font names are not uses",
+	[
+		...paramsThatChangeLook(
+			{
+				fonts: { bold: "assets/fonts/Bold.ttf" },
+				functions: {
+					f: { args: { text: "text", center: "number" }, expr: "1" },
+				},
+				layers: [
+					{ id: "t", type: "text", font: "bold", align: "center" },
+					{ id: "g", type: "group", layers: [{ id: "i", type: "image" }] },
+					{ id: "r", type: "rect", effects: [{ type: "fade" }] },
+					{ id: "q", type: "rect", repeat: { each: "list", item: "image" } },
+				],
+			},
+			["text", "image", "group", "bold", "fade", "center"],
+		),
+	],
+	[],
+);
+eq(
+	"an expression in a keyword field and a group's args are uses",
+	[
+		...paramsThatChangeLook(
+			{
+				layers: [
+					{ type: "text", align: "center ? 'center' : 'left'" },
+					{ type: "group", include: "c.json", args: { x: "bold" } },
+				],
+			},
+			["center", "bold"],
+		),
+	].sort(),
+	["bold", "center"],
+);
+eq(
+	"a param in a hole of a text with markup changes the look; its words do not",
+	[
+		...paramsThatChangeLook(
+			{
+				layers: [
+					{ type: "text", markup: true, text: "kind {icon:gold} {tier}" },
+					{ type: "text", text: "{cost}" },
+				],
+			},
+			["kind", "tier", "cost", "gold"],
+		),
+	],
+	["tier"],
+);
+eq(
 	"without a design every param counts",
 	[...paramsThatChangeLook(null, ["a", "b"])],
 	["a", "b"],
@@ -228,6 +287,36 @@ ok(
 );
 ok("never above 1", thumbScale(40, 84) === 1);
 ok("an unknown canvas gets a small scale", thumbScale(0, 84) === 0.1);
+ok(
+	"a wide card fits the width",
+	Math.abs(thumbScale(300, 84, 1, 1050, 120) - 120 / 1050) < 1e-9,
+	String(thumbScale(300, 84, 1, 1050, 120)),
+);
+ok(
+	"a tall card fits the height",
+	thumbScale(420, 84, 1, 300, 120) === 84 / 420,
+);
+
+// --- The canvas of a set's cards.
+const designCanvas = { canvas: { width: 300, height: 420 } };
+eq("the design's canvas", setCanvas(null, designCanvas, "s"), {
+	w: 300,
+	h: 420,
+});
+eq(
+	"the set's override in the manifest first",
+	setCanvas(
+		{ sets: [{ name: "o" }, { name: "s", canvas: { height: 600 } }] },
+		designCanvas,
+		"s",
+	),
+	{ w: 300, h: 600 },
+);
+eq(
+	"an expression is not known",
+	setCanvas(null, { canvas: { width: "w * 2", height: "420" } }, "s"),
+	{ w: 0, h: 420 },
+);
 
 console.log(failed ? `${failed} check(s) failed` : "all checks passed");
 process.exit(failed ? 1 : 0);

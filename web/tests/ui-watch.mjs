@@ -27,12 +27,33 @@ await ctx.addInitScript(() => {
 		);
 	// Thumbnail renders: small and without the layer layout the preview asks for.
 	window.__thumbs = 0;
+	window.__thumbAt = [];
+	// With __slow set, the answer to a preview render comes that many ms late.
+	window.__slow = 0;
+	const slow = new Set();
 	const post = Worker.prototype.postMessage;
 	Worker.prototype.postMessage = function (msg, ...rest) {
-		if (msg?.op === "render" && !msg.args.layout && msg.args.scale < 0.3)
+		if (msg?.op === "render" && !msg.args.layout && msg.args.scale < 0.3) {
 			window.__thumbs++;
+			window.__thumbAt.push(performance.now());
+		}
+		if (msg?.op === "render" && msg.args.layout && window.__slow)
+			slow.add(msg.id);
 		return post.call(this, msg, ...rest);
 	};
+	const on = Object.getOwnPropertyDescriptor(Worker.prototype, "onmessage");
+	Object.defineProperty(Worker.prototype, "onmessage", {
+		...on,
+		set(fn) {
+			on.set.call(this, (e) => {
+				const id = e.data?.id;
+				if (!slow.has(id) || e.data?.progress !== undefined)
+					return fn.call(this, e);
+				slow.delete(id);
+				setTimeout(() => fn.call(this, e), window.__slow);
+			});
+		},
+	});
 });
 await ctx.route("**/api/capabilities", (r) =>
 	r.fulfill({ status: 404, body: "" }),
@@ -87,6 +108,56 @@ const cardShown = () =>
 		.first()
 		.textContent();
 const blur = () => p.evaluate(() => document.activeElement?.blur());
+/** Opens a .yoshida file. */
+async function openZip(name, buffer) {
+	await p.click(".project-btn");
+	const chooser = p.waitForEvent("filechooser");
+	await p
+		.locator('.menu [role=menuitem]:has-text("Open project file")')
+		.click();
+	await (await chooser).setFiles({
+		name,
+		mimeType: "application/zip",
+		buffer,
+	});
+	await rendered();
+	await p.waitForTimeout(800);
+}
+/** The average colour of a card's thumbnail. */
+const thumbColor = (id) =>
+	p.evaluate((id) => {
+		const c = document.querySelector(
+			`[data-testid=watch-strip] [data-card="${id}"] canvas`,
+		);
+		if (!c) return null;
+		const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+		const sum = [0, 0, 0];
+		for (let i = 0; i < d.length; i += 4)
+			for (let k = 0; k < 3; k++) sum[k] += d[i + k];
+		return sum.map((v) => Math.round(v / (d.length / 4)));
+	}, id);
+/** A project of one set "w" with these files. */
+const projectZip = (name, d, cs) =>
+	Buffer.from(
+		zipSync({
+			[`${name}/yoshida.json`]: enc({
+				format: 1,
+				sets: [
+					{
+						name: "w",
+						design: "designs/w.design.json",
+						cards: "cards/w.cards.json",
+					},
+				],
+			}),
+			[`${name}/designs/w.design.json`]: enc(d),
+			[`${name}/cards/w.cards.json`]: enc({
+				format: 1,
+				design: "designs/w.design.json",
+				cards: cs,
+			}),
+		}),
+	);
 
 // A small project: kind changes the fill, n the number of marks; card d
 // repeats 600 marks, over the core's layer limit, so its render has an error.
@@ -134,26 +205,7 @@ const cards = [
 	{ id: "c5", name: "Five", kind: "a", n: 1 },
 	{ id: "c6", name: "Six", kind: "a", n: 1 },
 ];
-const zip = Buffer.from(
-	zipSync({
-		"watchy/yoshida.json": enc({
-			format: 1,
-			sets: [
-				{
-					name: "w",
-					design: "designs/w.design.json",
-					cards: "cards/w.cards.json",
-				},
-			],
-		}),
-		"watchy/designs/w.design.json": enc(design),
-		"watchy/cards/w.cards.json": enc({
-			format: 1,
-			design: "designs/w.design.json",
-			cards,
-		}),
-	}),
-);
+const zip = projectZip("watchy", design, cards);
 
 await p.goto(base);
 await rendered();
@@ -169,18 +221,12 @@ ok(
 	String(await thumbs()),
 );
 
-await p.click(".project-btn");
-const chooser = p.waitForEvent("filechooser");
-await p.locator('.menu [role=menuitem]:has-text("Open project file")').click();
-await (await chooser).setFiles({
-	name: "watchy.yoshida",
-	mimeType: "application/zip",
-	buffer: zip,
-});
-await rendered();
-await p.waitForTimeout(800);
+await openZip("watchy.yoshida", zip);
 
 // --- Open: the current card and the telling ones.
+await p.evaluate(() => {
+	window.__thumbAt = [];
+});
 await toggle.click();
 await strip.waitFor();
 await filled();
@@ -208,6 +254,14 @@ ok(
 );
 ok("the largest count is watched", /card c4 \([^)]*n: 600/.test(l), l);
 ok("the thumbnails are drawn", (await strip.locator("canvas").count()) >= 4);
+const gaps = await p.evaluate(() =>
+	window.__thumbAt.slice(1).map((t, i) => Math.round(t - window.__thumbAt[i])),
+);
+ok(
+	"the thumbnails follow each other closely",
+	gaps.length >= 2 && gaps.every((g) => g < 200),
+	gaps.join(),
+);
 ok(
 	"the card whose render has an error is marked",
 	(await cell("c4").locator("[data-testid=watch-problem].err").count()) === 1 ||
@@ -309,6 +363,36 @@ await rendered();
 await strip.waitFor();
 ok("after a reload the strip is open", (await strip.count()) === 1);
 ok("and the pin is back", (await ids()).includes("c6"), (await ids()).join());
+// A renamed card keeps its pin.
+await cell("c6").locator("[data-testid=watch-card]").click();
+await rendered();
+await p.click("[data-testid=card-tab]");
+const idField = p.locator("[data-testid=card-panel] .card-id input");
+await idField.fill("c6b");
+await idField.press("Enter");
+await rendered();
+await p.waitForTimeout(300);
+ok(
+	"a renamed card keeps its pin",
+	(await cell("c6b")
+		.locator("[data-testid=watch-pin]")
+		.getAttribute("aria-pressed")
+		.catch(() => null)) === "true",
+	(await ids()).join(),
+);
+await idField.fill("c6");
+await idField.press("Enter");
+await rendered();
+await p.waitForTimeout(300);
+ok(
+	"and when it gets its old id back",
+	(await cell("c6")
+		.locator("[data-testid=watch-pin]")
+		.getAttribute("aria-pressed")
+		.catch(() => null)) === "true",
+	(await ids()).join(),
+);
+await blur();
 await cell("c6").hover();
 await cell("c6").locator("[data-testid=watch-pin]").click();
 await p.waitForTimeout(200);
@@ -443,7 +527,17 @@ ok(
 );
 await toggle.click();
 await filled();
-ok("opened, it catches up", (await thumbs()) > n0);
+// The edited card's picture comes again (from the preview, which redraws
+// for the smaller stage); the others kept theirs while closed.
+ok(
+	"opened, it catches up",
+	(await strip.locator(".thumb.old").count()) === 0 &&
+		(
+			await strip
+				.locator(".current [data-testid=watch-card]")
+				.getAttribute("title")
+		).includes("Changed while the strip is closed"),
+);
 
 n0 = await thumbs();
 await name.fill("Changed before going to Data");
@@ -460,11 +554,164 @@ await p.keyboard.press("2");
 await filled();
 ok("back in Design, it catches up", (await thumbs()) > n0);
 
+// --- An edit while the preview renders: its picture is older than the card.
+await p.locator("[data-testid=inspector-panel] [role=tab]").first().click();
+await p.locator('[data-testid=nav-panel] li[data-id="bg"] .row').click();
+await p.waitForTimeout(300);
+const fill = p.locator("[data-testid=inspector-panel] [aria-label=fill]");
+const setFill = async (c) => {
+	await fill.click();
+	await p.keyboard.press("Control+a");
+	await p.keyboard.type(c);
+	await p.keyboard.press("Tab");
+};
+const currentId = await cardShown();
+await p.evaluate(() => {
+	window.__slow = 1500;
+});
+await setFill("#FF0000");
+// Within the 1500 ms the first picture takes.
+await p.waitForTimeout(600);
+await p.evaluate(() => {
+	window.__slow = 0;
+});
+await setFill("#0000FF");
+await p.waitForTimeout(2500);
+await rendered();
+await filled();
+const tc = await thumbColor(currentId);
+ok(
+	"the current card's thumbnail shows the last edit, not the one before",
+	!!tc && tc[2] > tc[0] + 60,
+	JSON.stringify(tc),
+);
+await p.keyboard.press("Escape");
+await blur();
+await p.keyboard.press("Control+z");
+await rendered();
+await p.keyboard.press("Control+z");
+await rendered();
+
+// --- A landscape card fits its cell, and the cells do not overlap.
+const wideDesign = {
+	...design,
+	canvas: { width: 1050, height: 300, background: "#FFFFFF" },
+};
+await openZip(
+	"wide.yoshida",
+	projectZip("wide", wideDesign, cards.slice(0, 3)),
+);
+await strip.waitFor();
+await filled();
+const boxes = await strip.locator(".cell").evaluateAll((els) =>
+	els.map((c) => {
+		const a = c.getBoundingClientRect();
+		const t = c.querySelector(".thumb").getBoundingClientRect();
+		return [a.left, a.right, t.left, t.right];
+	}),
+);
+ok(
+	"a wide thumbnail stays in its cell",
+	boxes.every(([l, r, tl, tr]) => tl >= l - 0.5 && tr <= r + 0.5),
+	JSON.stringify(boxes.map((b) => b.map(Math.round))),
+);
+ok(
+	"and the cells do not overlap",
+	boxes.every((b, i) => i === 0 || b[0] >= boxes[i - 1][1]),
+);
+ok(
+	"the first one is not cut off",
+	boxes[0][2] >=
+		(await strip.evaluate((e) => e.getBoundingClientRect().left)) - 0.5,
+);
+
+// --- A card with its own canvas does not change the others' scale.
+const sized = [
+	{ id: "big", name: "One", kind: "a", n: 1, _height: 1260 },
+	{ id: "b2", name: "A much longer name than the rest", kind: "b", n: 2 },
+	{ id: "b3", name: "Three", kind: "c", n: 3 },
+];
+await openZip("sized.yoshida", projectZip("sized", design, sized));
+await strip.waitFor();
+await filled();
+const heights = () =>
+	strip
+		.locator("canvas")
+		.evaluateAll((els) =>
+			els.map((c) => `${c.closest("[data-card]").dataset.card}:${c.height}`),
+		);
+const h0 = (await heights()).sort().join();
+const s0 = await thumbs();
+await cell("b2").locator("[data-testid=watch-card]").click();
+await rendered();
+await p.waitForTimeout(800);
+await cell("big").locator("[data-testid=watch-card]").click();
+await rendered();
+await p.waitForTimeout(800);
+await filled();
+ok(
+	"switching to and from a card with its own canvas renders no thumbnail",
+	(await thumbs()) === s0,
+	`${s0} -> ${await thumbs()}`,
+);
+ok(
+	"and keeps every thumbnail's size",
+	(await heights()).sort().join() === h0,
+	`${h0} -> ${(await heights()).sort().join()}`,
+);
+ok(
+	"every thumbnail is as tall as the strip",
+	h0
+		.split(",")
+		.map((x) => x.split(":")[1])
+		.every((h, _, all) => h === all[0]),
+	h0,
+);
+
 // --- A component edited in its host watches the host's cards.
 await p.click(".project-btn");
 await p.locator('.menu [role=menuitem]:has-text("forge")').click();
 await rendered();
 await p.waitForTimeout(600);
+// An example gets its id on its first change: its pins follow, also while the strip is closed.
+await strip.waitFor();
+await filled();
+const fpin = (await ids())[1];
+await cell(fpin).hover();
+await cell(fpin).locator("[data-testid=watch-pin]").click();
+await toggle.click();
+await p.locator("[data-testid=nav-panel] li[data-id] .row").first().click();
+await p.keyboard.press("ArrowDown");
+await rendered();
+await p
+	.waitForFunction(
+		(id) =>
+			Object.keys(localStorage).some(
+				(k) =>
+					k.startsWith("yoshida.watch.pins:") &&
+					!k.startsWith("yoshida.watch.pins:name:") &&
+					localStorage.getItem(k)?.includes(id),
+			),
+		fpin,
+		{ timeout: 8000 },
+	)
+	.catch(() => {});
+await p.keyboard.press("Escape");
+await toggle.click();
+await strip.waitFor();
+ok(
+	"a pin made before the example got its id is kept",
+	(await cell(fpin)
+		.locator("[data-testid=watch-pin]")
+		.getAttribute("aria-pressed")
+		.catch(() => null)) === "true",
+	(await ids()).join(),
+);
+await cell(fpin).hover();
+await cell(fpin).locator("[data-testid=watch-pin]").click();
+await p.keyboard.press("Control+z");
+await rendered();
+
 await p.locator('.pick button[aria-label="Design file"]').click();
 await p.locator('[role=option]:has-text("Effect row")').first().click();
 await rendered();
@@ -490,6 +737,19 @@ ok(
 ok(
 	"the Card tab edits the host's card",
 	(await p.locator("[data-testid=card-tab]").textContent()).includes(other),
+);
+
+// --- A stored open that is not true or false.
+await p.evaluate(() =>
+	localStorage.setItem("yoshida.watch", JSON.stringify({ open: "yes" })),
+);
+await p.reload();
+await rendered();
+const expanded = await toggle.getAttribute("aria-expanded");
+ok(
+	"a stored open that is not a boolean is read as one",
+	expanded === "true" || expanded === "false",
+	String(expanded),
 );
 
 ok("no page errors", logs.length === 0, logs.join("; "));

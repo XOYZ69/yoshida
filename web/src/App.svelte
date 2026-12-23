@@ -202,8 +202,8 @@
 	import "./lib/folder/browser";
 	import { Project } from "./lib/state/project.svelte";
 	import { Review } from "./lib/state/review.svelte";
-	import { THUMB_H, Watch } from "./lib/state/watch.svelte";
-	import { paramsThatChangeLook } from "./lib/watch";
+	import { THUMB_H, THUMB_W, Watch } from "./lib/state/watch.svelte";
+	import { paramsThatChangeLook, setCanvas } from "./lib/watch";
 	import WatchStrip from "./lib/ui/WatchStrip.svelte";
 	import { ProjectSettings } from "./lib/state/settings.svelte";
 	import {
@@ -448,6 +448,8 @@
 	let stale = $state(false);
 	/** Preview renders in flight: shows the "Drawing…" chip over the stage. */
 	let drawing = $state(0);
+	/** Files being put into the worker by writeFiles: a thumbnail render waits. */
+	let writing = 0;
 
 	// Proxy renders: the preview renders as many pixels as the screen shows.
 	const qualityKey = "yoshida.preview";
@@ -812,6 +814,23 @@
 	$effect(() => {
 		if (inspectorFocus) untrack(() => (rightTab = "inspect"));
 	});
+	/** The canvas of the watched set's cards (the set's override, else the design's), for the thumbnail scale. */
+	const watchCanvas = $derived.by(() => {
+		const s = inHost ? project.hostSet : currentSet;
+		if (!s) return { w: 0, h: 0 };
+		let m: unknown = null;
+		try {
+			m = JSON.parse(manifestText() ?? "");
+		} catch {
+			// No overrides.
+		}
+		const c = setCanvas(m, inHost ? hostDoc : doc, s.name);
+		if (c.w && c.h) return c;
+		// An expression: the size the preview drew, unless that card has its own.
+		const card = inHost ? project.hostCardInfo : currentCard;
+		const seen = card && !card.canvas ? imageSize : null;
+		return { w: c.w || seen?.w || 0, h: c.h || seen?.h || 0 };
+	});
 	const watch = new Watch({
 		project,
 		engine,
@@ -821,7 +840,6 @@
 				return {
 					set: h,
 					current: project.hostCard,
-					canvasHeight: imageSize?.h ?? 0,
 					pick: (i) => {
 						project.hostCard = i;
 						renderPreview();
@@ -831,27 +849,26 @@
 			return {
 				set: currentSet,
 				current: project.cardIndex,
-				canvasHeight: imageSize?.h ?? 0,
 				pick: (i) => goToCard(project.setName, i),
 			};
 		},
+		canvas: () => watchCanvas,
 		shown: () => project.stage === "design" && mode === "build" && !loading,
 		idle: () =>
 			drawing === 0 &&
+			writing === 0 &&
 			!running &&
 			timer === undefined &&
 			gestureBase === null &&
 			!liveRunning &&
 			!busy &&
 			!switching,
-		looks: () => {
-			const l = lookParams;
-			return (name) => l.has(name);
-		},
+		looks: () => lookParams,
 		checked: () => checkedKeys,
 		diagnosticKey,
 	});
-	const watchTarget = $derived(watch.open ? (inHost && project.hostSet ? project.hostSet : editingComponent ? undefined : currentSet) : undefined);
+	// Also while closed, so pins follow a project that gets its id meanwhile.
+	const watchTarget = $derived(inHost && project.hostSet ? project.hostSet : editingComponent ? undefined : currentSet);
 	$effect(() => watch.syncPins(watchTarget));
 	// Out-of-date thumbnails, or the preview just finished: render later, when idle.
 	$effect(() => {
@@ -1247,6 +1264,7 @@
 			sync.reset();
 		}
 		await deleteProject(meta.id);
+		Watch.forget(meta.id);
 		await autosave.list();
 		if (meta.id === project.id) {
 			await closeProject();
@@ -1275,6 +1293,7 @@
 		cardIdError = "";
 		problemFocus = null;
 		lastRender = null;
+		watch.reset();
 		locked = new Set();
 		image = null;
 		layout = [];
@@ -2223,6 +2242,8 @@
 		const scale = wantedScale;
 		requestedScale = scale;
 		const target = drawTarget();
+		// Taken now: an edit while it renders makes the picture older than the card.
+		const watchKey = target.component_preview || writing ? "" : watch.keyBefore(target.set, target.card);
 		const r = await engine.render({
 			...target,
 			...renderClock(),
@@ -2244,7 +2265,7 @@
 			const size = showPicture(r, scale);
 			dragSprite = null;
 			// The same card in the watch strip needs no render of its own.
-			if (!target.component_preview) watch.offer(target.set, target.card, r);
+			if (!target.component_preview) watch.offer(target.set, target.card, watchKey, r);
 			project.status =
 				(inHost ? `In ${project.hostSet?.design_name}: ` : "") +
 				`${size.w} × ${size.h} px` +
@@ -2303,9 +2324,14 @@
 		}
 		project.edit(next);
 		sync.dirty = d;
-		for (const c of changes) {
-			if (c.data) await engine.put(c.path, c.data);
-			else await engine.remove(c.path);
+		writing++;
+		try {
+			for (const c of changes) {
+				if (c.data) await engine.put(c.path, c.data);
+				else await engine.remove(c.path);
+			}
+		} finally {
+			writing--;
 		}
 		await refresh();
 	}
@@ -2611,6 +2637,7 @@
 			return cardIdError;
 		}
 		cardIdError = "";
+		watch.renamePin(currentSet.name, currentCard.id, id);
 		editCards({ op: "rename", index: project.cardIndex, id });
 	}
 
@@ -5250,7 +5277,8 @@
 						thumbs={watch.thumbs}
 						current={inHost ? project.hostCard : project.cardIndex}
 						height={THUMB_H}
-						aspect={imageSize ? imageSize.w / imageSize.h : 0.7}
+						width={THUMB_W}
+						aspect={watchCanvas.w && watchCanvas.h ? watchCanvas.w / watchCanvas.h : 0.7}
 						stale={(id, i) => watch.stale(id, i)}
 						label={watchLabel}
 						note={watchNote}
