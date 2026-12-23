@@ -742,7 +742,7 @@ const qaOptions = [
 	{ value: "review", label: "Needs review" },
 	{ value: "unreviewed", label: "Unreviewed" },
 	{ value: "needs-changes", label: "Needs changes" },
-	{ value: "stale", label: "Changed since review" },
+	{ value: "stale", label: "Changed since approval" },
 	{ value: "approved", label: "Approved" },
 ];
 

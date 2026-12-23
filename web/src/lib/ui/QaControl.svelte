@@ -64,7 +64,7 @@ function add() {
     <QaBadge {status} text />
     {#if open}<span class="open" title="Comments still to address">{open} open</span>{/if}
     <span class="spacer"></span>
-    <button class="ok" class:on={status === 'approved'} disabled={open > 0} onclick={() => onmark('approved')} title={open ? 'Resolve the open comments first' : 'Approve the card as it is now (A). A later change to the card or its design shows it as changed since review.'}>Approve</button>
+    <button class="ok" class:on={status === 'approved'} disabled={open > 0} onclick={() => onmark('approved')} title={open ? 'Resolve the open comments first' : 'Approve the card as it is now (A). A later change to the card or its design shows it as changed since approval.'}>Approve</button>
     <button class="bad" class:on={status === 'needs-changes'} onclick={() => onmark('needs-changes')} title="Mark the card as needing changes (N)">Needs changes</button>
     <button disabled={!entry?.status} onclick={() => onmark(null)} title="Remove the mark of this card. Comments stay.">Clear</button>
   </div>
