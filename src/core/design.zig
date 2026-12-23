@@ -58,6 +58,9 @@ pub const Param = struct {
     note: ?[]const u8 = null,
     /// Editor section the param is shown in; no effect on rendering.
     group: ?[]const u8 = null,
+    /// A text param whose values are translated (`translate`, default
+    /// true; false for ids, URLs and codes).
+    translate: bool = true,
     pos: u32,
 };
 
@@ -1016,7 +1019,7 @@ const Loader = struct {
 };
 
 const top_fields = [_][]const u8{ "$schema", "format", "name", "note", "canvas", "fonts", "icons", "import", "params", "consts", "functions", "layers" };
-const param_fields = [_][]const u8{ "type", "default", "required", "label", "note", "min", "max", "max_length", "options", "item", "group" };
+const param_fields = [_][]const u8{ "type", "default", "required", "label", "note", "min", "max", "max_length", "options", "item", "group", "translate" };
 const common_fields = [_][]const u8{ "id", "type", "note", "tag", "visible", "opacity", "rotate", "anchor", "repeat", "extends", "effects", "clip_to" };
 
 fn kindFields(kind: LayerKind) []const []const u8 {
@@ -1926,13 +1929,17 @@ fn itemDef(l: *Loader, in: *const Node) Allocator.Error!*const value.ItemDef {
     var options: std.ArrayList([]const []const u8) = .empty;
     var defaults: std.ArrayList(?Value) = .empty;
     var default_nodes: std.ArrayList(?*const Node) = .empty;
+    var translate: std.ArrayList(bool) = .empty;
+    var any_kept = false;
     for (in.data.object) |*itf| {
         // "kind": "text", or "kind": { "type": "enum", "options": [...], "default": "plain" }.
         var type_node: *const Node = &itf.value;
         var opts: std.ArrayList([]const u8) = .empty;
         var default_node: ?*const Node = null;
+        var translate_node: ?*const Node = null;
         if (itf.value.data == .object) {
-            try l.checkFields(&itf.value, &.{ "type", "options", "default" }, "an item field");
+            try l.checkFields(&itf.value, &.{ "type", "options", "default", "translate" }, "an item field");
+            translate_node = itf.value.get("translate");
             type_node = itf.value.get("type") orelse {
                 try l.err(1102, itf.value.pos, "item field '{s}' needs a \"type\"", .{itf.key});
                 continue;
@@ -1955,13 +1962,23 @@ fn itemDef(l: *Loader, in: *const Node) Allocator.Error!*const value.ItemDef {
             continue;
         }
         if (!is_enum and opts.items.len > 0) try l.err(1101, itf.value.pos, "'options' only applies to enum item fields", .{});
+        var tr = true;
+        if (translate_node) |tn| {
+            if (sc != .text or is_enum) {
+                try l.err(1101, tn.pos, "'translate' only applies to text item fields", .{});
+            } else if (tn.data != .bool) {
+                try l.err(1103, tn.pos, "translate must be true or false", .{});
+            } else tr = tn.data.bool;
+        }
+        if (!tr) any_kept = true;
+        try translate.append(arena, tr);
         try names.append(arena, itf.key);
         try types.append(arena, sc);
         try options.append(arena, if (is_enum) opts.items else &.{});
         try defaults.append(arena, null);
         try default_nodes.append(arena, default_node);
     }
-    def.* = .{ .names = names.items, .types = types.items, .options = options.items, .defaults = defaults.items };
+    def.* = .{ .names = names.items, .types = types.items, .options = options.items, .defaults = defaults.items, .translate = if (any_kept) translate.items else &.{} };
     for (default_nodes.items, 0..) |dn, j| if (dn) |n2| {
         if (try itemFieldValue(arena, def, j, n2)) |v| {
             defaults.items[j] = v;
@@ -2011,6 +2028,9 @@ fn loadParam(l: *Loader, f: *const Node.Field, component: bool) Allocator.Error!
             try l.err(1103, v.pos, "'{s}' must be a number", .{key});
         } else if (key[1] == 'i') p.min = v.data.number else p.max = v.data.number;
     };
+    if (n.get("translate")) |v| {
+        if (kind != .text) try l.err(1101, v.pos, "'translate' only applies to text params", .{}) else if (v.data != .bool) try l.err(1103, v.pos, "translate must be true or false", .{}) else p.translate = v.data.bool;
+    }
     if (n.get("max_length")) |v| {
         if (kind != .text) try l.err(1101, v.pos, "'max_length' only applies to text params", .{}) else if (v.data != .number or v.data.number < 0) try l.err(1103, v.pos, "'max_length' must be a positive number", .{}) else p.max_length = @intFromFloat(v.data.number);
     }
@@ -3558,6 +3578,33 @@ test "functions see constants after one that reads a layer, unless they use it" 
     ;
     _ = try load(a, &diags2, "t.design.json", bad);
     try std.testing.expectEqual(@as(usize, 1), diags2.errorCount());
+}
+
+test "translate: false only on text params and text item fields" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var diags = diag.List.init(a);
+    const src =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 100, "height": 50 },
+        \\  "params": {
+        \\    "code": { "type": "text", "default": "", "translate": false },
+        \\    "n": { "type": "number", "default": 1, "translate": false },
+        \\    "rows": { "type": "list", "default": [], "item": { "a": { "type": "text", "translate": false }, "b": "text", "c": { "type": "number", "translate": true } } }
+        \\  },
+        \\  "layers": []
+        \\}
+    ;
+    const d = try load(a, &diags, "t.design.json", src);
+    try std.testing.expectEqual(@as(usize, 2), diags.errorCount());
+    try std.testing.expect(!d.params[0].translate);
+    const def = d.params[2].item.?;
+    try std.testing.expect(!def.translated(0));
+    try std.testing.expect(def.translated(1));
+    try std.testing.expect(!def.translated(2));
 }
 
 test "enum fields: names, expressions and misspelt names" {

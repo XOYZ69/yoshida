@@ -1028,6 +1028,9 @@ const Ctx = struct {
     d: *const Design,
     card: *const project.Card,
     index: usize,
+    /// The set's language and its texts (`project.Set.lang`, `.texts`).
+    lang: []const u8 = "",
+    texts: []const ?design_mod.Tmpl = &.{},
     opts: Options,
     diags: *diag.List,
     clock: Clock = .{},
@@ -1094,6 +1097,7 @@ const Ctx = struct {
             .render_date = ctx.clock.date,
             .render_time = ctx.clock.time,
             .render_now = ctx.clock.now,
+            .lang = ctx.lang,
             .ctx = ctx,
             .lookup = lookup,
             .layerRef = layerRef,
@@ -1101,6 +1105,12 @@ const Ctx = struct {
             .constValue = constValue,
             .callUser = callUser,
         };
+    }
+
+    /// A text layer's text in the set's language.
+    fn textOf(ctx: *Ctx, l: *const Layer) design_mod.Tmpl {
+        if (ctx.texts.len > 0) if (ctx.texts[ctx.indexOf(l)]) |t| return t;
+        return l.text.?;
     }
 
     fn report(ctx: *Ctx, sev: diag.Severity, code: u16, pos: ?u32, span: ?[2]u32, msg: []const u8, hint: ?[]const u8) Allocator.Error!void {
@@ -1979,7 +1989,7 @@ const Ctx = struct {
                 if (l.fill) |p| r.fill = (try ctx.eval(&e, l, p)).color;
             },
             .text => {
-                r.text = try ctx.tmpl(&e, l, l.text.?);
+                r.text = try ctx.tmpl(&e, l, ctx.textOf(l));
                 if (l.size) |p| r.size = try ctx.num(&e, l, p);
                 if (l.color) |p| r.color = (try ctx.eval(&e, l, p)).color;
                 if (l.wrap) |p| r.wrap = try ctx.num(&e, l, p);
@@ -4354,6 +4364,8 @@ pub fn renderCard(gpa: Allocator, assets: *Assets, set: *const project.Set, inde
         .d = d,
         .card = &set.cards[index],
         .index = index,
+        .lang = set.lang,
+        .texts = set.texts,
         .opts = opts,
         .diags = diags,
         .states = states,

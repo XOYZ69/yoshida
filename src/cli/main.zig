@@ -11,7 +11,8 @@ const usage =
     \\Usage:
     \\  yoshida check  <project>...  [--set NAME] [--card ID] [--format text|json]
     \\                            [--now YYYY-MM-DDTHH:MM:SSZ] [--utc-offset HOURS]
-    \\  yoshida render <project>  [--set NAME] [--card ID] [--out DIR]
+    \\                            [--lang CODE]
+    \\  yoshida render <project>  [--set NAME] [--card ID] [--out DIR] [--lang CODE]
     \\                            [--date YYYY-MM-DD] [--now YYYY-MM-DDTHH:MM:SSZ]
     \\                            [--utc-offset HOURS] [--16bit] [--preview]
     \\                            [--offline] [--pdf] [--crop-marks] [--svg]
@@ -66,6 +67,11 @@ const usage =
     \\        render.date, render.time). Without --now or --date it is the
     \\        current UTC time; --date alone pins the local date at midnight.
     \\        --utc-offset (-14 to 14 hours) replaces the project's utc_offset.
+    \\lang    --lang CODE draws the cards in that language of the project's
+    \\        "languages": the strings of lang/CODE.strings.json replace the
+    \\        source texts, and render writes into <out>/CODE/. check --lang
+    \\        also gives a hint for every text without a string; check
+    \\        without --lang checks every strings file.
     \\fmt     rewrites JSON files in the canonical layout; --check only lists
     \\        the files that are not formatted (exit status 1 if any).
     \\        check and fmt take several projects (or files) in one run.
@@ -115,6 +121,7 @@ const Args = struct {
     margin: ?[]const u8 = null,
     back: ?[]const u8 = null,
     duplex: ?[]const u8 = null,
+    lang: ?[]const u8 = null,
 };
 
 pub fn main(init: std.process.Init) !u8 {
@@ -245,7 +252,13 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
         disk.log = err;
     }
     var diags = y.diag.List.init(arena);
-    const proj = try y.project.load(arena, disk.vfs(), &diags);
+    var proj = try y.project.load(arena, disk.vfs(), &diags);
+    // --lang: the texts of that language in place of the source texts;
+    // check also lists the texts that have none. Without it, check reads
+    // the strings file of every language for its own problems.
+    if (args.lang) |code| {
+        proj = try y.lang.apply(arena, &diags, disk.vfs(), &proj, code, .{ .hints = !is_render });
+    } else if (!is_render) try y.lang.checkAll(arena, &diags, disk.vfs(), &proj);
 
     var rendered: usize = 0;
     var written: Written = .{ .arena = arena };
@@ -276,7 +289,9 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
     // An exit status that ends the render early; the manifest is still written.
     const early: ?u8 = render: {
         if (!is_render or diags.errorCount() > 0) break :render null;
-        const out_root = args.out orelse try std.fs.path.join(arena, &.{ args.project.?, "out" });
+        const out_base = args.out orelse try std.fs.path.join(arena, &.{ args.project.?, "out" });
+        // One folder per language, so languages do not overwrite each other.
+        const out_root = if (args.lang) |code| try std.fs.path.join(arena, &.{ out_base, code }) else out_base;
         var assets = y.render.Assets.init(gpa, disk.vfs());
         defer assets.deinit();
         var matched_set = args.set == null;
@@ -652,7 +667,7 @@ fn parseArgs(arena: Allocator, argv: []const [:0]const u8) !Args {
             if (i + 1 >= argv.len) return error.MissingOptionValue;
             i += 1;
             const v = argv[i];
-            if (std.mem.eql(u8, name, "set")) a.set = v else if (std.mem.eql(u8, name, "card")) a.card = v else if (std.mem.eql(u8, name, "out")) a.out = v else if (std.mem.eql(u8, name, "date")) a.date = v else if (std.mem.eql(u8, name, "now")) a.now = v else if (std.mem.eql(u8, name, "utc-offset")) a.utc_offset = v else if (std.mem.eql(u8, name, "scale")) a.scale = v else if (std.mem.eql(u8, name, "quality")) a.quality = v else if (std.mem.eql(u8, name, "background")) a.background = v else if (std.mem.eql(u8, name, "sheet")) a.sheet = v else if (std.mem.eql(u8, name, "sheet-last")) a.sheet_last = v else if (std.mem.eql(u8, name, "manifest")) a.manifest = v else if (std.mem.eql(u8, name, "page")) a.page = v else if (std.mem.eql(u8, name, "gap")) a.gap = v else if (std.mem.eql(u8, name, "margin")) a.margin = v else if (std.mem.eql(u8, name, "back")) a.back = v else if (std.mem.eql(u8, name, "duplex")) a.duplex = v else if (std.mem.eql(u8, name, "format")) {
+            if (std.mem.eql(u8, name, "set")) a.set = v else if (std.mem.eql(u8, name, "card")) a.card = v else if (std.mem.eql(u8, name, "out")) a.out = v else if (std.mem.eql(u8, name, "date")) a.date = v else if (std.mem.eql(u8, name, "now")) a.now = v else if (std.mem.eql(u8, name, "utc-offset")) a.utc_offset = v else if (std.mem.eql(u8, name, "scale")) a.scale = v else if (std.mem.eql(u8, name, "quality")) a.quality = v else if (std.mem.eql(u8, name, "background")) a.background = v else if (std.mem.eql(u8, name, "sheet")) a.sheet = v else if (std.mem.eql(u8, name, "sheet-last")) a.sheet_last = v else if (std.mem.eql(u8, name, "manifest")) a.manifest = v else if (std.mem.eql(u8, name, "page")) a.page = v else if (std.mem.eql(u8, name, "gap")) a.gap = v else if (std.mem.eql(u8, name, "margin")) a.margin = v else if (std.mem.eql(u8, name, "back")) a.back = v else if (std.mem.eql(u8, name, "duplex")) a.duplex = v else if (std.mem.eql(u8, name, "lang")) a.lang = v else if (std.mem.eql(u8, name, "format")) {
                 if (std.mem.eql(u8, v, "json")) a.json = true else if (!std.mem.eql(u8, v, "text")) return error.UnknownFormat;
             } else return error.UnknownOption;
         } else if (std.mem.eql(u8, s, "-h")) {

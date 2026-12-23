@@ -10,6 +10,7 @@ const limits = @import("limits.zig");
 const value = @import("value.zig");
 const design_mod = @import("design.zig");
 const sheetplan = @import("sheetplan.zig");
+const lang = @import("lang.zig");
 const Allocator = std.mem.Allocator;
 const Value = value.Value;
 const Design = design_mod.Design;
@@ -158,6 +159,13 @@ pub const Set = struct {
     sheet: ?sheetplan.Spec = null,
     /// The set's `back` in the manifest: the card behind its cards.
     back: ?Back = null,
+    /// The language the set is drawn in (`lang` in expressions): the
+    /// project's source language, or the one `lang.apply` gave; "" for a
+    /// project without `languages`.
+    lang: []const u8 = "",
+    /// Per layer of the design: the text that replaces a text layer's
+    /// `text` in this language (`lang.apply`); empty when none does.
+    texts: []const ?design_mod.Tmpl = &.{},
 
     /// The index of the card with this id.
     pub fn cardIndex(s: *const Set, id: []const u8) ?usize {
@@ -192,6 +200,8 @@ pub const Project = struct {
     /// Hours added to the render's UTC instant (`utc_offset`, -14 to 14).
     utc_offset: f64 = 0,
     sets: []const Set = &.{},
+    /// `languages` in the manifest; null when the project is in one language.
+    languages: ?lang.Languages = null,
 
     pub fn findSet(p: *const Project, name: []const u8) ?*const Set {
         for (p.sets) |*s| if (std.mem.eql(u8, s.name, name)) return s;
@@ -241,7 +251,7 @@ pub fn load(arena: Allocator, vfs: Vfs, diags: *diag.List) Allocator.Error!Proje
         if (try design_mod.parseJson(arena, diags, src)) |root| {
             _ = try design_mod.checkFormat(&root, diags, src);
             for (root.data.object) |f| {
-                const known = [_][]const u8{ "$schema", "format", "name", "note", "sets", "utc_offset", "discover" };
+                const known = [_][]const u8{ "$schema", "format", "name", "note", "sets", "utc_offset", "discover", "languages" };
                 var ok = false;
                 for (known) |k| if (std.mem.eql(u8, k, f.key)) {
                     ok = true;
@@ -256,6 +266,7 @@ pub fn load(arena: Allocator, vfs: Vfs, diags: *diag.List) Allocator.Error!Proje
                     project.utc_offset = o.data.number;
                 } else try diags.at(.err, 1103, src, o.pos, try pointer(arena, &root, o.pos), "utc_offset must be a number of hours from -14 to 14", "e.g. 2 or -5.5");
             }
+            if (root.get("languages")) |ln| project.languages = try lang.parseLanguages(arena, diags, src, &root, ln);
             if (root.get("discover")) |dv| {
                 if (dv.data == .bool) {
                     discover = dv.data.bool;
@@ -380,7 +391,7 @@ pub fn load(arena: Allocator, vfs: Vfs, diags: *diag.List) Allocator.Error!Proje
             } else try designs.put(arena, r.design, loaded);
             break :blk loaded;
         };
-        var set: Set = .{ .name = r.name, .design_path = r.design, .cards_path = r.cards, .design = d, .utc_offset = project.utc_offset, .group = r.group, .sheet = r.sheet, .back = r.back };
+        var set: Set = .{ .name = r.name, .design_path = r.design, .cards_path = r.cards, .design = d, .utc_offset = project.utc_offset, .group = r.group, .sheet = r.sheet, .back = r.back, .lang = if (project.languages) |l| l.source else "" };
         const before = diags.errorCount();
         if (r.cards) |cp| {
             if (vfs.read(cp)) |text| {
