@@ -64,6 +64,19 @@ export const BACK_RE = /^[^:]+(:.+)?$/;
 const isObject = (v: unknown): v is JsonObject =>
 	!!v && typeof v === "object" && !Array.isArray(v);
 
+/** A key's own value: never one of Object's (`constructor`, `__proto__`, ...). */
+const own = (o: JsonObject, k: string): Json | undefined =>
+	Object.hasOwn(o, k) ? o[k] : undefined;
+
+/** Sets a key as the object's own, also `__proto__` (an assignment would change the prototype). */
+const put = (o: JsonObject, k: string, v: Json) =>
+	Object.defineProperty(o, k, {
+		value: v,
+		writable: true,
+		enumerable: true,
+		configurable: true,
+	});
+
 /**
  * What in a valid JSON text would change when it is parsed and written
  * again, which the core reads differently: a key given twice in an object
@@ -199,7 +212,7 @@ export function valueAt(
 	let v: Json | undefined = doc;
 	for (const k of path) {
 		if (typeof k === "number") v = Array.isArray(v) ? v[k] : undefined;
-		else v = isObject(v) ? v[k] : undefined;
+		else v = isObject(v) ? own(v, k) : undefined;
 		if (v === undefined) return undefined;
 	}
 	return v;
@@ -224,7 +237,7 @@ function setIn(doc: JsonObject, path: JsonPath, value: Json | undefined) {
 					? at[k]
 					: undefined
 				: isObject(at)
-					? at[k]
+					? own(at, k)
 					: undefined;
 		if (next === undefined) {
 			if (value === undefined) return;
@@ -233,7 +246,7 @@ function setIn(doc: JsonObject, path: JsonPath, value: Json | undefined) {
 					`there is no item ${k} at ${path.slice(0, i).join(".")}`,
 				);
 			next = {};
-			(at as JsonObject)[k] = next;
+			put(at as JsonObject, k, next);
 		}
 		if (!next || typeof next !== "object")
 			throw new Error(`${path.slice(0, i + 1).join(".")} is not an object`);
@@ -249,7 +262,7 @@ function setIn(doc: JsonObject, path: JsonPath, value: Json | undefined) {
 		if (!isObject(at))
 			throw new Error(`${path.slice(0, -1).join(".")} is not an object`);
 		if (value === undefined) delete at[last];
-		else at[last] = value;
+		else put(at, last, value);
 	}
 	if (value !== undefined) return;
 	// Drop objects the removal left empty, from the inside out.
@@ -322,6 +335,38 @@ export function withSetMoved(
 	return formatJson(doc);
 }
 
+/**
+ * The manifest text with the set at `index` renamed (an empty name removes
+ * the key: the set is called set1, set2, ... again), and every set's `back`
+ * that named it ("NAME" or "NAME:card") naming it by the new name.
+ */
+export function withSetRenamed(
+	text: string | undefined,
+	index: number,
+	name: string,
+): string {
+	const doc = docOf(text);
+	const sets = setsOf(doc);
+	const entry = sets[index];
+	if (!isObject(entry)) throw new Error(`there is no set ${index + 1}`);
+	const before = manifestSetName(entry, index);
+	if (name) put(entry, "name", name);
+	else delete entry.name;
+	const after = manifestSetName(entry, index);
+	// Another set still called the old name keeps the backs that name it.
+	const taken = sets.some(
+		(s, i) => i !== index && manifestSetName(s, i) === before,
+	);
+	if (after !== before && !taken)
+		for (const s of sets) {
+			if (!isObject(s) || typeof s.back !== "string") continue;
+			if (s.back === before) s.back = after;
+			else if (s.back.startsWith(`${before}:`))
+				s.back = after + s.back.slice(before.length);
+		}
+	return formatJson(doc);
+}
+
 /** The name the core gives a set of the manifest: its `name`, else set1, set2, ... */
 export function manifestSetName(
 	entry: Json | undefined,
@@ -368,6 +413,9 @@ export function readNumber(
 	| { error: string; value?: undefined } {
 	const t = raw.trim().replace(",", ".");
 	if (t === "") return { value: undefined };
+	// Decimal only: Number() also reads 0x10, 0b1 and Infinity.
+	if (!/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t))
+		return { error: "Enter a number." };
 	const v = Number(t);
 	if (!Number.isFinite(v)) return { error: "Enter a number." };
 	if (rule.integer && !Number.isInteger(v))

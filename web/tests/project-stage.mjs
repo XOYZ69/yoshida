@@ -17,6 +17,7 @@ import {
 	withSetAdded,
 	withSetMoved,
 	withSetRemoved,
+	withSetRenamed,
 	withValue,
 } from "../src/lib/projectstage/manifest.ts";
 import {
@@ -229,6 +230,59 @@ ok(
 		"error" in readNumber("101", { max: 100 }),
 );
 ok("text is not a number", "error" in readNumber("abc"));
+ok(
+	"only decimal numbers",
+	["0x5", "0b1", "0o7", "Infinity", "1e", "."].every(
+		(t) => "error" in readNumber(t),
+	) &&
+		readNumber("+2").value === 2 &&
+		readNumber(".5").value === 0.5 &&
+		readNumber("1e1").value === 10,
+);
+
+// Keys named like Object's own are plain keys.
+const named = '{ "sets": [{ "name": "a", "params": { "label": "L" } }] }';
+eq(
+	"a param called constructor or __proto__ is not set",
+	[
+		valueAt(JSON.parse(named), ["sets", 0, "params", "constructor"]),
+		valueAt(JSON.parse(named), ["sets", 0, "params", "__proto__"]),
+		valueAt(JSON.parse(named), ["sets", 0, "params", "toString"]),
+	],
+	[undefined, undefined, undefined],
+);
+const proto = JSON.parse(
+	withValue(named, ["sets", 0, "params", "__proto__"], "P"),
+);
+eq(
+	"a param called __proto__ is written as a key",
+	Object.keys(proto.sets[0].params),
+	["label", "__proto__"],
+);
+
+// A rename takes the backs that name the set along.
+const backs = `{ "sets": [
+	{ "name": "fronts", "design": "d.json", "back": "backs:b2" },
+	{ "name": "backs", "design": "d.json" },
+	{ "name": "more", "design": "d.json", "back": "backs" },
+	{ "name": "other", "design": "d.json", "back": "backsides" }
+] }`;
+const renamed = JSON.parse(withSetRenamed(backs, 1, "rear"));
+eq(
+	"renaming a set renames the backs that name it",
+	renamed.sets.map((x) => [x.name, x.back ?? ""]),
+	[
+		["fronts", "rear:b2"],
+		["rear", ""],
+		["more", "rear"],
+		["other", "backsides"],
+	],
+);
+eq(
+	"an empty name gives the set its default name, in the backs too",
+	JSON.parse(withSetRenamed(backs, 1, "")).sets[2].back,
+	"set2",
+);
 
 eq("an integer override", readParamValue("3", { name: "n", type: "integer" }), {
 	value: 3,
