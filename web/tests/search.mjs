@@ -99,6 +99,22 @@ ok(
 	"json: content after",
 	/after the end/.test(coreJsonError("{} {}")?.message ?? ""),
 );
+// Checked against `yoshida fmt --check` (src/core/json.zig) case by case.
+for (const [t, valid] of [
+	['{"a": 1.}', true],
+	['{"a": 01}', true],
+	['{"a": 1.e5}', true],
+	['{"a": 1E+2}', true],
+	['{"a": .5}', false],
+	['{"a": -}', false],
+	['{"a": 1e}', false],
+	['{"a": "\\udc00"}', false],
+	['{"a": tru}', false],
+])
+	ok(
+		`json: ${t} is ${valid ? "read" : "refused"} as the core does`,
+		(coreJsonError(t) === null) === valid,
+	);
 ok(
 	"cards file: needs a cards array",
 	/not an array/.test(fileProblem("c.cards.json", '{"cards": 3}') ?? ""),
