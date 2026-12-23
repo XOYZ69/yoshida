@@ -32,6 +32,8 @@ const LINGER_MS = 700;
 /** Wait after the last click, key or scroll before rendering. */
 const QUIET_MS = 120;
 const RETRY_MS = 150;
+/** Proxies done within this time come on the page together. */
+const SHOW_MS = 80;
 
 export type Thumb = {
 	/** The inputs it was rendered from; out of date when the card's differ. */
@@ -117,6 +119,9 @@ export class Thumbs {
 	#due = 0;
 	/** What is being rendered: slot, and whether it is the larger render. */
 	#running = new Map<string, Job>();
+	/** Rendered and not shown yet, by slot. */
+	#fresh = new Map<string, { thumb: Thumb; sharp: boolean }>();
+	#showing: ReturnType<typeof setTimeout> | undefined;
 	#lastInput = 0;
 	/** When the view last jumped to other cards altogether. */
 	#jumped = 0;
@@ -245,6 +250,11 @@ export class Thumbs {
 	reset() {
 		this.#gen++;
 		this.#running.clear();
+		clearTimeout(this.#showing);
+		this.#showing = undefined;
+		for (const { thumb } of this.#fresh.values())
+			URL.revokeObjectURL(thumb.url);
+		this.#fresh.clear();
 		this.#stop();
 		for (const m of [this.cache, this.sharp])
 			for (const t of m.values()) URL.revokeObjectURL(t.url);
@@ -292,10 +302,14 @@ export class Thumbs {
 		}
 	}
 
+	#busy(slot: string) {
+		return this.#running.has(slot) || this.#fresh.has(slot);
+	}
+
 	/** Proxies first; then the larger renders of the cards on screen. */
 	#next(): Job | null {
 		for (const w of this.#wanted) {
-			if (this.#running.has(slotOf(w.set, w.index))) continue;
+			if (this.#busy(slotOf(w.set, w.index))) continue;
 			const key = this.keyOf(w);
 			// A set whose canvas is not known yet is rendered small once to learn it.
 			if (this.cache.get(slotOf(w.set, w.index))?.key !== key) {
@@ -313,7 +327,7 @@ export class Thumbs {
 			if (!scale || !this.cache.get(slotOf(w.set, w.index))?.url) continue;
 			const key = this.keyOf(w, scale);
 			if (
-				!this.#running.has(slotOf(w.set, w.index)) &&
+				!this.#busy(slotOf(w.set, w.index)) &&
 				this.sharp.get(slotOf(w.set, w.index))?.key !== key
 			)
 				return { w, key, scale, sharp: true };
@@ -366,11 +380,13 @@ export class Thumbs {
 		}
 		// Dropped when another project came meanwhile; what is in view now goes on.
 		if (thumb && gen === this.#gen) {
-			this.#put(slot, thumb, job.sharp);
-			this.#tally();
+			this.#fresh.set(slot, { thumb, sharp: job.sharp });
+			this.#showing ??= setTimeout(() => this.#show(), SHOW_MS);
 		}
 		if (this.#host.engine.parallel) this.#step();
 		else if (this.#next()) this.poke(16);
+		// The last ones need not wait.
+		if (!this.#running.size && !this.#next()) this.#show();
 	}
 
 	/** Renders one thumbnail; null when another project came meanwhile. */
@@ -426,26 +442,36 @@ export class Thumbs {
 		}
 	}
 
-	#put(slot: string, thumb: Thumb, sharp: boolean) {
-		const cap = sharp ? SHARP_CAP : this.#host.cap();
-		const m = new Map(sharp ? this.sharp : this.cache);
-		const old = m.get(slot);
-		if (old) {
-			URL.revokeObjectURL(old.url);
-			m.delete(slot);
-		}
-		m.set(slot, thumb);
-		if (m.size > cap) {
-			const keep = new Set(this.#wanted.map((w) => slotOf(w.set, w.index)));
-			for (const [k, t] of m) {
-				if (m.size <= cap) break;
-				if (keep.has(k)) continue;
-				URL.revokeObjectURL(t.url);
-				m.delete(k);
+	/** Shows what was rendered since the last time: one update of the page for several cards. */
+	#show() {
+		clearTimeout(this.#showing);
+		this.#showing = undefined;
+		if (!this.#fresh.size) return;
+		for (const sharp of [false, true]) {
+			const fresh = [...this.#fresh].filter(([, f]) => f.sharp === sharp);
+			if (!fresh.length) continue;
+			const m = new Map(sharp ? this.sharp : this.cache);
+			for (const [slot, { thumb }] of fresh) {
+				const old = m.get(slot);
+				if (old) URL.revokeObjectURL(old.url);
+				m.delete(slot);
+				m.set(slot, thumb);
 			}
+			const cap = sharp ? SHARP_CAP : this.#host.cap();
+			if (m.size > cap) {
+				const keep = new Set(this.#wanted.map((w) => slotOf(w.set, w.index)));
+				for (const [k, t] of m) {
+					if (m.size <= cap) break;
+					if (keep.has(k)) continue;
+					URL.revokeObjectURL(t.url);
+					m.delete(k);
+				}
+			}
+			if (sharp) this.sharp = m;
+			else this.cache = m;
 		}
-		if (sharp) this.sharp = m;
-		else this.cache = m;
+		this.#fresh.clear();
+		this.#tally();
 	}
 
 	/** Moves the thumbnails in view to the end, so they are the last to go. */

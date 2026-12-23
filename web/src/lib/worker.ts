@@ -35,6 +35,8 @@ type Exports = {
 };
 
 let wasm: Exports | null = null;
+/** Settles when the engine has started. */
+let started: Promise<unknown> = Promise.resolve();
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 /** URLs that failed to download, so they are not retried on every render. */
@@ -302,6 +304,7 @@ async function render(
 	op: "render" | "svg" = "render",
 	extra: Background = {},
 ) {
+	trimmed = false;
 	if (extra.hint?.length) await fetchFiles(extra.hint);
 	let r = request({ op, ...args });
 	// A picture can name another (an SVG file), so more than once.
@@ -629,9 +632,12 @@ self.onmessage = async (e: MessageEvent) => {
 		onFill = null;
 		return;
 	}
-	trimmed = false;
 	try {
-		const { result, transfer } = await handle(msg);
+		// Messages that came while the engine starts wait for it, in order.
+		const answer =
+			msg.op === "init" ? handle(msg) : started.then(() => handle(msg));
+		if (msg.op === "init") started = answer.catch(() => {});
+		const { result, transfer } = await answer;
 		(self as unknown as Worker).postMessage(
 			{
 				id: msg.id,
