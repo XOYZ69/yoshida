@@ -481,5 +481,21 @@ ok("compile: bad regex", "error" in compile(q({ text: "(", regex: true })));
 		JSON.stringify([0, [2, 5], 0]),
 	);
 }
+{
+	// One file with more matches than the limit is reported capped.
+	const files = new Map([["a.md", enc("aaaaaa")]]);
+	const r = searchFiles(files, q({ text: "a" }), 3);
+	ok(
+		"one file over the limit is capped",
+		r.capped && r.total === 3,
+		JSON.stringify([r.capped, r.total]),
+	);
+	const exact = searchFiles(
+		new Map([["a.md", enc("aaa")]]),
+		q({ text: "a" }),
+		3,
+	);
+	ok("exactly the limit is not capped", !exact.capped && exact.total === 3);
+}
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 process.exit(failed ? 1 : 0);

@@ -290,8 +290,9 @@ export function searchFiles(
 			if (wanted) res.skipped.push({ path, why: d.error });
 			continue;
 		}
-		const ms = matchesIn(d.text, c.re, q, limit);
-		byKind[kind] += ms.length;
+		// One more than the limit, so a file over it alone is seen as capped.
+		const ms = matchesIn(d.text, c.re, q, limit + 1);
+		byKind[kind] += Math.min(ms.length, limit);
 		if (!wanted || !ms.length) continue;
 		const left = limit - res.total;
 		if (left <= 0) {
