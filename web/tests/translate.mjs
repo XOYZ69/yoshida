@@ -1,0 +1,153 @@
+// The Translate stage's pure parts (src/lib/translate/): language codes,
+// writing strings files (unknown content kept, list items written by key,
+// refusing files the core cannot read or a rewrite would change), removing
+// unused strings, the CSV/TSV table for translators, copy and paste for a
+// translation tool, and the rows with their status, problems and filters.
+//
+//   node --experimental-strip-types tests/translate.mjs
+import { filterRows, makeRows, nextMissing, progress, statusCounts } from "../src/lib/translate/rows.ts";
+import {
+	codeProblem,
+	copyLines,
+	entryPointer,
+	holes,
+	planPaste,
+	planTable,
+	readStrings,
+	statusOf,
+	validCode,
+	withoutPointer,
+	withStrings,
+	writeTable,
+} from "../src/lib/translate/strings.ts";
+import { splitDelimited } from "../src/lib/data/importer.ts";
+
+let failed = 0;
+const ok = (name, cond, extra = "") => {
+	if (!cond) failed++;
+	console.log(`${cond ? "PASS" : "FAIL"} ${name} ${extra}`);
+};
+const bytes = (s) => new TextEncoder().encode(typeof s === "string" ? s : JSON.stringify(s));
+const entry = (o) => ({
+	kind: "card",
+	file: "cards/c.cards.json",
+	card: "a",
+	key: "title",
+	source: "Apfel",
+	text: null,
+	needed: true,
+	at: { file: "cards/c.cards.json", path: "/cards/0/title" },
+	set: "s",
+	index: 0,
+	...o,
+});
+
+// ------------------------------------------------------------ codes
+
+for (const c of ["en", "de", "fil", "pt-BR", "zh-Hant", "sr-Latn-RS"]) ok(`valid code ${c}`, validCode(c));
+for (const c of ["", "e", "EN", "engl", "en-", "en_US", "pt-BRAZILIAN", "de-ö"]) ok(`not a code '${c}'`, !validCode(c));
+ok("a taken code", /already/.test(codeProblem("de", ["de", "en"])));
+ok("a free code", codeProblem("fr", ["de", "en"]) === "");
+
+// ------------------------------------------------------------ writing
+
+let t = withStrings("en", undefined, [{ entry: entry(), text: "Apple" }]);
+let d = JSON.parse(t);
+ok("a new file starts with format and lang", d.format === 1 && d.lang === "en" && d.cards["cards/c.cards.json"].a.title === "Apple", t);
+t = withStrings("en", bytes(t), [{ entry: entry({ kind: "design", file: "d.design.json", card: null, key: "l.text", source: "STÄRKE" }), text: "STRENGTH" }]);
+d = JSON.parse(t);
+ok("a design string", d.designs["d.design.json"]["l.text"] === "STRENGTH");
+const kept = { format: 1, lang: "en", note: "n", cards: { "cards/c.cards.json": { a: { title: "Apple" }, gone: { title: "x" } } } };
+t = withStrings("en", bytes(kept), [{ entry: entry({ text: "Apple" }), text: null }]);
+d = JSON.parse(t);
+ok("removing the last string of a card drops the card, keeps the rest", !d.cards["cards/c.cards.json"].a && d.cards["cards/c.cards.json"].gone && d.note === "n", t);
+t = withStrings("en", bytes({ format: 1, lang: "en", cards: { "cards/c.cards.json": { a: { "steps.Rühren.name": "Stir" } } } }), [
+	{ entry: entry({ key: "steps.0.name", source: "Rühren", text: "Stir" }), text: "Mix" },
+]);
+d = JSON.parse(t);
+ok("a list item written by its key is changed there", d.cards["cards/c.cards.json"].a["steps.Rühren.name"] === "Mix" && !("steps.0.name" in d.cards["cards/c.cards.json"].a), t);
+t = withStrings("en", bytes({ format: 1, lang: "en" }), [{ entry: entry({ card: "__proto__" }), text: "P" }]);
+ok("__proto__ is a card id like any", JSON.parse(t).cards["cards/c.cards.json"].__proto__?.title === "P", t);
+
+const refuse = (name, src) => {
+	let threw = "";
+	try {
+		withStrings("en", bytes(src), [{ entry: entry(), text: "x" }]);
+	} catch (e) {
+		threw = e.message;
+	}
+	ok(`refused: ${name}`, threw !== "", threw);
+	ok(`readStrings says so: ${name}`, readStrings("en", bytes(src)).error !== "");
+};
+refuse("a key given twice", '{"format":1,"lang":"en","cards":{},"cards":{}}');
+refuse("another lang", { format: 1, lang: "fr" });
+refuse("an unknown field", { format: 1, lang: "en", extra: 1 });
+refuse("not JSON", "{");
+refuse("a number out of range", '{"format":1e999,"lang":"en"}');
+refuse("not UTF-8", new Uint8Array([0x7b, 0xff, 0x7d]));
+
+t = withoutPointer("en", bytes(kept), "/cards/cards~1c.cards.json/gone/title");
+d = JSON.parse(t);
+ok("an unused string is removed by its pointer", !d.cards["cards/c.cards.json"].gone && d.cards["cards/c.cards.json"].a.title === "Apple", t);
+ok("pointers are escaped", entryPointer(entry()) === "/cards/cards~1c.cards.json/a/title");
+
+// ------------------------------------------------------------ table
+
+const entries = [
+	entry({ text: "Apple" }),
+	entry({ card: "b", source: "Birne, rund", index: 1 }),
+	entry({ kind: "design", file: "d.design.json", card: null, key: "l.text", source: 'Sag "hi"\nzwei', set: "s" }),
+];
+const csv = writeTable(entries, "en", ",");
+ok("CSV starts with a byte order mark and the header", csv.startsWith("\uFEFFfile,card,key,set,source,en\r\n"));
+ok("CSV quotes commas, quotes and line breaks", csv.includes('"Birne, rund"') && csv.includes('"Sag ""hi""\nzwei"'));
+const back = splitDelimited(csv, ",");
+let plan = planTable(back.rows, entries, "en", { lines: back.lines });
+ok("an unchanged table writes nothing", plan.changes.length === 0 && plan.unchanged === 1 && plan.empty === 2, JSON.stringify(plan));
+const tsv = writeTable(entries, "en", "\t").replace("Apple", "Green apple").replace("\t\r\n", "\tPear\r\n");
+const tr = splitDelimited(tsv, "\t");
+plan = planTable(tr.rows, entries, "en", { lines: tr.lines });
+ok("changed and new strings", plan.changes.length === 2 && plan.changes[0].text === "Green apple" && plan.changes[1].text === "Pear", JSON.stringify(plan.changes.map((c) => c.text)));
+plan = planTable([["file", "card", "key", "en"], ["cards/c.cards.json", "a", "title", ""], ["x", "y", "z", "q"]], entries, "en", { clear: true });
+ok("an empty cell with clear removes", plan.changes.length === 1 && plan.changes[0].text === null && plan.unknown.length === 1);
+plan = planTable([["card", "en"]], entries, "en");
+ok("a table without file and key is refused", plan.error !== "");
+plan = planTable([["file", "card", "key", "source", "en"], ["cards/c.cards.json", "b", "title", "old", "Pear"], ["cards/c.cards.json", "b", "title", "Birne, rund", "Pear 2"]], entries, "en");
+ok("the last of repeated rows counts", plan.changes.length === 1 && plan.changes[0].text === "Pear 2" && plan.repeated.length === 1);
+
+// ------------------------------------------------------------ copy and paste
+
+const lines = copyLines(entries);
+ok("numbered lines, line breaks as \\n", lines === '1\tApfel\n2\tBirne, rund\n3\tSag "hi"\\nzwei', JSON.stringify(lines));
+const pasted = planPaste('1. Apple\n[2] Pear\n3: Say "hi"\\ntwo\nno number\n9\tX\n2) Pear!', entries);
+ok("the numbers find their texts", pasted.changes.length === 3 && pasted.changes[1].text === "Pear!" && pasted.changes[2].text === 'Say "hi"\ntwo', JSON.stringify(pasted.changes));
+ok("unknown numbers and lines without one", pasted.unknown.join() === "9" && pasted.skipped === 1);
+ok("holes", holes("{a} x { b }").join() === "{a},{b}");
+const ph = planPaste("1\t{name}!", [entry({ kind: "design", source: "{title}!" })]);
+ok("changed {…} are flagged", ph.holesChanged.join() === "1");
+
+// ------------------------------------------------------------ rows
+
+ok("status", statusOf({ text: null, source: "a", needed: true }) === "missing" && statusOf({ text: null, source: "1", needed: false }) === "free" && statusOf({ text: "a", source: "a", needed: true }) === "same");
+const rows = makeRows(
+	[entry({ text: "An apple far too long" }), entry({ card: "b", index: 1 }), entry({ card: "n", key: "num", source: "12", needed: false })],
+	{
+		params: new Map([["s", [{ name: "title", type: "text", required: false, max_length: 12 }]]]),
+		diagnostics: [{ code: 2003, severity: "error", file: "lang/en.strings.json", path: "/cards/cards~1c.cards.json/b/title", message: "bad", line: 1, col: 1, span: [0, 0], hint: null, card: null }],
+		fit: (set, card) => (card === "a" ? [{ message: "does not fit" }] : undefined),
+	},
+	new Map([["card\u0000cards/c.cards.json\u0000b\u0000title", "Pear"]]),
+);
+ok("max_length and fit are problems", rows[0].problems.length === 2 && rows[0].max === 12, JSON.stringify(rows[0].problems));
+ok("an edit not yet read back counts", rows[1].entry.text === "Pear" && rows[1].status === "done");
+ok("problems of the strings file at the string", rows[1].problems.includes("bad"));
+const f = { set: "", status: "all", query: "", designs: true, free: false };
+ok("texts without letters are left out", filterRows(rows, f).length === 2 && filterRows(rows, { ...f, free: true }).length === 3);
+ok("counts", statusCounts(rows, f).problems === 2 && statusCounts(rows, f).all === 2);
+ok("query", filterRows(rows, { ...f, query: "pear" }).length === 1);
+ok("progress leaves out free texts", JSON.stringify(progress(rows)) === '{"done":2,"total":2}');
+const r2 = makeRows([entry({ card: "x" }), entry({ card: "y", text: "Y" }), entry({ card: "z" })], { params: new Map(), diagnostics: [], fit: () => undefined });
+ok("next missing wraps", nextMissing(r2, 2) === 0 && nextMissing(r2, 0) === 2 && nextMissing(r2, 0, -1) === 2);
+
+console.log(failed ? `\n${failed} check(s) failed` : "\nall passed");
+process.exit(failed ? 1 : 0);
