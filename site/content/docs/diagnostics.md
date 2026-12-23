@@ -11,7 +11,7 @@ Every problem yoshida finds is a **diagnostic** with a severity, a stable numeri
 | `warning` | Rendering works but something is probably wrong (a text was cut, a font is missing) |
 | `hint` | Information only |
 
-Codes are stable and never reused. The first digit groups them: 1xxx file and format, 2xxx card data, 3xxx expressions and layout, 4xxx assets, 5xxx limits.
+Codes are stable and never reused. The first digit groups them: 1xxx file and format, 2xxx card data, 3xxx expressions and layout, 4xxx assets, 5xxx limits, 6xxx card review.
 
 ## Reading a message
 
@@ -176,6 +176,16 @@ The [Problems panel](@/docs/builder-problems.md) collects them, groups identical
 | Code | Severity | Meaning |
 | --- | --- | --- |
 | 5001 | error | A limit was exceeded: canvas size, layers after repeat (the message names the layers that use most of it), repeat iterations, group nesting, cards per set, image size. Most can be [raised](@/docs/limits-and-versioning.md#raising-a-limit). See [Limits and Versioning](@/docs/limits-and-versioning.md) |
+
+### 6xxx: card review
+
+Only from `yoshida check`, in a project with a [`qa.json`](@/docs/qa-review.md#on-the-command-line).
+
+| Code | Severity | Meaning |
+| --- | --- | --- |
+| 6001 | error | A card is marked as needing changes in `qa.json`, or has an open comment |
+| 6002 | warning | The card or its design changed since it was approved; more than 5 such cards are one message with the count per set |
+| 6003 | warning | The card is not reviewed; more than 5 such cards are one message with the count per set |
 
 ## Common fixes
 

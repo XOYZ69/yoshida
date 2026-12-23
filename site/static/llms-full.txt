@@ -51,7 +51,10 @@ Usage:
   yoshida version
 
 check   loads every design and card file and evaluates every card
-        (without drawing), then reports problems.
+        (without drawing), then reports problems. With a qa.json it also
+        reports the review: cards that need changes are errors, cards
+        changed since their approval or not reviewed are warnings.
+        render ignores the review.
 render  writes <out>/<set>/<card id>.png (default out: <project>/out).
         Images given as https:// URLs are downloaded (once per run);
         --offline turns that off. --pdf writes <out>/<set>.pdf instead,
@@ -789,6 +792,9 @@ Reported as `file:line:column: severity[code]: message`; `yoshida check --format
 - 4004 error: Font name not declared in `fonts`
 - 4005 warning: Font file missing or not a TrueType/OpenType font; the default font is used
 - 5001 error: A limit was exceeded: canvas size, layers after repeat (the message names the layers that use most of it), repeat iterations, group nesting, cards per set, image size. Most can be raised. See Limits and Versioning
+- 6001 error: A card is marked as needing changes in `qa.json`, or has an open comment
+- 6002 warning: The card or its design changed since it was approved; more than 5 such cards are one message with the count per set
+- 6003 warning: The card is not reviewed; more than 5 such cards are one message with the count per set
 
 ## A complete small project
 

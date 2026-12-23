@@ -30,7 +30,10 @@ const usage =
     \\  yoshida version
     \\
     \\check   loads every design and card file and evaluates every card
-    \\        (without drawing), then reports problems.
+    \\        (without drawing), then reports problems. With a qa.json it also
+    \\        reports the review: cards that need changes are errors, cards
+    \\        changed since their approval or not reviewed are warnings.
+    \\        render ignores the review.
     \\render  writes <out>/<set>/<card id>.png (default out: <project>/out).
     \\        Images given as https:// URLs are downloaded (once per run);
     \\        --offline turns that off. --pdf writes <out>/<set>.pdf instead,
@@ -273,6 +276,9 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
     // check also lists the texts that have none. Without it, check reads
     // the strings file of every language for its own problems.
     var translations: []const y.lang.Translation = &.{};
+    // The review (qa.json) is about the cards in the source language and
+    // their strings.
+    const source_proj = proj;
     if (args.lang) |code| {
         proj = try y.lang.apply(arena, &diags, vfs, &proj, code, .{ .hints = !is_render });
     } else if (!is_render) translations = try y.lang.checkAll(arena, &diags, vfs, &proj);
@@ -294,6 +300,9 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
         var source: cards.Source = .{ .gpa = gpa, .tasks = &.{}, .options = .{ .render = .{ .date = date, .now = now, .utc_offset = utc_offset } }, .files = .{ .disk = &disk }, .image_bytes = cards.imageMemory(memory, jobs) };
         checked_cards = try checkCards(io, arena, &source, .{ .jobs = jobs, .bytes = memory / 2 }, &proj, translations, args.set, args.card, &diags, err);
     }
+    // Only `check` looks at the review: open points never keep a card from
+    // being rendered.
+    if (!is_render) try y.qa.check(arena, vfs, &source_proj, &diags, .{ .set = args.set, .card = args.card, .lang = args.lang });
     // An exit status that ends the render early; the manifest is still written.
     const early: ?u8 = render: {
         if (!is_render or diags.errorCount() > 0) break :render null;

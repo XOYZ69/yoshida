@@ -53,6 +53,7 @@ Run in `web/`. These need no browser, only the built WASM modules (`npm run wasm
 | `tests/place.mjs` | the place in the address bar |
 | `tests/polygon-points.mjs` | polygon points made by runs |
 | `tests/qa.mjs` | the card review helpers |
+| `tests/qa-core.mjs` | the review status of the cards in `src/core/testdata/qa.json`, which `src/core/qa.zig` is tested with too; `--write` updates the file |
 | `tests/telemetry.mjs` | the rules of the usage statistics: levels, the notice, request bodies |
 | `tests/translate.mjs` | the Translate stage: the string table, writing strings files, the translators' table |
 | `tests/typed-consts.mjs` | typed constants in the builder |

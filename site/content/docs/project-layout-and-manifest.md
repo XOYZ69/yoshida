@@ -165,7 +165,7 @@ Reserved for caches. Do not commit it. A backup downloaded from the editor keeps
 
 ## Card review: `qa.json`
 
-The editor can record a review per card: unreviewed (the default), approved or needs changes, plus any number of comments, each optionally pinned to a spot on the card. The state is kept in `qa.json` at the project root, so commit it with the rest. The command line does not read it; `yoshida check` ignores the file and `yoshida fmt` formats it like any JSON file. The schema is `schema/qa.schema.json`. Format 1 files (one note per card) are read and rewritten as format 2 the next time the editor saves.
+The editor can record a review per card: unreviewed (the default), approved or needs changes, plus any number of comments, each optionally pinned to a spot on the card. The state is kept in `qa.json` at the project root, so commit it with the rest. `yoshida check` [reports it](@/docs/qa-review.md#on-the-command-line), `yoshida render` ignores it and `yoshida fmt` formats it like any JSON file. The schema is `schema/qa.schema.json`. Format 1 files (one note per card) are read and rewritten as format 2 the next time the editor saves.
 
 ```json
 {

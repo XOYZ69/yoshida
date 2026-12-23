@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://yoshida.local/schema/v1/qa.schema.json",
   "title": "yoshida card review (format 1)",
-  "description": "Written by the editor. The command line does not read it. An approval stays valid while the card and the design inputs hash to the same value. Format 1 files (one note per card) are read and rewritten as format 2.",
+  "description": "Written by the editor. yoshida check reports it; yoshida render ignores it. An approval stays valid while the card and the design inputs hash to the same value. Format 1 files (one note per card) are read and rewritten as format 2.",
   "type": "object",
   "required": ["format"],
   "additionalProperties": false,

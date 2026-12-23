@@ -6,14 +6,11 @@ import { setLabel } from "../settings/state.svelte";
 import { MANIFEST, textOf } from "../project";
 import { readManifest } from "../projectstage/manifest";
 import {
-	cardHash,
-	contentHash,
-	designFingerprint,
 	openComments,
-	langPrint,
 	parseQa,
 	QA_FILE,
-	qaKey,
+	qaLangSets,
+	qaSets,
 	type QaComment,
 	type QaDoc,
 	type QaMark,
@@ -24,7 +21,7 @@ import {
 	withMark,
 	withoutComment,
 } from "../qa";
-import { languagesOf, stringsPath, validCode } from "../translate/strings";
+import { languagesOf, validCode } from "../translate/strings";
 import type { Project } from "./project.svelte";
 import { Reviewer } from "./reviewer.svelte";
 
@@ -70,19 +67,7 @@ export class Review {
 		this.pinTarget = null;
 	}
 
-	sets = $derived.by(() =>
-		this.#p.sets.map((s) => {
-			const inputs = designFingerprint(this.#p.files, s.design);
-			return {
-				key: s.cards_file ?? s.name,
-				cards: s.cards.map((c) => ({
-					id: c.id,
-					hash: cardHash(c, inputs),
-					content: contentHash(c, inputs),
-				})),
-			};
-		}),
-	);
+	sets = $derived.by(() => qaSets(this.#p.files, this.#p.sets));
 	/** The project's languages from yoshida.json (valid codes only); null without. */
 	languages = $derived.by(() => {
 		const m = this.#p.files.get(MANIFEST);
@@ -91,48 +76,15 @@ export class Review {
 		return { source: l.source, targets: l.targets.filter((t) => validCode(t) && t !== l.source) };
 	});
 	/**
-	 * The reviews of the cards in each target language: key `<set key>#<lang>`
-	 * (`qaKey`), and a hash that adds the language and the card's strings and
-	 * the design strings of that language in the files the set's design
-	 * uses (`langPrint`), so that a changed translation
-	 * makes its approval stale. They are listed apart from `sets`, which the
-	 * stages read by set index, and only given to the reconciliation, which
-	 * then keeps them where they are (their hashes never match a card in
-	 * the source language, so no review moves between languages).
+	 * The cards in each target language (`qaLangSets`). They are listed
+	 * apart from `sets`, which the stages read by set index, and only given
+	 * to the reconciliation, which then keeps them where they are (their
+	 * hashes never match a card in the source language, so no review moves
+	 * between languages).
 	 */
-	langSets = $derived.by(() => {
-		const l = this.languages;
-		if (!l) return [];
-		const out: { key: string; lang: string; set: string; cards: { id: string; hash: string; content: string }[] }[] = [];
-		for (const code of l.targets) {
-			const bytes = this.#p.files.get(stringsPath(code));
-			let strings: unknown = null;
-			try {
-				strings = bytes ? JSON.parse(textOf(bytes)) : null;
-			} catch {
-				// An unreadable file translates nothing: the core draws the source.
-			}
-			for (const s of this.#p.sets) {
-				const inputs = designFingerprint(this.#p.files, s.design);
-				const file = s.cards_file ?? s.design;
-				out.push({
-					key: qaKey(s.cards_file ?? s.name, code, l.source),
-					lang: code,
-					set: s.name,
-					cards: s.cards.map((c) => {
-						const print = langPrint(inputs, strings, file, c.id);
-						const lang = { print, usesId: inputs.usesId, files: inputs.files };
-						return {
-							id: c.id,
-							hash: cardHash(c, lang, code),
-							content: cardHash({ id: "", values: c.values }, { ...lang, usesId: false }, code),
-						};
-					}),
-				});
-			}
-		}
-		return out;
-	});
+	langSets = $derived.by(() =>
+		qaLangSets(this.#p.files, this.#p.sets, this.languages),
+	);
 	doc = $derived.by(() =>
 		reconcileQa(
 			parseQa(

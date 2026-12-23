@@ -34,6 +34,8 @@ set tour: designs/tour.design.json, 2 card(s)
 0 error(s), 0 warning(s), 0 hint(s), 2 card(s) checked
 ```
 
+When the project has a [`qa.json`](@/docs/qa-review.md#on-the-command-line), `check` also reports the card review: a card that needs changes is an error, a card changed since its approval or never reviewed a warning. `render` ignores the review, so a project with open points can always be built.
+
 With several projects, `check` goes through them in the order given, and the text output has a `== <project> ==` line before each one. With `--format json` it writes one JSON object per project, one per line, each with a `"project"` field first. Every project is checked even when an earlier one has errors, and the exit status is the highest of them (1 if any project has errors, 2 for a usage error). A folder that cannot be opened counts as an error for that project and the others are still checked.
 
 ```sh

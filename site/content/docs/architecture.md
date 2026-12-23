@@ -50,6 +50,7 @@ src/core/        the I/O-free core (module "yoshida")
   symbol.zig       what every barcode encoder returns; barcode.zig picks one
   qr.zig, linear.zig, datamatrix.zig, aztec.zig, pdf417.zig (pdf417_table.zig)   the barcode encoders
   svgread.zig      prepares an SVG file (text, patterns) for the SVG image reader
+  qa.zig           card review for yoshida check: the hashes and statuses of web/src/lib/qa.ts
   fmt.zig          canonical JSON formatter (yoshida fmt)
   c.zig            bindings and the libc shims the C code needs
   assets/          bundled fonts: Lato (default) and a Noto Sans Symbols 2 subset (symbol fallback), both OFL

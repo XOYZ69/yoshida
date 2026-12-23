@@ -79,7 +79,6 @@ These are candidates for a later 1.x or 2 format. See [Limits and Versioning](@/
 - **Review:** pins are placed in Design only, there is no sheet view and the grid does not mark what changed in the thumbnails; the before/after needs an approval made in this browser.
 - **Search** does not look into SVG files.
 - **Snapshots** are not part of a backup file, and opening a backup makes a new project instead of restoring into the open one.
-- The command line does not read `qa.json`, so it cannot report review status.
 
 See [Builder: Canvas](@/docs/builder-canvas.md).
 

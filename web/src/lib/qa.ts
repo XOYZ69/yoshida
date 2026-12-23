@@ -2,6 +2,9 @@
 // so it is committed with the project and travels with a linked folder.
 // Pure functions only; the editor reads and writes the file through the
 // project's normal file path (docs: site/content/docs/qa-review.md).
+// `yoshida check` works out the same statuses in src/core/qa.zig: change the
+// hashes, `parseQa`, `reconcileQa` or `statusOf` in both, and the shared
+// cases with `node --experimental-strip-types tests/qa-core.mjs --write`.
 //
 // An approval stores a hash of what the card's render depends on: the card's
 // values (and its id when the design reads `card.id`) plus the design inputs
@@ -286,6 +289,83 @@ export function contentHash(card: { values: Record<string, unknown> }, inputs: D
 	return memoHash(`content\0${inputs.print}`, card.values, () =>
 		hashText(`${inputs.print}\0${stableJson([card.values])}`),
 	);
+}
+
+/** What the review reads of a set of the core's project summary. */
+export type QaSource = {
+	name: string;
+	design: string;
+	cards_file: string | null;
+	cards: { id: string; values: Record<string, unknown> }[];
+};
+
+/** Every set with the hashes of its cards in the source language. */
+export function qaSets(
+	files: ReadonlyMap<string, Uint8Array>,
+	sets: readonly QaSource[],
+) {
+	return sets.map((s) => {
+		const inputs = designFingerprint(files, s.design);
+		return {
+			key: s.cards_file ?? s.name,
+			cards: s.cards.map((c) => ({
+				id: c.id,
+				hash: cardHash(c, inputs),
+				content: contentHash(c, inputs),
+			})),
+		};
+	});
+}
+
+/**
+ * Every set in each target language: key `<set key>#<lang>` (`qaKey`), and
+ * hashes that add the language, the card's strings and the design strings
+ * of the files the set's design uses (`langPrint`), so that a changed
+ * translation makes its approval stale.
+ */
+export function qaLangSets(
+	files: ReadonlyMap<string, Uint8Array>,
+	sets: readonly QaSource[],
+	languages: { source: string; targets: string[] } | null,
+) {
+	const out: {
+		key: string;
+		lang: string;
+		set: string;
+		cards: { id: string; hash: string; content: string }[];
+	}[] = [];
+	for (const code of languages?.targets ?? []) {
+		const bytes = files.get(`lang/${code}.strings.json`);
+		let strings: unknown = null;
+		try {
+			strings = bytes ? JSON.parse(new TextDecoder().decode(bytes)) : null;
+		} catch {
+			// An unreadable file translates nothing: the core draws the source.
+		}
+		for (const s of sets) {
+			const inputs = designFingerprint(files, s.design);
+			const file = s.cards_file ?? s.design;
+			out.push({
+				key: qaKey(s.cards_file ?? s.name, code, languages?.source),
+				lang: code,
+				set: s.name,
+				cards: s.cards.map((c) => {
+					const print = langPrint(inputs, strings, file, c.id);
+					const lang = { print, usesId: inputs.usesId, files: inputs.files };
+					return {
+						id: c.id,
+						hash: cardHash(c, lang, code),
+						content: cardHash(
+							{ id: "", values: c.values },
+							{ ...lang, usesId: false },
+							code,
+						),
+					};
+				}),
+			});
+		}
+	}
+	return out;
 }
 
 /** One set as the reconciliation sees it: its key in qa.json and its cards with their current hashes. */

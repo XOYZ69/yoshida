@@ -114,6 +114,20 @@ The file is brought up to date the next time you record a review. Until then the
 
 In a project with [languages](@/docs/translation.md), a card can be reviewed in each target language on its own, in the Translate stage (the **review** line under the picked text: **Approve**, **Needs changes**, **clear**). Such a review is kept in `qa.json` under the set's key followed by `#` and the language, `cards/drinks.cards.json#en`, so approving a card in English approves nothing in German, and the reviews of the source language stay where they always were. Its hash adds the language, the card's strings and the design strings of that language for the files the set's design uses (the design and its components), so changing a translation the card shows makes the approval **Changed since approval**, and a string of another design leaves it as it is. The Review stage shows the source language only.
 
+## On the command line
+
+`yoshida check` reads `qa.json` and reports the review with the other [problems](@/docs/diagnostics.md#6xxx-card-review). It agrees with the editor on what counts as changed.
+
+- A card that **needs changes** (marked so, or with an open comment) is an error, 6001, with the first comments. `check` then exits with status 1.
+- A card **changed since its approval** (6002) or **unreviewed** (6003) is a warning. More than 5 of a kind are one message with the number per set.
+
+```txt
+qa.json:10:22: error[6001]: card tower: needs changes: "title too long"
+qa.json: warning[6003]: 38 cards are not reviewed: 38 in set numbers
+```
+
+A project without a `qa.json` has no review and gets none of these. A target language counts once one of its cards has a review; `--lang`, `--set` and `--card` limit the report. A `qa.json` that cannot be read (a merge conflict, say) is an error. `yoshida render` never looks at the review: you can build with open points.
+
 ## Working in a team
 
 - Commit `qa.json` with the cards. A reviewer's approvals then show up in the diff of the pull request.
