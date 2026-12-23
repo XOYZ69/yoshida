@@ -25,7 +25,7 @@ import {
 	setDiagnostics,
 } from "@codemirror/lint";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
-import { EditorState, type Extension } from "@codemirror/state";
+import { EditorState, type Extension, Transaction } from "@codemirror/state";
 import {
 	drawSelection,
 	EditorView,
@@ -42,6 +42,7 @@ import { searchPanel } from "./searchPanel";
 let {
 	text,
 	path,
+	session = 0,
 	diagnostics = [],
 	jump = null,
 	readonly = false,
@@ -49,6 +50,8 @@ let {
 }: {
 	text: string;
 	path: string;
+	/** Changes when another project is shown: its files get a fresh editor. */
+	session?: number | string;
 	diagnostics?: Diagnostic[];
 	jump?: { line: number; col: number; nonce: number } | null;
 	readonly?: boolean;
@@ -239,20 +242,23 @@ onMount(() => {
 /** A change from outside is being shown (not typed). */
 let outside = false;
 
-// A different file: fresh state (own undo history and language).
-let shownPath = "";
+// A different file, or the same path in another project: fresh state (own
+// undo history and language), so Ctrl+Z never brings back another file's text.
+let shown = "";
 $effect(() => {
-	const p = path;
-	if (!view || p === shownPath) return;
-	if (shownPath) {
+	const key = `${session}\u0000${path}`;
+	if (!view || key === shown) return;
+	if (shown) {
 		known = text;
 		view.setState(makeState(text));
 	}
-	shownPath = p;
+	shown = key;
 });
 
 // The same file changed from outside (builder, card form, undo): replace
-// the text but keep the editor.
+// the text but keep the editor. Only the part that differs is replaced, and
+// not as a step of the editor's own undo history: that is the app's (Ctrl+Z
+// outside the editor), and undoing it here would write it back as an edit.
 $effect(() => {
 	const t = text;
 	if (!view || t === known) return;
@@ -261,11 +267,28 @@ $effect(() => {
 	// file (or nothing, for a file that is gone) into this one.
 	outside = true;
 	try {
-		view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: t } });
+		view.dispatch({
+			changes: difference(view.state.doc.toString(), t),
+			annotations: Transaction.addToHistory.of(false),
+		});
 	} finally {
 		outside = false;
 	}
 });
+
+/** The one change that turns `a` into `b`: what lies between their common start and end. */
+function difference(a: string, b: string) {
+	let from = 0;
+	const short = Math.min(a.length, b.length);
+	while (from < short && a.charCodeAt(from) === b.charCodeAt(from)) from++;
+	let end = 0;
+	while (
+		end < short - from &&
+		a.charCodeAt(a.length - 1 - end) === b.charCodeAt(b.length - 1 - end)
+	)
+		end++;
+	return { from, to: a.length - end, insert: b.slice(from, b.length - end) };
+}
 
 function offset(line: number, col: number) {
 	const doc = view!.state.doc;

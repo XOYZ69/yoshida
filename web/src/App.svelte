@@ -1321,6 +1321,7 @@
 		sigs: Sigs = new Map(),
 	) {
 		projectGen++;
+		editorSession++;
 		project.reset(name, f, id);
 		autosave.reset(saved);
 		sync.reset(link, sigs);
@@ -2105,6 +2106,8 @@
 	let waiting: (() => void)[] = [];
 	/** Counts the projects opened: a check of the one before is dropped. */
 	let projectGen = 0;
+	/** Counts the projects shown, for the code editor's undo history (one per project). */
+	let editorSession = $state(0);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	function scheduleRefresh() {
@@ -5474,6 +5477,7 @@
 						<Editor
 							text={selectedText}
 							path={selected}
+							session={editorSession}
 							diagnostics={fileDiagnostics}
 							{jump}
 							onchange={(t) => editText(selected!, t)}
