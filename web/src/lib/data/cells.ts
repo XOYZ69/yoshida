@@ -100,6 +100,8 @@ function rangeError(f: Field, n: number): string | undefined {
 	return undefined;
 }
 
+const decimalRe = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i;
+
 export type Parsed =
 	| { ok: true; value: unknown }
 	| { ok: false; error: string };
@@ -113,8 +115,15 @@ export function parseCell(f: Field, text: string): Parsed {
 	const s = t === "text" ? text : text.trim();
 	if (s === "") return { ok: true, value: undefined };
 	if (isNumberType(t)) {
+		// 1,500 is 1500 in English and 1.5 in German: not guessed.
+		if (/^[-+]?[1-9]\d{0,2},\d{3}$/.test(s))
+			return {
+				ok: false,
+				error: `'${s}' could be ${s.replace(",", "")} or ${s.replace(",", ".")}; type it without the comma, or with a point for decimals`,
+			};
 		const norm = /^[-+]?\d+,\d+$/.test(s) ? s.replace(",", ".") : s;
-		const n = Number(norm);
+		// Decimal numbers only: Number() would also take 0x1F, 0b11 and 0o7.
+		const n = decimalRe.test(norm) ? Number(norm) : Number.NaN;
 		if (!Number.isFinite(n))
 			return { ok: false, error: `'${s}' is not a number` };
 		if (t === "integer" && !Number.isInteger(n))
@@ -179,25 +188,38 @@ export function listItems(f: Field, v: unknown): Item[] {
 		}
 		return out;
 	}
-	return Array.isArray(f.default) ? f.default.map(asItem) : [];
+	// Copies: an edit of the items never changes the design's default.
+	return Array.isArray(f.default)
+		? f.default.map((x) => ({ ...asItem(x) }))
+		: [];
 }
 
 /**
- * The value to save for a list. When the default has items and the list
- * keeps their number, only the changed items are saved, as an object of
- * position to fields ({"11": {"kind": "safe"}}); with nothing changed the
- * value is cleared.
+ * The value to save for a list, given the card's value before (`was`). A
+ * card that uses the default, or saves changes to it as an object of
+ * position to fields ({"11": {"kind": "safe"}}), keeps saving only the
+ * changed items while the list keeps its number of items; with nothing
+ * changed the value is cleared. A card with a list of its own keeps a list:
+ * changes apply to the default's items, so they would bring back its fields.
+ * A field cleared back to the item's default cannot be said as a change, so
+ * that saves the whole list too.
  */
-export function listValue(f: Field, items: Item[]): unknown {
+export function listValue(f: Field, items: Item[], was?: unknown): unknown {
 	const base = Array.isArray(f.default) ? (f.default as Item[]) : [];
-	if (!base.length || items.length !== base.length) return items;
+	const diffs =
+		was === undefined ||
+		(!!was && typeof was === "object" && !Array.isArray(was));
+	if (!diffs || !base.length || items.length !== base.length) return items;
 	const out: Record<string, Item> = {};
-	items.forEach((it, i) => {
+	for (let i = 0; i < items.length; i++) {
+		const it = items[i];
+		const from = base[i] ?? {};
+		if (Object.keys(from).some((k) => !(k in it))) return items;
 		const changed: Item = {};
 		for (const [k, v] of Object.entries(it))
-			if (JSON.stringify(v) !== JSON.stringify(base[i]?.[k])) changed[k] = v;
+			if (JSON.stringify(v) !== JSON.stringify(from[k])) changed[k] = v;
 		if (Object.keys(changed).length) out[String(i)] = changed;
-	});
+	}
 	return Object.keys(out).length ? out : undefined;
 }
 

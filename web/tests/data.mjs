@@ -7,6 +7,8 @@ import {
 	addCards,
 	applyEdits,
 	cardCount,
+	cardText,
+	colOf,
 	deleteCards,
 	duplicateCards,
 	extraKeys,
@@ -453,6 +455,166 @@ eq(
 	],
 	[{ key: "a", dir: 1 }, { key: "a", dir: -1 }, null, { key: "b", dir: 1 }],
 );
+
+// ------------------------------------------------------------ files the core reads, kept as they are
+
+const throws = (name, fn, re) => {
+	try {
+		fn();
+		ok(name, false, "(did not throw)");
+	} catch (e) {
+		ok(name, re.test(e.message), `(${e.message})`);
+	}
+};
+throws(
+	"csv: a quote inside an unquoted field cannot be read (as the core)",
+	() => readCards("a.cards.csv", 'id,name\na,5" tall\nb,B\nc,C\n'),
+	/line 2: quote inside an unquoted field/,
+);
+throws(
+	"csv: an unterminated quote cannot be read",
+	() => readCards("a.cards.csv", 'id,name\na,"open\nb,B\n'),
+	/line 2: unterminated quoted field/,
+);
+throws(
+	"csv: text after a closing quote cannot be read",
+	() => readCards("a.cards.csv", 'id,name\na,"x"y\n'),
+	/unexpected character after a quoted field/,
+);
+eq(
+	"csv: quoted cells with breaks, quotes and commas read",
+	readCards("a.cards.csv", 'id,note\na,"x, ""y""\nz"\nb,\n').rows,
+	[
+		["a", 'x, "y"\nz'],
+		["b", ""],
+	],
+);
+eq(
+	"csv: line ends come from record ends, not a break inside a cell",
+	readCards("a.cards.csv", 'id,note\na,"x\r\ny"\nb,B\n').eol,
+	"\n",
+);
+eq(
+	"csv: CRLF record ends",
+	readCards("a.cards.csv", "id,note\r\na,1\r\n").eol,
+	"\r\n",
+);
+{
+	const f = readCards("a.cards.csv", "id,name\na,A\nb,B,oops\nc,C\n");
+	throws(
+		"csv: a column is not added when it would turn a bad row into a card",
+		() => applyEdits(f, [{ row: 0, key: "cost", value: 3 }]),
+		/card 2 .*3 cells/,
+	);
+	const g = readCards("a.cards.csv", "id,name,cost\na,A,1\nb,B\nc,C,3\n");
+	applyEdits(g, [{ row: 0, key: "power", value: 7 }]);
+	eq(
+		"csv: a short bad row stays as written when a column is added",
+		writeCards(g),
+		"id,name,cost,power\na,A,1,7\nb,B\nc,C,3,\n",
+	);
+	const h = readCards("a.cards.csv", "name,cost\nA,1\nB,2,extra\nC,3\nD,4\n");
+	throws(
+		"csv: ids are not pinned when the id column would turn a bad row into a card",
+		() => deleteCards(h, [0]),
+		/card 2 /,
+	);
+}
+{
+	const f = readCards("a.cards.csv", "name\nA\nB\nC\n");
+	applyEdits(f, [{ row: 1, key: "name", value: undefined }]);
+	const g = readCards("a.cards.csv", writeCards(f));
+	eq(
+		"csv: clearing the only cell of a one-column file keeps the card and its id",
+		[cardCount(g), [0, 1, 2].map((i) => rowId(g, i))],
+		[3, ["001", "002", "003"]],
+	);
+	const i = readCards("a.cards.csv", "id\nx\ny\n");
+	applyEdits(i, [{ row: 0, key: "id", value: "" }]);
+	eq(
+		"csv: clearing the id of a one-column id file keeps the card",
+		writeCards(i),
+		"id\n001\ny\n",
+	);
+}
+{
+	const f = readCards("a.cards.csv", "id,\tname, cost \na,A,1\n");
+	eq(
+		"csv: header names are trimmed of spaces only (as the core)",
+		[colOf(f, "name"), colOf(f, "cost"), extraKeys(f, new Set(["cost"]))],
+		[-1, 2, ["\tname"]],
+	);
+}
+throws(
+	"text: a card file that is not UTF-8 is not edited",
+	() =>
+		cardText(
+			"a.cards.csv",
+			Uint8Array.from([...Buffer.from("id,name\na,Caf"), 0xe9, 0x0a]),
+		),
+	/not UTF-8/,
+);
+eq(
+	"text: UTF-8 reads",
+	cardText("a.cards.csv", new TextEncoder().encode("id\né\n")),
+	"id\né\n",
+);
+
+{
+	const lf = {
+		type: "list",
+		item: { tag: "text", n: "number" },
+		item_defs: { n: { type: "number", default: 1 } },
+		default: [
+			{ tag: "fire", n: 2 },
+			{ tag: "water", n: 3 },
+		],
+	};
+	const own = [{ tag: "fire" }, { tag: "air" }];
+	const items = listItems(lf, own);
+	items[1] = { ...items[1], tag: "earth" };
+	eq(
+		"list: a card's own full list stays a full list",
+		listValue(lf, items, own),
+		[{ tag: "fire" }, { tag: "earth" }],
+	);
+	const diff = { 1: { n: 5 } };
+	const d2 = listItems(lf, diff);
+	d2[0] = { ...d2[0], n: 4 };
+	eq("list: a card's changes stay changes", listValue(lf, d2, diff), {
+		0: { n: 4 },
+		1: { n: 5 },
+	});
+	const d3 = listItems(lf, undefined);
+	delete d3[0].n;
+	eq(
+		"list: a field cleared back to the item default is saved as a full list",
+		listValue(lf, d3, undefined),
+		[{ tag: "fire" }, { tag: "water", n: 3 }],
+	);
+}
+{
+	const n = { type: "number" };
+	for (const s of ["1,500", "12,345", "-1,000"])
+		ok(
+			`parse refuses the ambiguous ${s}`,
+			/could be/.test(parseCell(n, s).error ?? ""),
+			JSON.stringify(parseCell(n, s)),
+		);
+	for (const s of ["0x1F", "0b11", "0o7", "1_000", "Infinity"])
+		ok(
+			`parse refuses ${s}`,
+			!parseCell(n, s).ok,
+			JSON.stringify(parseCell(n, s)),
+		);
+	eq(
+		"parse keeps decimal forms",
+		["1,5", "0,500", "1.500", "1e3", "-.5", "+2"].map(
+			(s) => parseCell(n, s).value,
+		),
+		[1.5, 0.5, 1.5, 1000, -0.5, 2],
+	);
+}
 
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 process.exit(failed ? 1 : 0);

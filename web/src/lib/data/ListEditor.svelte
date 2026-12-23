@@ -82,7 +82,7 @@ const columns = $derived(
 function commit(next: Item[]) {
 	local = { from: value, items: next };
 	error = "";
-	onchange(listValue(field, next));
+	onchange(listValue(field, next, value));
 }
 
 function setField(
@@ -117,7 +117,18 @@ function add(at = items.length) {
 }
 
 function remove(i: number) {
+	const left = items.length - 1;
 	commit(items.filter((_, k) => k !== i));
+	// The focus stays in the list: on the next row's remove button (the one
+	// that takes the removed row's place), else the last row's, else Row.
+	if (i < left) return;
+	tick().then(() =>
+		root
+			?.querySelector<HTMLElement>(
+				left > 0 ? `[data-row="${left - 1}"] button.del` : "button.add",
+			)
+			?.focus(),
+	);
 }
 
 function move(i: number, by: number) {
