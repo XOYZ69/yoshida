@@ -11,6 +11,8 @@ import {
 	QUICK_EXPORTS,
 	type QuickExport,
 	SATURATIONS,
+	SET_LABELS,
+	type SetLabel,
 } from "./prefs";
 import { prefs } from "./state.svelte";
 
@@ -65,6 +67,11 @@ let done = $state("");
     </div>
   </div>
   <p class="help">The colour tags of layers and groups, and components (the last one). Only how they look here: the design keeps the tag.</p>
+</Category>
+
+<Category id="setlists" title="Set lists">
+  {@render choice('Show', 'set-label', SET_LABELS, prefs.get('setLabel'), (v) => prefs.set('setLabel', v as SetLabel))}
+  <p class="help">What lists, pickers and search call a set. A set without a title shows its name. Titles are given in the project settings.</p>
 </Category>
 
 <Category id="topbar" title="Top bar">

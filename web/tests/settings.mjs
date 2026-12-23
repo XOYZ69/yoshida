@@ -3,6 +3,7 @@
 //
 //   node --experimental-strip-types tests/settings.mjs
 import { readFileSync } from "node:fs";
+import { byGroup, labelOfSet, setTooltip } from "../src/lib/sets.ts";
 import {
 	ACCENT_TOKENS,
 	defaultPrefs,
@@ -126,6 +127,47 @@ for (const { id } of PALETTES) {
 		}
 	}
 }
+
+ok("set lists show titles unless chosen", readPrefs(null).setLabel === "title");
+ok(
+	"a set label choice is read",
+	readPrefs('{"setLabel":"file"}').setLabel === "file",
+);
+const sets = [
+	{
+		name: "a",
+		title: " Red monsters ",
+		design: "designs/m.design.json",
+		group: "x",
+	},
+	{ name: "b", title: "", design: "designs/m.design.json", group: "y" },
+	{ name: "c", title: null, design: "designs/back.design.json", group: "x" },
+];
+const labels = (mode) => sets.map((x) => labelOfSet(x, sets, mode));
+ok(
+	"by title, else the name",
+	same(labels("title"), ["Red monsters", "b", "c"]),
+);
+ok("by name", same(labels("name"), ["a", "b", "c"]));
+ok(
+	"by design file, shared designs told apart",
+	same(labels("file"), ["m · a", "m · b", "back"]),
+);
+ok(
+	"the tooltip names everything",
+	setTooltip({ ...sets[0], cards_file: "cards/a.cards.json" }) ===
+		"Red monsters (a)\nDesign: designs/m.design.json\nCards: cards/a.cards.json",
+);
+ok(
+	"groups in order of first appearance",
+	same(
+		byGroup(sets).map((g) => [g.group, g.sets.map((x) => x.name)]),
+		[
+			["x", ["a", "c"]],
+			["y", ["b"]],
+		],
+	),
+);
 
 if (failed) console.log(`${failed} failed`);
 process.exit(failed ? 1 : 0);

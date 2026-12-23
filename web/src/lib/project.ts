@@ -647,6 +647,7 @@ export const UTC_OFFSET_LIMIT = 14;
 /** A set entry of the manifest. */
 export type ManifestSet = {
 	name: string;
+	title?: string;
 	design: string;
 	cards?: string;
 	group?: string;

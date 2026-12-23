@@ -1,5 +1,8 @@
 // The user settings in use, shared by the whole editor, and the settings
 // window's state. Another tab's change applies here too.
+
+import type { SetInfo } from "../engine";
+import { labelOfSet } from "../sets";
 import {
 	applyTheme,
 	loadTheme,
@@ -82,6 +85,16 @@ class Prefs {
 }
 
 export const prefs = new Prefs();
+
+/** What a list calls `set`, one of `all`, by the user's choice (reactive). */
+export const setLabel = (set: SetInfo, all: readonly SetInfo[]) =>
+	labelOfSet(set, all, prefs.get("setLabel"));
+
+/** The label of the set called `name`; the name itself when there is none. */
+export function setLabelByName(name: string, all: readonly SetInfo[]) {
+	const set = all.find((s) => s.name === name);
+	return set ? setLabel(set, all) : name;
+}
 
 export type SettingsTab = "user" | "project";
 

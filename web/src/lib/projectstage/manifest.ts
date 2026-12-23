@@ -42,6 +42,7 @@ export const TOP_KEYS = [
 ] as const;
 export const SET_KEYS = [
 	"name",
+	"title",
 	"design",
 	"cards",
 	"group",

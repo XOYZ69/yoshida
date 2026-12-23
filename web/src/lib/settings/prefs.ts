@@ -35,7 +35,16 @@ export const SATURATIONS = [
 ] as const;
 export type Saturation = (typeof SATURATIONS)[number]["id"];
 
+/** What the lists of sets call a set. */
+export const SET_LABELS = [
+	{ id: "title", label: "Title" },
+	{ id: "name", label: "Name" },
+	{ id: "file", label: "Design file" },
+] as const;
+export type SetLabel = (typeof SET_LABELS)[number]["id"];
+
 export type UserPrefs = {
+	setLabel: SetLabel;
 	/** The quick export buttons shown in the top bar. */
 	quickExport: QuickExport[];
 	palette: Palette;
@@ -46,6 +55,7 @@ export const defaultPrefs: Readonly<UserPrefs> = {
 	quickExport: [...QUICK_EXPORTS],
 	palette: "standard",
 	saturation: "full",
+	setLabel: "title",
 };
 
 /** `v` when it is one of the choices, else the default. */
@@ -71,6 +81,7 @@ export function readPrefs(text: string | null): UserPrefs {
 			: [...defaultPrefs.quickExport],
 		palette: oneOf(raw.palette, PALETTES, defaultPrefs.palette),
 		saturation: oneOf(raw.saturation, SATURATIONS, defaultPrefs.saturation),
+		setLabel: oneOf(raw.setLabel, SET_LABELS, defaultPrefs.setLabel),
 	};
 }
 

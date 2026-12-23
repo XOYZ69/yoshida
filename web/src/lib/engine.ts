@@ -67,6 +67,8 @@ export type CardInfo = {
 
 export type SetInfo = {
 	name: string;
+	/** Its `title` in yoshida.json, a name for people, or null. */
+	title?: string | null;
 	design: string;
 	design_name: string;
 	/** The set's group in pickers: its manifest `group`, else the design name. */
