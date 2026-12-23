@@ -432,8 +432,18 @@ try {
 		),
 	);
 	await p.keyboard.press("Escape");
-	await p.keyboard.press("Control+z");
-	await p.waitForTimeout(300);
+	await row("a", "effect").click();
+	await p.keyboard.type("Pay <b>2 {icon:gold}</b>");
+	await p.keyboard.press("Control+Enter");
+	await eventually(async () =>
+		/Pay/.test(await row("a", "effect").locator(".tgt").innerText()),
+	);
+	ok(
+		"nor with Ctrl+Enter",
+		/Pay/.test(await row("a", "effect").locator(".tgt").innerText()) &&
+			(await id("draft-badge").count()) === 0,
+	);
+	await p.keyboard.press("Escape");
 	await openFile("drafts.yoshida", zip("drafts", files));
 	await translate();
 	await button.click();
