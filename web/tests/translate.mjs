@@ -42,6 +42,7 @@ const entry = (o) => ({
 	file: "cards/c.cards.json",
 	card: "a",
 	key: "title",
+	item_key: null,
 	source: "Apfel",
 	text: null,
 	needed: true,
@@ -113,7 +114,12 @@ t = withStrings(
 	}),
 	[
 		{
-			entry: entry({ key: "steps.0.name", source: "Rühren", text: "Stir" }),
+			entry: entry({
+				key: "steps.0.name",
+				item_key: "Rühren",
+				source: "Rühren",
+				text: "Stir",
+			}),
 			text: "Mix",
 		},
 	],
@@ -372,6 +378,74 @@ ok(
 	languagesOf({
 		languages: { source: "de", targets: ["en", "fr", "en"] },
 	}).targets.join() === "en,fr",
+);
+
+// ------------------------------------------------------------ list items by their key
+
+const twoMix = bytes({
+	format: 1,
+	lang: "en",
+	cards: {
+		"cards/c.cards.json": {
+			a: { "steps.Rühren.name": "Mix", "steps.Schütteln.name": "Mix" },
+		},
+	},
+});
+d = JSON.parse(
+	withStrings("en", twoMix, [
+		{
+			entry: entry({
+				key: "steps.1.name",
+				item_key: "Schütteln",
+				source: "Schütteln",
+				text: "Mix",
+			}),
+			text: "Shake",
+		},
+	]),
+);
+ok(
+	"a list item's string is written at its own key, not at another item's with the same string",
+	d.cards["cards/c.cards.json"].a["steps.Schütteln.name"] === "Shake" &&
+		d.cards["cards/c.cards.json"].a["steps.Rühren.name"] === "Mix" &&
+		!("steps.1.name" in d.cards["cards/c.cards.json"].a),
+	JSON.stringify(d),
+);
+d = JSON.parse(
+	withStrings("en", twoMix, [
+		{
+			entry: entry({
+				key: "steps.2.name",
+				item_key: null,
+				source: "Mischen",
+				text: null,
+			}),
+			text: "Blend",
+		},
+	]),
+);
+ok(
+	"an item without a key is written by index",
+	d.cards["cards/c.cards.json"].a["steps.2.name"] === "Blend" &&
+		d.cards["cards/c.cards.json"].a["steps.Rühren.name"] === "Mix",
+);
+d = JSON.parse(
+	withStrings("en", twoMix, [
+		{
+			entry: entry({
+				key: "steps.0.name",
+				item_key: "Rühren",
+				source: "Rühren",
+				text: "Mix",
+			}),
+			text: null,
+		},
+	]),
+);
+ok(
+	"removing an item's string by its key",
+	!("steps.Rühren.name" in d.cards["cards/c.cards.json"].a) &&
+		d.cards["cards/c.cards.json"].a["steps.Schütteln.name"] === "Mix",
 );
 
 // ------------------------------------------------------------ a table without the language's column

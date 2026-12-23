@@ -185,10 +185,10 @@ In a project with [languages](@/docs/translation.md), every request that draws o
 	"lang": "en",
 	"file": "lang/en.strings.json",
 	"entries": [
-		{ "kind": "card", "file": "cards/drinks.cards.json", "card": "a", "key": "title",
+		{ "kind": "card", "file": "cards/drinks.cards.json", "card": "a", "key": "title", "item_key": null,
 		  "source": "Apfel", "text": "Apple", "needed": true,
 		  "at": { "file": "cards/drinks.cards.json", "path": "/cards/0/title" }, "set": "drinks", "index": 0 },
-		{ "kind": "design", "file": "designs/d.design.json", "card": null, "key": "label.text",
+		{ "kind": "design", "file": "designs/d.design.json", "card": null, "key": "label.text", "item_key": null,
 		  "source": "STÄRKE {len(steps)}", "text": null, "needed": true,
 		  "at": { "file": "designs/d.design.json", "path": "/layers/1/text" }, "set": "drinks", "index": 1 }
 	],
@@ -196,7 +196,7 @@ In a project with [languages](@/docs/translation.md), every request that draws o
 }
 ```
 
-- `file`, `card` and `key` are where the string goes in the strings file: `cards` → `file` → `card` → `key`, or `designs` → `file` → `key`. A list item field is keyed by index, `steps.0.name`.
+- `file`, `card` and `key` are where the string goes in the strings file: `cards` → `file` → `card` → `key`, or `designs` → `file` → `key`. A list item field is keyed by index, `steps.0.name`. `item_key` is the item's key (its first text field), under which a string can be written instead of the index, `steps.Rühren.name`; it is `null` for other texts, for an item without a key, and for a key of digits only (it would read as an index). A string at the index comes first.
 - `source` is the text in the source language (for a design text the template as written), `text` the string of the strings file, `null` when it has none.
 - `needed` is false for a text without letters (numbers, symbols, only `{…}`), which needs no string.
 - `at` is where the source text is written: the card data, or the param's `default` for a card that leaves it out, or the layer's `text`.

@@ -282,7 +282,9 @@ await eventually(async () =>
 await p.click("[data-testid=paste-translations]");
 ok(
 	"the paste window names the language copied",
-	/into en/.test(await p.locator("[role=dialog]").first().getAttribute("aria-label")),
+	/into en/.test(
+		await p.locator("[role=dialog]").first().getAttribute("aria-label"),
+	),
 	await p.locator("[role=dialog]").first().getAttribute("aria-label"),
 );
 await p.fill(
@@ -299,8 +301,49 @@ ok(
 	strings?.cards?.["cards/drinks.cards.json"]?.a?.title === "Apple",
 	JSON.stringify(strings),
 );
-ok("not into the language shown", (await stored("lang/fr.strings.json")) === null);
+ok(
+	"not into the language shown",
+	(await stored("lang/fr.strings.json")) === null,
+);
 await show("all");
+
+// ------------------------------------------------------------ list items written by their key
+
+await openZip(
+	"edge-items",
+	make(
+		[
+			{
+				id: "a",
+				title: "Apfel",
+				steps: [{ name: "Rühren" }, { name: "Schütteln" }],
+			},
+		],
+		enStrings({
+			a: { "steps.Rühren.name": "Mix", "steps.Schütteln.name": "Mix" },
+		}),
+	),
+);
+await p.keyboard.press("4");
+await eventually(async () => (await rows().count()) > 0);
+await row("a", "steps.1.name").click();
+await p.keyboard.press("Enter");
+await p.keyboard.press("Control+a");
+await p.keyboard.type("Shake");
+await p.keyboard.press("Enter");
+strings = await storedJson("lang/en.strings.json", (v) =>
+	Object.values(v?.cards?.["cards/drinks.cards.json"]?.a ?? {}).includes(
+		"Shake",
+	),
+);
+ok(
+	"an item's string is written at its own key",
+	strings?.cards?.["cards/drinks.cards.json"]?.a?.["steps.Schütteln.name"] ===
+		"Shake" &&
+		strings?.cards?.["cards/drinks.cards.json"]?.a?.["steps.Rühren.name"] ===
+			"Mix",
+	JSON.stringify(strings),
+);
 
 ok("no page errors", errors.length === 0, errors.join("\n"));
 await b.close();

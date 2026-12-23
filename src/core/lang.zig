@@ -520,10 +520,8 @@ fn lookupCard(s: *const Strings, e: *const Entry) ?*const Node {
     const idn = fnode.get(e.card.?) orelse return null;
     if (idn.data != .object) return null;
     if (idn.get(e.key)) |n| return if (n.data == .string) n else null;
-    // A list item by its key: `param.<key>.field`. A key of digits only
-    // would read as an index (of another item): it is no key.
-    const key = e.item_key orelse return null;
-    if (isIndex(key)) return null;
+    // A list item by its key: `param.<key>.field`.
+    const key = itemKey(e) orelse return null;
     const dot = std.mem.indexOfScalar(u8, e.key, '.') orelse return null;
     const last = std.mem.lastIndexOfScalar(u8, e.key, '.') orelse return null;
     for (idn.data.object) |*f| {
@@ -533,6 +531,15 @@ fn lookupCard(s: *const Strings, e: *const Entry) ?*const Node {
         if (std.mem.eql(u8, k[dot + 1 .. dot + 1 + key.len], key) and f.value.data == .string) return &f.value;
     }
     return null;
+}
+
+/// The key a string of a list item can be written under instead of its
+/// index (`param.<key>.field`); null for other texts, an item without a
+/// key, and a key of digits only, which would read as an index (of
+/// another item).
+pub fn itemKey(e: *const Entry) ?[]const u8 {
+    const key = e.item_key orelse return null;
+    return if (isIndex(key)) null else key;
 }
 
 /// True for a text of digits only, which a key names as an index.

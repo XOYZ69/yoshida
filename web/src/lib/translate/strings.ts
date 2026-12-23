@@ -131,36 +131,30 @@ export function readStrings(
 
 /** One change of a string: the text, or null to remove the string (the source text is drawn again). */
 export type StringChange = {
-	entry: Pick<StringEntry, "kind" | "file" | "card" | "key" | "text">;
+	entry: Pick<
+		StringEntry,
+		"kind" | "file" | "card" | "key" | "text" | "item_key"
+	>;
 	text: string | null;
-};
-
-/** `steps.0.name` → ["steps", "0", "name"] when it is a list item field by index. */
-const itemKey = (key: string) => {
-	const m = /^([^.]+)\.(\d+)\.(.+)$/.exec(key);
-	return m ? { param: m[1], index: m[2], field: m[3] } : null;
 };
 
 /**
  * Where in `place` (a card's object, or a design file's) a text's string is
- * written: its own key, or for a list item field written by the item's key
- * (`steps.Rühren.name`) that key, when it holds the string the core found.
+ * written, as the core reads it (core/lang.zig, lookupCard): its own key,
+ * else for a list item the key that names the item by its key
+ * (`steps.Rühren.name`, from the core's `item_key`) when the file has it,
+ * else its own key.
  */
 function keyIn(place: JsonObject, e: StringChange["entry"]): string {
 	if (Object.hasOwn(place, e.key)) return e.key;
-	const ik = e.kind === "card" ? itemKey(e.key) : null;
-	if (ik && e.text !== null)
-		for (const k of Object.keys(place)) {
-			const m = /^([^.]+)\.(.+)\.([^.]+)$/.exec(k);
-			if (
-				m &&
-				m[1] === ik.param &&
-				m[3] === ik.field &&
-				!/^\d+$/.test(m[2]) &&
-				place[k] === e.text
-			)
-				return k;
+	if (e.kind === "card" && e.item_key) {
+		const dot = e.key.indexOf(".");
+		const last = e.key.lastIndexOf(".");
+		if (dot > 0 && last > dot) {
+			const k = `${e.key.slice(0, dot)}.${e.item_key}${e.key.slice(last)}`;
+			if (typeof own(place, k) === "string") return k;
 		}
+	}
 	return e.key;
 }
 
