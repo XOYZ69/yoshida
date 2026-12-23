@@ -330,8 +330,8 @@ export type ImportPlan = {
 /**
  * Reads a table written by `writeTable` (or edited in a spreadsheet): rows
  * are matched to texts by file, card and key; the strings come from the
- * column named after the language, else `text`, `translation` or `target`,
- * else the last column.
+ * column named after the language (case ignored), else `text`,
+ * `translation` or `target`; without one the table is refused.
  */
 export function planTable(
 	rows: string[][],
@@ -363,13 +363,14 @@ export function planTable(
 		return plan;
 	}
 	let ti = head.indexOf(code);
-	for (const n of ["text", "translation", "target", code.toLowerCase()]) {
+	for (const n of [code.toLowerCase(), "text", "translation", "target"]) {
 		if (ti >= 0) break;
 		ti = col(n);
 	}
-	if (ti < 0) ti = head.length - 1;
-	if ([fi, ci, ki, si].includes(ti)) {
-		plan.error = `No column holds the strings: name one '${code}'.`;
+	// Never another column by its place: a table for another language (its
+	// last column `fr`) would be read into this one.
+	if (ti < 0 || [fi, ci, ki, si].includes(ti)) {
+		plan.error = `No column holds the strings in '${code}': name it '${code}' (as an exported table has it), or 'text', 'translation' or 'target'.`;
 		return plan;
 	}
 	plan.column = head[ti];

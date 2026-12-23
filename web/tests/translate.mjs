@@ -374,5 +374,42 @@ ok(
 	}).targets.join() === "en,fr",
 );
 
+// ------------------------------------------------------------ a table without the language's column
+
+plan = planTable(
+	[
+		["file", "card", "key", "source", "fr"],
+		["cards/c.cards.json", "b", "title", "Birne, rund", "Poire"],
+	],
+	entries,
+	"en",
+);
+ok(
+	"a table for another language is refused, not read into this one",
+	plan.error !== "" && plan.changes.length === 0 && /en/.test(plan.error),
+	JSON.stringify(plan),
+);
+plan = planTable(
+	[
+		["File", "Card", "Key", "EN"],
+		["cards/c.cards.json", "b", "title", "Pear"],
+	],
+	entries,
+	"en",
+);
+ok(
+	"the language's column, case ignored",
+	plan.column === "EN" && plan.changes[0]?.text === "Pear",
+);
+plan = planTable(
+	[
+		["file", "card", "key", "translation"],
+		["cards/c.cards.json", "b", "title", "Pear"],
+	],
+	entries,
+	"en",
+);
+ok("a column named translation", plan.column === "translation");
+
 console.log(failed ? `\n${failed} check(s) failed` : "\nall passed");
 process.exit(failed ? 1 : 0);
