@@ -1,0 +1,849 @@
+<script lang="ts">
+// The Review stage: every card of every set as a thumbnail with its review
+// status, filtered by status, set and problems; a large view and keys to
+// approve, mark, comment and step through the cards; the before/after of a
+// card changed since its approval; and export.
+//
+// The card picked is the editor's current card (the place), so the large
+// view is the main preview's picture and the review controls are the same
+// as in Design and Data.
+import { onMount } from "svelte";
+import DataPreview from "../data/DataPreview.svelte";
+import type { CardInfo } from "../engine";
+import type { Files } from "../project";
+import type { Go } from "../projectstage/go";
+import type { ProjectStageUi } from "../projectstage/state.svelte";
+import { needsReview, statusLabel } from "../qa";
+import type { Project } from "../state/project.svelte";
+import type { Review } from "../state/review.svelte";
+import { overlay } from "../ui/overlay.svelte";
+import QaControl from "../ui/QaControl.svelte";
+import CardDiff from "./CardDiff.svelte";
+import {
+	cardProblems,
+	counts,
+	findItem,
+	matches,
+	type ProblemFilter,
+	problemKey,
+	type ReviewItem,
+	reviewItems,
+	type StatusFilter,
+	stepItem,
+} from "./items";
+import type { ReviewStageUi, Size, View } from "./state.svelte";
+import ThumbGrid from "./ThumbGrid.svelte";
+
+/** What the stage can ask of the exporter. */
+type Exports = {
+	exportPng: () => void;
+	exportZip: () => void;
+	exportPdf: () => void;
+	openExport: () => void;
+	readonly onServer: boolean;
+};
+
+let {
+	project,
+	review,
+	ui,
+	checks,
+	image,
+	stale,
+	exporter,
+	exportBusy,
+	goToCard,
+	go,
+	undo,
+	redo,
+}: {
+	project: Project;
+	review: Review;
+	ui: ReviewStageUi;
+	/** The Project stage's card checks (problems that depend on card data). */
+	checks: ProjectStageUi;
+	/** The main preview's picture of the current card. */
+	image: ImageData | null;
+	stale: boolean;
+	exporter: Exports;
+	/** Something else runs (an export, a check): export buttons wait. */
+	exportBusy: boolean;
+	goToCard: (set: string, index: number | null) => void;
+	go: (to: Go) => void;
+	undo: () => string[] | undefined;
+	redo: () => string[] | undefined;
+} = $props();
+
+const items = $derived(reviewItems(project.sets, review.sets, review.doc));
+
+/** Card checks that ran on the files as they are now. */
+const bySet = $derived.by(() => {
+	const m = new Map<string, import("../engine").Diagnostic[]>();
+	for (const [set, c] of checks.checks)
+		if (c.files === project.files) m.set(set, c.diagnostics);
+	return m;
+});
+const thumbProblems = $derived.by(() => {
+	const m = new Map<string, { errors: number; warnings: number }>();
+	for (const [slot, t] of ui.thumbs.cache) {
+		if (!t.errors && !t.warnings) continue;
+		m.set(problemKey(slot.slice(0, slot.indexOf("\u0000")), t.id), {
+			errors: t.errors,
+			warnings: t.warnings,
+		});
+	}
+	return m;
+});
+const problems = $derived(
+	cardProblems(
+		project.sets,
+		project.check?.diagnostics ?? [],
+		bySet,
+		thumbProblems,
+	),
+);
+
+const filter = $derived(ui.filter);
+const shown = $derived(items.filter((it) => matches(it, filter, problems)));
+const tallies = $derived(counts(items, filter, problems));
+const groups = $derived.by(() => {
+	const out: { set: string; count: number }[] = [];
+	for (const it of shown) {
+		const last = out[out.length - 1];
+		if (last?.set === it.set) last.count++;
+		else out.push({ set: it.set, count: 1 });
+	}
+	return out;
+});
+const setsByName = $derived(new Map(project.sets.map((s) => [s.name, s])));
+const cardOf = (it: ReviewItem): CardInfo | undefined => {
+	const s = setsByName.get(it.set);
+	return s?.ok ? s.cards[it.index] : undefined;
+};
+
+const currentSet = $derived(setsByName.get(project.setName));
+const at = $derived(findItem(items, project.setName, project.cardIndex));
+const current = $derived(at < 0 ? undefined : items[at]);
+const shownAt = $derived(findItem(shown, project.setName, project.cardIndex));
+const entry = $derived(review.entry);
+
+let cols = $state(1);
+let grid: ReturnType<typeof ThumbGrid> | undefined = $state();
+let composer: HTMLInputElement | undefined = $state();
+let setFilter = $state("");
+let keysOpen = $state(false);
+
+const STATUS_ROWS: { id: StatusFilter; label: string }[] = [
+	{ id: "all", label: "All cards" },
+	{ id: "review", label: "Still to review" },
+	{ id: "unreviewed", label: "Unreviewed" },
+	{ id: "stale", label: "Changed since approval" },
+	{ id: "needs-changes", label: "Needs changes" },
+	{ id: "approved", label: "Approved" },
+];
+const PROBLEM_ROWS: { id: ProblemFilter; label: string }[] = [
+	{ id: "all", label: "Any" },
+	{ id: "errors", label: "With errors" },
+	{ id: "warnings", label: "With errors or warnings" },
+];
+const VIEWS: { id: View; label: string; key: string }[] = [
+	{ id: "grid", label: "Grid", key: "G" },
+	{ id: "large", label: "Large", key: "Enter" },
+	{ id: "diff", label: "Diff", key: "D" },
+];
+const SIZES: { id: Size; label: string }[] = [
+	{ id: "s", label: "S" },
+	{ id: "m", label: "M" },
+	{ id: "l", label: "L" },
+];
+
+const n = (k: number) => k.toLocaleString("en");
+const many = $derived(project.sets.length > 12);
+const setRows = $derived(
+	project.sets.filter(
+		(s) =>
+			!setFilter ||
+			s.name.toLowerCase().includes(setFilter.toLowerCase()) ||
+			s.design_name.toLowerCase().includes(setFilter.toLowerCase()),
+	),
+);
+
+function setStatus(s: StatusFilter) {
+	ui.status = s;
+	ui.save();
+	grid?.top();
+}
+function setProblems(p: ProblemFilter) {
+	ui.problems = p;
+	ui.save();
+	grid?.top();
+}
+function setSet(name: string) {
+	ui.set = name;
+	grid?.top();
+	// The set's first card the filter keeps becomes the current one.
+	if (name && project.setName !== name) {
+		const i = items.findIndex(
+			(it) =>
+				it.set === name && matches(it, { ...filter, set: name }, problems),
+		);
+		goToCard(name, i < 0 ? null : items[i].index);
+	}
+}
+function setView(v: View) {
+	ui.view = v;
+	ui.save();
+}
+
+function pick(it: ReviewItem) {
+	goToCard(it.set, it.index);
+}
+
+/** The next or previous card the filter keeps; with `todo`, the next that still needs review (wrapping). */
+function step(by: 1 | -1, todo = false) {
+	const keep = todo
+		? (it: ReviewItem) =>
+				needsReview(it.status) &&
+				matches(it, { ...filter, status: "all" }, problems)
+		: (it: ReviewItem) => matches(it, filter, problems);
+	const i = stepItem(items, at, by, keep, todo);
+	if (i < 0) {
+		project.say(
+			todo
+				? "No card left to review here."
+				: by > 0
+					? "That was the last card."
+					: "That was the first card.",
+		);
+		return;
+	}
+	pick(items[i]);
+}
+
+/** A row up or down in the grid. */
+function stepRow(by: 1 | -1) {
+	if (!shown.length) return;
+	const from = shownAt < 0 ? 0 : shownAt;
+	const to = Math.max(0, Math.min(shown.length - 1, from + by * cols));
+	if (to !== shownAt) pick(shown[to]);
+}
+
+function mark(m: "approved" | "needs-changes" | null) {
+	if (!project.currentCard || !current) return;
+	review.mark(m);
+	if (ui.advance && m) queueMicrotask(() => step(1));
+}
+
+function overlayOpen() {
+	return (
+		!!overlay.dialog ||
+		!!overlay.menu ||
+		!!document.querySelector(
+			'[aria-modal="true"], [role="menu"], [role="dialog"]:not([data-keys=pass])',
+		)
+	);
+}
+
+function onkey(e: KeyboardEvent) {
+	if (e.defaultPrevented || overlayOpen()) return;
+	const t = e.target as HTMLElement | null;
+	const typing = !!t?.closest(
+		"input:not([type=range]):not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable]",
+	);
+	const mod = e.ctrlKey || e.metaKey;
+	const k = e.key.toLowerCase();
+	if (mod && !e.altKey && !typing && (k === "z" || k === "y")) {
+		e.preventDefault();
+		const again = k === "y" || e.shiftKey;
+		const paths = again ? redo() : undo();
+		project.say(
+			paths?.length
+				? `${again ? "Redid" : "Undid"} a change to ${paths.join(", ")}.`
+				: `Nothing to ${again ? "redo" : "undo"}.`,
+		);
+		return;
+	}
+	if (typing || mod || e.altKey) return;
+	if (k === "j" || k === "arrowright") step(1);
+	else if (k === "k" || k === "arrowleft") step(-1);
+	else if (k === "arrowdown" && ui.view === "grid") stepRow(1);
+	else if (k === "arrowup" && ui.view === "grid") stepRow(-1);
+	else if (k === "u") step(1, true);
+	else if (k === "a") mark("approved");
+	else if (k === "n") mark("needs-changes");
+	else if (k === "x") mark(null);
+	else if (k === "c") queueMicrotask(() => composer?.focus());
+	else if (k === "enter" && !t?.closest("button, a"))
+		setView(ui.view === "large" ? "grid" : "large");
+	else if (k === "d") setView(ui.view === "diff" ? "grid" : "diff");
+	else if (k === "g") setView("grid");
+	else if (k === "m" && ui.view === "diff") {
+		const order = ["side", "swipe", "pixels"] as const;
+		ui.diffMode = order[(order.indexOf(ui.diffMode) + 1) % order.length];
+		ui.save();
+	} else if (k === "escape" && (ui.view !== "grid" || keysOpen)) {
+		keysOpen = false;
+		setView("grid");
+	} else if (k === "?" || (k === "/" && e.shiftKey)) keysOpen = !keysOpen;
+	else return;
+	e.preventDefault();
+}
+
+// ---------------------------------------------------------------- before and after
+
+const fileIds = new WeakMap<Files, number>();
+let nextFiles = 1;
+const filesId = (f: Files) => {
+	let id = fileIds.get(f);
+	if (!id) {
+		id = nextFiles++;
+		fileIds.set(f, id);
+	}
+	return id;
+};
+
+$effect(() => {
+	if (ui.view !== "diff" || !currentSet || !project.currentCard) return;
+	const hash = entry?.status ? entry.hash : "";
+	void ui.loadDiff(currentSet, project.cardIndex, hash, filesId(project.files));
+});
+
+onMount(() => {
+	// Pictures of approvals no review uses any more go after a while.
+	const used = new Set<string>();
+	for (const byId of Object.values(review.doc.cards))
+		for (const e of Object.values(byId)) if (e.hash) used.add(e.hash);
+	ui.prune(used);
+});
+
+// ---------------------------------------------------------------- export
+
+const setTally = $derived(
+	tallies && currentSet ? items.filter((it) => it.set === currentSet.name) : [],
+);
+const setApproved = $derived(
+	setTally.filter((it) => it.status === "approved").length,
+);
+const checkable = $derived(
+	project.sets
+		.filter((s) => s.ok && s.cards.length && (!ui.set || s.name === ui.set))
+		.map((s) => s.name),
+);
+const checkedNow = $derived(checkable.filter((s) => bySet.has(s)).length);
+const why = $derived.by(() => {
+	if (!current) return "";
+	if (current.status === "stale")
+		return "Approved before the card or its design changed. Look at what changed, then approve it again.";
+	if (current.status === "needs-changes" && current.open)
+		return `${current.open} open comment${current.open === 1 ? "" : "s"} to address.`;
+	return "";
+});
+</script>
+
+<svelte:window onkeydown={onkey} />
+
+<section class="rstage" data-testid="stage-review" aria-label="Review">
+  <div class="bar">
+    <div class="seg" role="tablist" aria-label="Review view">
+      {#each VIEWS as v}
+        <button role="tab" aria-selected={ui.view === v.id} class:on={ui.view === v.id} onclick={() => setView(v.id)} title="{v.label} ({v.key})" data-testid="review-view-{v.id}">{v.label}</button>
+      {/each}
+    </div>
+    <span class="sum" data-testid="review-summary">
+      {ui.set || 'All sets'} · {n(shown.length)} of {n(items.length)} card{items.length === 1 ? '' : 's'}
+      {#if ui.thumbs.rendering}<span class="muted"> · drawing</span>{/if}
+      {#if ui.keeping}<span class="muted"> · keeping {ui.keeping} approved picture{ui.keeping === 1 ? '' : 's'}</span>{/if}
+    </span>
+    <span class="spacer"></span>
+    {#if ui.view === 'grid'}
+      <div class="seg" role="group" aria-label="Thumbnail size">
+        {#each SIZES as s}
+          <button class:on={ui.size === s.id} aria-pressed={ui.size === s.id} onclick={() => ui.setSize(s.id)} data-testid="review-size-{s.id}" title="Thumbnail size">{s.label}</button>
+        {/each}
+      </div>
+    {/if}
+    <label class="tog" title="After A or N, go to the next card the filters keep"><input type="checkbox" checked={ui.advance} onchange={(e) => { ui.advance = e.currentTarget.checked; ui.save(); }} data-testid="review-advance" /> Next after a mark</label>
+  </div>
+
+  <div class="body">
+    <aside class="left" aria-label="Filters and export">
+      <h3>Status</h3>
+      <ul class="list" role="radiogroup" aria-label="Status">
+        {#each STATUS_ROWS as r}
+          <li>
+            <button role="radio" aria-checked={ui.status === r.id} class:on={ui.status === r.id} onclick={() => setStatus(r.id)} data-testid="review-status-{r.id}">
+              <span class="sw {r.id}" aria-hidden="true"></span><span class="lbl">{r.label}</span><span class="num">{n(tallies.status[r.id])}</span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+      <h3>Problems</h3>
+      <ul class="list" role="radiogroup" aria-label="Problems">
+        {#each PROBLEM_ROWS as r}
+          <li>
+            <button role="radio" aria-checked={ui.problems === r.id} class:on={ui.problems === r.id} onclick={() => setProblems(r.id)} data-testid="review-problems-{r.id}">
+              <span class="lbl">{r.label}</span><span class="num">{r.id === 'all' ? '' : n(r.id === 'errors' ? tallies.errors : tallies.warnings)}</span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+      <p class="note">
+        {#if checks.running?.kind === 'check'}
+          <span data-testid="review-check-progress">Checking {checks.running.label} ({checks.running.done + 1} of {checks.running.total})</span>
+          <button class="link" onclick={checks.stop}>Stop</button>
+        {:else}
+          {checkedNow ? `${checkedNow} of ${checkable.length} sets checked` : 'Problems from the project check and the thumbnails drawn.'}
+          <button class="link" disabled={!!checks.running || !checkable.length} onclick={() => checks.check(checkable)} title="Evaluate every card of {ui.set ? 'this set' : 'every set'} in the background (text that does not fit, missing images)" data-testid="review-check">Check cards</button>
+        {/if}
+      </p>
+      <h3>Sets <span class="muted">{project.sets.length}</span></h3>
+      {#if many}
+        <input class="sfilter" type="search" placeholder="Filter sets" aria-label="Filter sets" bind:value={setFilter} data-testid="review-set-filter" />
+      {/if}
+      <ul class="list sets" aria-label="Sets">
+        <li>
+          <button class:on={!ui.set} aria-pressed={!ui.set} onclick={() => setSet('')} data-testid="review-set-all"><span class="lbl">All sets</span><span class="num">{n([...tallies.sets.values()].reduce((a, b) => a + b, 0))}</span></button>
+        </li>
+        {#each setRows as s (s.name)}
+          <li>
+            <button class:on={ui.set === s.name} aria-pressed={ui.set === s.name} onclick={() => setSet(s.name)} title="{s.name} · {s.design_name}" data-testid="review-set" data-set={s.name}><span class="lbl mono">{s.name}</span><span class="num">{n(tallies.sets.get(s.name) ?? 0)}</span></button>
+          </li>
+        {/each}
+      </ul>
+      <div class="export" data-testid="review-export">
+        <h3>Export</h3>
+        {#if currentSet}
+          <p class="note" data-testid="review-export-note">{currentSet.name}: {setApproved} of {setTally.length} approved{setApproved < setTally.length ? '; the export holds every card' : ''}.</p>
+        {/if}
+        <div class="btns">
+          <button onclick={exporter.exportPng} disabled={exportBusy || !currentSet?.ok || !project.currentCard} title="The current card as a PNG image">PNG</button>
+          <button onclick={exporter.exportZip} disabled={exportBusy || !currentSet?.ok} title="Every card of {currentSet?.name ?? 'this set'} as PNG images in one ZIP{exporter.onServer ? ', rendered on the server' : ''}" data-testid="review-export-zip">ZIP</button>
+          <button onclick={exporter.exportPdf} disabled={exportBusy || !currentSet?.ok} title="Every card of {currentSet?.name ?? 'this set'} in one PDF{exporter.onServer ? ', rendered on the server' : ''}">PDF</button>
+          <button class="primary" onclick={exporter.openExport} disabled={exportBusy || !project.sets.length} aria-haspopup="dialog" title="Formats, resolution, sheets, crop marks, or every set at once" data-testid="review-export-more">Export…</button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="centre">
+      {#if ui.view === 'grid'}
+        <ThumbGrid bind:this={grid} bind:cols {ui} items={shown} {groups} heads={!ui.set} current={shownAt} card={cardOf} {problems} onpick={pick} onopen={(it) => { pick(it); setView('large'); }} />
+      {:else if ui.view === 'large'}
+        <div class="large" data-testid="review-large">
+          <DataPreview {image} {stale} label={project.currentCard?.id ?? 'the card'} />
+        </div>
+      {:else}
+        <CardDiff diff={ui.diff} mode={ui.diffMode} bind:swipe={ui.swipe} onmode={(m) => { ui.diffMode = m; ui.save(); }} onretry={() => currentSet && void ui.loadDiff(currentSet, project.cardIndex, entry?.hash ?? '', filesId(project.files), true)} />
+      {/if}
+    </div>
+
+    <aside class="right" aria-label="Current card">
+      <div class="rhead">
+        <span class="mono cid" data-testid="review-current">{project.currentCard?.id ?? '–'}</span>
+        <span class="muted cset">{currentSet?.name ?? ''}</span>
+        <span class="spacer"></span>
+        <button class="nav" onclick={() => step(-1)} aria-label="Previous card (K)" title="Previous card the filters keep (K)">‹</button>
+        <button class="nav" onclick={() => step(1)} aria-label="Next card (J)" title="Next card the filters keep (J)">›</button>
+      </div>
+      {#if ui.view === 'grid'}
+        <div class="pv"><DataPreview {image} {stale} label={project.currentCard?.id ?? 'the card'} /></div>
+      {/if}
+      <div class="rbody">
+        {#if current && project.currentCard}
+          {#if why}
+            <p class="why" class:stale={current.status === 'stale'} data-testid="review-why">{why}
+              {#if current.status === 'stale' && ui.view !== 'diff'}<button class="link" onclick={() => setView('diff')} data-testid="review-show-diff">Show what changed (D)</button>{/if}
+            </p>
+          {/if}
+          {#if current.status === 'approved' && ui.view !== 'diff'}
+            <p class="muted small"><button class="link" onclick={() => setView('diff')}>Compare with the approved picture (D)</button></p>
+          {/if}
+          <QaControl
+            status={current.status}
+            {entry}
+            onmark={(m) => mark(m)}
+            oncomment={review.add}
+            onedit={review.edit}
+            onremove={review.remove}
+            pinTarget={review.pinTarget}
+            onpin={(id) => {
+              review.pinTarget = id;
+              if (id) review.active = id;
+              if (id) project.say('Pins are placed on the card in Design.');
+            }}
+            active={review.active}
+            onactive={(id) => (review.active = id)}
+            onkeys={() => (keysOpen = !keysOpen)}
+            onoverview={() => setStatus('all')}
+            bind:composer />
+          <div class="go">
+            <button onclick={() => go({ stage: 'data', set: project.setName, card: project.cardIndex })} data-testid="review-open-data">Open in Data</button>
+            <button onclick={() => go({ stage: 'design', set: project.setName, card: project.cardIndex })} data-testid="review-open-design">Open in Design</button>
+          </div>
+        {:else}
+          <p class="muted small">{project.sets.length ? 'Pick a card.' : 'This project has no sets to review.'}</p>
+        {/if}
+        {#if keysOpen}
+          <dl class="keys" data-testid="review-keys">
+            <dt>A</dt><dd>approve</dd>
+            <dt>N</dt><dd>needs changes</dd>
+            <dt>X</dt><dd>clear the mark</dd>
+            <dt>C</dt><dd>comment</dd>
+            <dt>J K ← →</dt><dd>next, previous</dd>
+            <dt>↑ ↓</dt><dd>row up, down</dd>
+            <dt>U</dt><dd>next still to review</dd>
+            <dt>Enter</dt><dd>large view</dd>
+            <dt>D</dt><dd>before and after</dd>
+            <dt>M</dt><dd>compare mode</dd>
+            <dt>G Esc</dt><dd>grid</dd>
+          </dl>
+        {/if}
+      </div>
+    </aside>
+  </div>
+  <div class="status" data-testid="review-status">
+    <span class="msg">{project.status}</span>
+    <span class="hint"><kbd>A</kbd> approve <kbd>N</kbd> needs changes <kbd>C</kbd> comment <kbd>J</kbd><kbd>K</kbd> next <kbd>U</kbd> to review <kbd>D</kbd> diff <kbd>?</kbd></span>
+  </div>
+</section>
+
+<style>
+  .rstage {
+    grid-row: 2 / -1;
+    grid-column: 1 / -1;
+    z-index: 5;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    font-size: 13px;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 8px;
+    border-bottom: 1px solid var(--line);
+    flex: none;
+    min-width: 0;
+  }
+  .seg {
+    display: inline-flex;
+    flex: none;
+  }
+  .seg button {
+    font-size: 12px;
+    padding: 2px 10px;
+    height: 24px;
+    border-radius: 0;
+  }
+  .seg button:first-child {
+    border-radius: 6px 0 0 6px;
+  }
+  .seg button:last-child {
+    border-radius: 0 6px 6px 0;
+  }
+  .seg button + button {
+    margin-left: -1px;
+  }
+  .seg button.on {
+    background: var(--sel);
+    border-color: var(--accent);
+    position: relative;
+    z-index: 1;
+  }
+  .sum {
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .spacer {
+    flex: 1;
+  }
+  .tog {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    white-space: nowrap;
+    flex: none;
+  }
+  .body {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 210px minmax(0, 1fr) 320px;
+  }
+  .left {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-right: 1px solid var(--line);
+    overflow: hidden;
+  }
+  h3 {
+    margin: 8px 10px 2px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    flex: none;
+  }
+  h3 .muted {
+    font-weight: 400;
+  }
+  .list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    flex: none;
+  }
+  .list button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    height: 24px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    font-size: 12px;
+    text-align: left;
+  }
+  .list button:hover {
+    background: var(--hover);
+  }
+  .list button.on {
+    background: var(--sel);
+  }
+  .lbl {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .num {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .sw {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    flex: none;
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+  }
+  .sw.unreviewed {
+    background: var(--muted);
+    box-shadow: none;
+  }
+  .sw.approved {
+    background: light-dark(#2a7d3f, #5fd17b);
+    box-shadow: none;
+  }
+  .sw.stale {
+    background: var(--warn);
+    box-shadow: none;
+  }
+  .sw.needs-changes {
+    background: var(--err);
+    box-shadow: none;
+  }
+  .sets {
+    flex: 1 1 auto;
+    min-height: 60px;
+    overflow: auto;
+  }
+  .sfilter {
+    margin: 2px 10px 4px;
+    height: 22px;
+    font-size: 12px !important;
+    flex: none;
+  }
+  .note {
+    margin: 2px 10px 4px;
+    font-size: 11.5px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+  .export {
+    flex: none;
+    border-top: 1px solid var(--line);
+    padding-bottom: 8px;
+  }
+  .btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 0 10px;
+  }
+  .btns button {
+    font-size: 12px;
+    height: 24px;
+    padding: 2px 8px;
+  }
+  .primary {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+    color: var(--on-accent);
+    font-weight: 600;
+  }
+  .centre {
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .large {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
+  .right {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-left: 1px solid var(--line);
+  }
+  .rhead {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 6px 0 10px;
+    border-bottom: 1px solid var(--line);
+    flex: none;
+    min-width: 0;
+  }
+  .cid {
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .cset {
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .nav {
+    width: 24px;
+    height: 22px;
+    padding: 0;
+    font-size: 14px;
+    line-height: 1;
+  }
+  .pv {
+    flex: 1 1 50%;
+    min-height: 140px;
+    display: flex;
+    border-bottom: 1px solid var(--line);
+  }
+  .rbody {
+    flex: 1 1 50%;
+    min-height: 0;
+    overflow: auto;
+    padding: 4px 10px 10px;
+  }
+  .why {
+    margin: 6px 0 0;
+    padding: 4px 8px;
+    font-size: 12px;
+    line-height: 1.4;
+    border-left: 3px solid var(--line-strong);
+  }
+  .why.stale {
+    border-left-color: var(--warn);
+  }
+  .small {
+    font-size: 12px;
+    margin: 6px 0 0;
+  }
+  .go {
+    display: flex;
+    gap: 4px;
+    margin-top: 8px;
+  }
+  .go button {
+    font-size: 12px;
+    height: 24px;
+    padding: 2px 8px;
+  }
+  .keys {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 2px 10px;
+    margin: 10px 0 0;
+    font-size: 12px;
+  }
+  .keys dt {
+    font-family: var(--mono);
+    color: var(--muted);
+  }
+  .keys dd {
+    margin: 0;
+  }
+  .link {
+    border: 0;
+    background: none;
+    padding: 0;
+    height: auto;
+    color: var(--accent);
+    font-size: inherit;
+    cursor: pointer;
+  }
+  .link:disabled {
+    color: var(--muted);
+    cursor: default;
+  }
+  .muted {
+    color: var(--muted);
+  }
+  .mono {
+    font-family: var(--mono);
+  }
+  .status {
+    flex: none;
+    display: flex;
+    gap: 12px;
+    height: 22px;
+    line-height: 22px;
+    padding: 0 10px;
+    border-top: 1px solid var(--line);
+    background: var(--bg-bar);
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .status .msg {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .status .hint {
+    flex: none;
+  }
+  kbd {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    padding: 0 3px;
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    margin-left: 4px;
+  }
+  @media (max-width: 1100px) {
+    .status .hint {
+      display: none;
+    }
+  }
+</style>

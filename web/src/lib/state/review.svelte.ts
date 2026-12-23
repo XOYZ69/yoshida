@@ -27,6 +27,15 @@ type Host = {
 	readonly project: Project;
 	/** Writes qa.json as one undo step. */
 	write: (next: QaDoc) => void;
+	/** A card was approved: what it was approved as, for a picture of it. */
+	approved?: (a: {
+		set: string;
+		index: number;
+		id: string;
+		hash: string;
+		values: Record<string, unknown>;
+		design: string;
+	}) => void;
 };
 
 export class Review {
@@ -143,17 +152,28 @@ export class Review {
 			this.#p.say("Resolve the open comments before approving.");
 			return;
 		}
+		const hash = this.hashes[this.#p.cardIndex];
 		this.#host.write(
 			withMark(
 				this.doc,
 				this.key,
 				c.id,
 				mark,
-				this.hashes[this.#p.cardIndex],
+				hash,
 				this.reviewer.stamp(),
 				this.content[this.#p.cardIndex],
 			),
 		);
+		const s = this.#p.currentSet;
+		if (mark === "approved" && s && hash)
+			this.#host.approved?.({
+				set: s.name,
+				index: this.#p.cardIndex,
+				id: c.id,
+				hash,
+				values: c.values,
+				design: s.design,
+			});
 	};
 
 	add = (text: string) => {

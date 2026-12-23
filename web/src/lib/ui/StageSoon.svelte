@@ -9,10 +9,13 @@ type Action = { label: string; run: () => void };
 let {
 	stage,
 	actions,
-}: { stage: Exclude<Stage, "design" | "data" | "project">; actions: Action[] } = $props();
+}: {
+	stage: Exclude<Stage, "design" | "data" | "project" | "review">;
+	actions: Action[];
+} = $props();
 
 const TEXT: Record<
-	Exclude<Stage, "design" | "data" | "project">,
+	Exclude<Stage, "design" | "data" | "project" | "review">,
 	{ title: string; later: string; today: string[] }
 > = {
 	translate: {
@@ -21,15 +24,6 @@ const TEXT: Record<
 			"The text of the cards per language, with a check that each translation still fits.",
 		today: [
 			"yoshida cannot translate cards yet: there is no translation format. A set per language, each with its own cards file, works until there is.",
-		],
-	},
-	review: {
-		title: "Review",
-		later:
-			"Review progress per set, thumbnails of every card, a before/after diff, and export.",
-		today: [
-			"In Design, approve a card or mark it as needing changes under the card data (keys A, N, U for the next card to review).",
-			"The QA overview (key O) lists every card's status; Export is in the top bar.",
 		],
 	},
 };

@@ -294,6 +294,9 @@
 	import DataStage from "./lib/data/DataStage.svelte";
 	import ProjectStage from "./lib/projectstage/ProjectStage.svelte";
 	import { ProjectStageUi } from "./lib/projectstage/state.svelte";
+	import ReviewStage from "./lib/review/ReviewStage.svelte";
+	import { ReviewStageUi } from "./lib/review/state.svelte";
+	import { forgetPictures } from "./lib/review/approved";
 	import type { Go as ProjectGo } from "./lib/projectstage/go";
 	import { cardText, hasBom, setCardValueById } from "./lib/data/cardsfile";
 	import { DataUi } from "./lib/data/state.svelte";
@@ -757,6 +760,25 @@
 	const review = new Review({
 		project,
 		write: (next) => writeQaDoc(next),
+		approved: (a) => reviewUi.keep(a),
+	});
+	/** The Review stage's filters, thumbnails and the pictures kept at approval. */
+	const reviewUi = new ReviewStageUi({
+		project,
+		engine,
+		review,
+		shown: () => project.stage === "review" && !loading,
+		idle: () =>
+			drawing === 0 &&
+			writing === 0 &&
+			!running &&
+			timer === undefined &&
+			gestureBase === null &&
+			!liveRunning &&
+			!busy &&
+			!switching,
+		checked: () => checkedKeys,
+		diagnosticKey: (d) => diagnosticKey(d),
 	});
 
 	// Keys of each list param (for `list.Key` suggestions): the current card's
@@ -1273,6 +1295,7 @@
 		}
 		await deleteProject(meta.id);
 		Watch.forget(meta.id);
+		void forgetPictures(meta.id);
 		await autosave.list();
 		if (meta.id === project.id) {
 			await closeProject();
@@ -2519,6 +2542,7 @@
 			if (g.filter !== undefined) v.filter = g.filter;
 			v.qa = g.qa ?? "all";
 		}
+		if (g.stage === "review") reviewUi.show(g.set, g.qa ?? "all");
 		setStage(g.stage);
 		if (g.stage !== "design") return;
 		if (g.diagnostic) {
@@ -5619,18 +5643,25 @@
 				redo={() => history.redo()}
 				go={projectGo}
 			/>
+		{:else if project.stage === "review"}
+			<ReviewStage
+				{project}
+				{review}
+				ui={reviewUi}
+				checks={projectUi}
+				{image}
+				{stale}
+				{exporter}
+				exportBusy={!!busy || !!editingComponent}
+				{goToCard}
+				go={projectGo}
+				undo={() => history.undo()}
+				redo={() => history.redo()}
+			/>
 		{:else if project.stage !== "design"}
 			<StageSoon
-				stage={project.stage === "review" ? "review" : "translate"}
-				actions={[
-					{ label: "Back to Design", run: () => setStage("design") },
-					...(project.stage === "review"
-							? [{ label: "Open the QA overview", run: () => {
-									setStage("design");
-									review.overviewOpen = true;
-								} }]
-							: []),
-				]}
+				stage="translate"
+				actions={[{ label: "Back to Design", run: () => setStage("design") }]}
 			/>
 		{/if}
 	</div>
