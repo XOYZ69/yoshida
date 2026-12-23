@@ -5,10 +5,18 @@
 // in the render worker one set at a time, so the editor stays usable and
 // Stop takes effect after the set in progress.
 import { type Diagnostic, type Engine, renderClock } from "../engine";
-import type { Files } from "../project";
+import { type Files, MANIFEST, textOf } from "../project";
 import type { Project } from "../state/project.svelte";
 import { loadPref, savePref } from "../ui/drag";
-import type { CardCheck } from "./todo";
+import { manifestSetName, readManifest } from "./manifest";
+import { type CardCheck, ownDiagnostics } from "./todo";
+
+/** Set names of yoshida.json by position. */
+function manifestNames(files: Files): string[] {
+	const d = files.get(MANIFEST);
+	const sets = readManifest(d ? textOf(d) : undefined).doc?.sets;
+	return Array.isArray(sets) ? sets.map((s, i) => manifestSetName(s, i)) : [];
+}
 
 export type Section = "overview" | "stats" | "settings";
 
@@ -146,9 +154,19 @@ export class ProjectStageUi {
 			try {
 				const r = await engine.checkCards(set, renderClock());
 				if (gen !== this.#gen) return;
+				// Only the set's own: the check repeats the whole project's.
+				const info = project.sets.find((s) => s.name === set);
+				const diagnostics = info
+					? ownDiagnostics(
+							r.diagnostics,
+							info,
+							project.sets,
+							manifestNames(files),
+						)
+					: r.diagnostics;
 				const next = new Map(this.checks);
 				next.set(set, {
-					diagnostics: r.diagnostics,
+					diagnostics,
 					files,
 					ms: performance.now() - t0,
 				});

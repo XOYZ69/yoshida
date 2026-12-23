@@ -35,6 +35,7 @@ import {
 	emptyValues,
 	missingCardAssets,
 	missingDesignAssets,
+	ownDiagnostics,
 	ownerOf,
 	projectTodo,
 	qaCounts,
@@ -498,6 +499,62 @@ eq(
 		qa: { unreviewed: 0, approved: 4, "needs-changes": 0, stale: 0 },
 	}),
 	"Nothing left to do",
+);
+
+// A card check repeats the whole project's problems: each set keeps only
+// its own, so checking more sets never counts a problem twice.
+const projectDiags = [
+	diag({ file: "cards/a.cards.json", card: "2", severity: "warning" }),
+	diag({ file: "cards/b.cards.json", card: "x", severity: "warning" }),
+	diag({ file: "yoshida.json", path: "/name", severity: "hint" }),
+	diag({ file: "yoshida.json", path: "/sets/1/back" }),
+	diag({ file: "components/x.component.json" }),
+];
+const checkOf = (extra = []) => ({
+	diagnostics: [...projectDiags, ...extra],
+	outdated: false,
+	ms: 5,
+});
+const twice = projectTodo({
+	sets,
+	diagnostics: projectDiags,
+	checks: new Map([
+		["a", checkOf([diag({ file: "designs/a.design.json", card: "3" })])],
+		["b", checkOf([diag({ file: "designs/a.design.json", card: "x" })])],
+		["c", checkOf()],
+	]),
+	statuses: (s) => s.cards.map(() => "unreviewed"),
+	has,
+	paths: () => [...files],
+	read,
+	manifestSets: ["a", "b"],
+});
+const [tA, tB] = twice.designs[0].sets;
+eq(
+	"a card check keeps only its set's own problems",
+	[
+		[tA.counts.errors, tA.counts.warnings],
+		[tB.counts.errors, tB.counts.warnings],
+		twice.designs[1].sets[0].problems.length,
+	],
+	[[1, 1], [2, 1], 0],
+);
+eq(
+	"checking every set counts each problem once",
+	[twice.counts.errors, twice.counts.warnings, twice.counts.hints],
+	[4, 2, 1],
+);
+eq(
+	"a card of the same id in another set's file is not this set's",
+	ownDiagnostics(
+		[
+			diag({ file: "cards/b.cards.json", card: "1" }),
+			diag({ file: "x.component.json", card: "1" }),
+		],
+		sets[0],
+		sets,
+	).map((d) => d.file),
+	["x.component.json"],
 );
 
 // 100 sets of 20 cards with 40 params stay quick.

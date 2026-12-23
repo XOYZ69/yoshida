@@ -322,6 +322,41 @@ export function ownerOf(
 	return { kind: "project" };
 }
 
+/**
+ * The diagnostics of a card check that are the set's own: of its card file,
+ * of its cards (in its design or a file it uses, such as a component), and
+ * of its entry in yoshida.json. A card check also reports the whole
+ * project's problems, which belong to the other sets and files (and would
+ * be counted again for every set checked).
+ */
+export function ownDiagnostics(
+	list: Diagnostic[],
+	set: Pick<SetInfo, "name" | "design" | "cards_file" | "cards">,
+	sets: Pick<SetInfo, "name" | "design" | "cards_file">[] = [],
+	manifestSets: string[] = [],
+): Diagnostic[] {
+	// Files of the other sets: a card of the same id there is not this one.
+	const others = new Set<string>();
+	for (const t of sets) {
+		if (t.name === set.name) continue;
+		if (t.design !== set.design) others.add(t.design);
+		if (t.cards_file && t.cards_file !== set.cards_file)
+			others.add(t.cards_file);
+	}
+	others.add("yoshida.json");
+	let ids: Set<string> | null = null;
+	return list.filter((d) => {
+		if (set.cards_file && d.file === set.cards_file) return true;
+		if (d.file === "yoshida.json") {
+			const m = /^\/sets\/(\d+)/.exec(d.path);
+			return !!m && manifestSets[+m[1]] === set.name;
+		}
+		if (!d.card || others.has(d.file)) return false;
+		ids ??= new Set(set.cards.map((c) => c.id));
+		return ids.has(d.card);
+	});
+}
+
 const parseJson = (text: string | undefined) => {
 	if (text === undefined) return undefined;
 	try {
@@ -381,7 +416,12 @@ export function projectTodo(input: TodoInput): ProjectTodo {
 			const mine = new Set(dt.problems.map(diagKey));
 			problems = uniqueDiagnostics([
 				...problems,
-				...check.diagnostics.filter((d) => !mine.has(diagKey(d))),
+				...ownDiagnostics(
+					check.diagnostics,
+					s,
+					sets,
+					input.manifestSets,
+				).filter((d) => !mine.has(diagKey(d))),
 			]);
 		}
 		const st: SetTodo = {
