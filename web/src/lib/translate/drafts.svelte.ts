@@ -45,7 +45,8 @@ type Place = Pick<StringEntry, "kind" | "file" | "card" | "key">;
 /** The strings of the open project that are drafts. */
 export class Drafts {
 	#marks = $state.raw<DraftMarks>({});
-	#for = "";
+	/** The key `#marks` belongs to; state, so that `sync` runs again after a `reset`, also for the same project. */
+	#for = $state("");
 	#project: Project;
 
 	constructor(project: Project) {

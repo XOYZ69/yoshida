@@ -808,6 +808,8 @@
 	const searchUi = new SearchUi();
 	/** The Translate stage's texts, filters and fit checks. */
 	const translateUi = new TranslateUi({ engine, project });
+	// In every stage: an example gets its id a moment after its first draft.
+	$effect(() => translateUi.drafts.sync());
 	/** Backups, and the snapshots kept before bulk changes. */
 	const backups = new Backups({
 		project,

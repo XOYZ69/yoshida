@@ -158,8 +158,6 @@ $effect(() => {
 	edits = new Map();
 });
 
-$effect(() => ui.drafts.sync());
-
 // ------------------------------------------------------------ rows
 
 const params = $derived(new Map(project.sets.map((s) => [s.name, s.params])));
