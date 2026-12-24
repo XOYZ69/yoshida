@@ -76,6 +76,8 @@ These are candidates for a later 1.x or 2 format. See [Limits and Versioning](@/
 - The **watch strip** shows cards, but there is no "fit across the watched cards", and no check of a whole set in the background while you design.
 - **Translation** in the editor: the Design canvas always shows the source language.
 - **Review:** there is no sheet view and the grid does not mark what changed in the thumbnails; the before/after needs an approval made in this browser. The overview of all comments (<kbd>O</kbd> in Design) lists the source language only.
+- **Very large projects** use a lot of memory: every background worker loads the project on its own, so a project of thousands of cards can take several GB and then draws on fewer workers than **Cores** allows.
+- **Layer limit:** the editor has no setting for it. The desktop app's built-in renderer takes `YOSHIDA_MAX_LAYERS` from the environment the app is started in, so an app started from the menu exports with the default limit.
 - **Backups** of a project linked to a folder can be saved inside that folder, where they become files of the project.
 - **Search** does not look into SVG files.
 - **Snapshots** are not part of a backup file, and opening a backup makes a new project instead of restoring into the open one.

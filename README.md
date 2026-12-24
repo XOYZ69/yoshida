@@ -48,7 +48,7 @@ New here? [Getting Started](https://yoshida.xoyz.dev/docs/getting-started/) take
 </p>
 
 - A **visual editor** in the browser: drag, resize and rotate layers, preview every card live
-- **Stages** for the rest of the work: a project overview with what is left to do, a card **grid** with spreadsheet paste and CSV import, **translation** into more languages with fit checks, and **review** with approvals (per language too) and before/after
+- **Stages** for the rest of the work: a project overview with what is left to do, a card **grid** with spreadsheet paste and CSV import, **translation** into more languages with fit checks, one list of every card that does not fit in any language and optional drafts from a service you choose, and **review** with approvals, comment pins and before/after (per language too)
 - Project-wide **search and replace**, backups and snapshots
 - **Layers** for shapes, text, images, QR codes, barcodes and groups (if something is missing, open an issue)
 - **Formulas** in almost every field: positions, colours and text that react to the card's data
@@ -56,7 +56,7 @@ New here? [Getting Started](https://yoshida.xoyz.dev/docs/getting-started/) take
 - **Rows and columns** that measure their content, for cost coins, pills and chips
 - **Gradients**, **SVG** art, rounded and clipped images, optional images with a placeholder
 - **Components**: share layers between designs with `include`
-- **Translation**: one design and card file, one strings file per language, `render --lang`
+- **Translation**: one design and card file, one strings file per language, `render --lang`, or export several languages at once in the editor
 - **Card data** from JSON or a CSV spreadsheet, one row per card
 - **Fast**: cards are drawn on several cores, in the editor and on the command line (`--jobs N`)
 - **Your file names**: `{set}_{id}_{lang}`, and on the desktop or in Chromium you choose where exports go
