@@ -1,5 +1,6 @@
 // The left panel of the Design stage does not scroll while its layer list
-// fits, also with a group in the design (the group bar above the list).
+// fits, also with a group in the design (the group bar above the list), and
+// the editor stays in the window when the page itself scrolls.
 //
 //   node tests/ui-panel-fit.mjs [http://localhost:4173/]
 import { chromium } from "playwright";
@@ -51,6 +52,21 @@ await fits("layers with a group");
 await p.setViewportSize({ width: 1600, height: 420 });
 await p.waitForTimeout(100);
 ok("a short window scrolls", (await over()) > 0);
+
+// Something that makes the page taller than the window must not move the
+// editor up when the page is scrolled.
+await p.setViewportSize({ width: 1600, height: 900 });
+const top = await p.evaluate(() => {
+	const tall = document.createElement("div");
+	tall.style.cssText =
+		"position:absolute;top:0;left:0;width:1px;height:4000px";
+	document.body.append(tall);
+	window.scrollTo(0, 500);
+	const app = document.querySelector(".app").getBoundingClientRect();
+	tall.remove();
+	return [app.top, app.bottom];
+});
+ok("a tall page does not move the editor", top[0] === 0 && top[1] === 900, top);
 
 ok("no page errors", errors.length === 0, errors.join("; "));
 await b.close();
