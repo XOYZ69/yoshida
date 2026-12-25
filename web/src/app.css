@@ -180,6 +180,9 @@
 
 html,
 body {
+	/* Scrolling past the end of a panel must not drag or bounce the whole
+	   window. */
+	overscroll-behavior: none;
 	margin: 0;
 	background: var(--bg);
 	color: var(--fg);
