@@ -193,6 +193,21 @@ body {
 		sans-serif;
 }
 
+/* The wide layout fills the window from a fixed body, so whatever makes the
+   page itself scroll, or a web view that keeps an old height after a resize,
+   cannot move the editor up and leave a blank below. It is the body and not the
+   editor: a fixed editor would be a stacking context of its own, and its menus
+   would open behind the floating windows. */
+@media (min-width: 901px) {
+	body {
+		position: fixed;
+		inset: 0;
+	}
+	#app {
+		height: 100%;
+	}
+}
+
 button,
 .button,
 select {

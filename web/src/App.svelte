@@ -6150,11 +6150,7 @@
 			"files fsplit editor psplit preview"
 			"files fsplit bsplit bsplit bsplit"
 			"files fsplit problems problems problems";
-		/* Fixed to the window, not 100vh tall in the page: whatever makes the
-		   page itself scroll, or a web view that keeps an old height after a
-		   resize, must not move the editor up and leave a blank below. */
-		position: fixed;
-		inset: 0;
+		height: 100%;
 	}
 	.design-stage {
 		display: contents;
@@ -6890,7 +6886,6 @@
 		.app,
 		.app.build {
 			/* Stacked panels are taller than the window: the page scrolls. */
-			position: static;
 			/* minmax(0, …): a wide code line must not widen the page. */
 			grid-template-columns: minmax(0, 1fr);
 			grid-template-rows: auto auto 60vh auto 240px;
