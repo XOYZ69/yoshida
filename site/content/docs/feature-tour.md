@@ -137,6 +137,26 @@ yoshida render my-game --out out --sheet 10x7
 
 `canvas.dpi` and `canvas.bleed` in the design make the files print ready. The editor exports PNG, ZIP and PDF with the same options, and deck sheets from its export dialog. Details: [Command Line](@/docs/command-line.md#yoshida-render), [Builder](@/docs/builder.md).
 
+## Translation
+
+A project can be made in more than one language: the designs and cards stay in one, and each other language has its texts in `lang/<code>.strings.json`, drawn with `yoshida render --lang`. Details: [Translation](@/docs/translation.md).
+
+```json
+"languages": { "source": "de", "targets": ["en"] }
+```
+
+## The editor
+
+The [editor](@/docs/builder.md) has five stages for the parts of the work:
+
+- [**Project**](@/docs/builder-project.md): what is left to do per design and set, stats, settings and [backups](@/docs/search-and-backup.md).
+- [**Design**](@/docs/builder-canvas.md): the canvas with layers and params, and a strip of real cards under it.
+- [**Data**](@/docs/builder-data.md): all cards in a grid, and import from a spreadsheet.
+- [**Translate**](@/docs/translation.md#in-the-editor): every text beside its translation, with fit checks.
+- [**Review**](@/docs/qa-review.md): approve cards and see what changed since.
+
+[Search and replace](@/docs/search-and-backup.md) works across every file of the project.
+
 ## Errors that help
 
 `yoshida check` and the editor's Problems panel report every problem with its file, line, column, a code and often a hint such as "did you mean `title`?". Details: [Diagnostics](@/docs/diagnostics.md).

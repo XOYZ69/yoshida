@@ -26,6 +26,15 @@ export const tagLabels: Record<LayerTag, string> = {
 	gray: "Gray",
 };
 
+/**
+ * A tag's name in the menu. Other palettes (settings/prefs.ts) draw it in
+ * another colour, so there it goes by its place and the word in the file.
+ */
+export const tagLabel = (tag: LayerTag, standard: boolean) =>
+	standard
+		? tagLabels[tag]
+		: `Colour ${layerTags.indexOf(tag) + 1} ("${tag}" in the design file)`;
+
 export const isTag = (v: unknown): v is LayerTag =>
 	typeof v === "string" && (layerTags as readonly string[]).includes(v);
 

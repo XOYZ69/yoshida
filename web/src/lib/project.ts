@@ -80,7 +80,8 @@ export async function filesFromInput(
 		const parts = (f.webkitRelativePath || f.name).split("/");
 		if (parts.length > 1) name = parts[0];
 		const rel = parts.length > 1 ? parts.slice(1) : parts;
-		if (rel.some((p) => skipDirs.has(p))) continue;
+		// Folders the CLI skips; a file of that name stays.
+		if (rel.slice(0, -1).some((p) => skipDirs.has(p))) continue;
 		files.set(rel.join("/"), new Uint8Array(await f.arrayBuffer()));
 	}
 	return { name, files };
@@ -185,11 +186,98 @@ export function parseCsv(text: string): string[][] {
 	return rows;
 }
 
+/**
+ * A card data file's CSV as the core reads it (src/core/project.zig,
+ * parseCsv): RFC 4180, a quote only at the start of a cell. Throws where the
+ * core reports [1202], so a file it cannot read is never rewritten from a
+ * guess. `crlf`: the first record ends with "\r\n" (a break inside a quoted
+ * cell does not count).
+ */
+export function parseCardsCsv(text: string): {
+	rows: string[][];
+	crlf: boolean;
+} {
+	const rows: string[][] = [];
+	const n = text.length;
+	let i = text.startsWith("﻿") ? 1 : 0;
+	let crlf: boolean | null = null;
+	const fail = (at: number, msg: string): never => {
+		let line = 1;
+		for (
+			let k = text.indexOf("\n");
+			k >= 0 && k < at;
+			k = text.indexOf("\n", k + 1)
+		)
+			line++;
+		throw new Error(`line ${line}: ${msg}`);
+	};
+	const hint = "; quote the whole field and double inner quotes";
+	if (i >= n) return { rows, crlf: false };
+	let row: string[] = [];
+	for (;;) {
+		const start = i;
+		let cell = "";
+		if (text[i] === '"') {
+			i++;
+			for (;;) {
+				const q = text.indexOf('"', i);
+				if (q < 0) fail(start, "unterminated quoted field");
+				cell += text.slice(i, q);
+				if (text[q + 1] === '"') {
+					cell += '"';
+					i = q + 2;
+					continue;
+				}
+				i = q + 1;
+				break;
+			}
+			const ch = text[i];
+			if (i < n && ch !== "," && ch !== "\n" && ch !== "\r")
+				fail(i, `unexpected character after a quoted field${hint}`);
+		} else {
+			for (; i < n; i++) {
+				const ch = text[i];
+				if (ch === "," || ch === "\n" || ch === "\r") break;
+				if (ch === '"') fail(i, `quote inside an unquoted field${hint}`);
+			}
+			cell = text.slice(start, i);
+		}
+		row.push(cell);
+		if (text[i] === ",") {
+			i++;
+			continue;
+		}
+		let end = "";
+		if (text[i] === "\r") {
+			i++;
+			end = "\r";
+		}
+		if (text[i] === "\n") {
+			i++;
+			end += "\n";
+		}
+		if (crlf === null && end) crlf = end === "\r\n";
+		if (!(row.length === 1 && row[0] === "")) rows.push(row);
+		row = [];
+		if (i >= n) break;
+	}
+	return { rows, crlf: !!crlf };
+}
+
+/** A CSV header name as the core reads it: spaces (only) around it do not count. */
+export const csvName = (h: string) => h.replace(/^ +| +$/g, "");
+
 export function writeCsv(rows: string[][]): string {
 	const q = (s: string) =>
 		/[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 	return `${rows.map((r) => r.map(q).join(",")).join("\n")}\n`;
 }
+
+/** Reading and writing a card file's CSV for the design's renames: strict, as the core reads it. */
+export const cardsCsv = {
+	parse: (t: string) => parseCardsCsv(t).rows,
+	write: writeCsv,
+};
 
 // ---------------------------------------------------------------- card edits
 
@@ -205,8 +293,8 @@ export function setCardValue(
 	value: unknown,
 ): string {
 	if (path.endsWith(".csv")) {
-		const rows = parseCsv(text);
-		let col = rows[0].indexOf(param);
+		const rows = parseCardsCsv(text).rows;
+		let col = rows[0].findIndex((h) => csvName(h) === param);
 		if (col < 0) {
 			if (value === undefined) return text;
 			rows[0].push(param);
@@ -273,9 +361,9 @@ export function editCardList(
 	let cards: unknown[] = [];
 	let doc: Record<string, unknown> = {};
 	if (csv) {
-		rows = parseCsv(text);
+		rows = parseCardsCsv(text).rows;
 		if (!rows.length) rows = [["id"]];
-		if (!rows[0].includes("id")) {
+		if (!rows[0].some((h) => csvName(h) === "id")) {
 			rows[0].unshift("id");
 			for (const r of rows.slice(1)) r.unshift("");
 		}
@@ -284,7 +372,7 @@ export function editCardList(
 		if (!Array.isArray(doc.cards)) doc.cards = [];
 		cards = doc.cards as unknown[];
 	}
-	const idCol = csv ? rows[0].indexOf("id") : -1;
+	const idCol = csv ? rows[0].findIndex((h) => csvName(h) === "id") : -1;
 	const count = csv ? rows.length - 1 : cards.length;
 	let index = 0;
 
@@ -442,15 +530,25 @@ export function projectZip(name: string, files: Files): Uint8Array {
 	return zipSync(out, { level: 6 });
 }
 
+/** Where a backup keeps what only the browser had (lib/backup/archive.ts), inside the project folder. */
+export const EDITOR_DATA_DIR = ".yoshida/editor/";
+
 /**
  * Files of a project file (`.yoshida`, or a plain zip from older exports).
  * A single top folder (as projectZip writes) is removed and becomes the name.
+ * `editor`: the files under `.yoshida/editor/` (a backup's browser data),
+ * by their path below it; they are not project files. Throws when the
+ * archive has an unsafe path or unpacks past the bounds (readZip).
  */
-export function filesFromZip(data: Uint8Array): {
+export function filesFromZip(
+	data: Uint8Array,
+	limits?: ZipLimits,
+): {
 	name: string | null;
 	files: Files;
+	editor: Files;
 } {
-	const all = unzipSync(data);
+	const all = readZip(data, limits);
 	const paths = Object.keys(all).filter(
 		(p) =>
 			!p.endsWith("/") &&
@@ -463,12 +561,80 @@ export function filesFromZip(data: Uint8Array): {
 			? first.length + 1
 			: 0;
 	const files: Files = new Map();
+	const editor: Files = new Map();
 	for (const p of paths) {
 		const rel = p.slice(strip);
-		if (rel.split("/").some((x) => skipDirs.has(x) || x === "..")) continue;
+		if (rel.startsWith(EDITOR_DATA_DIR)) {
+			editor.set(rel.slice(EDITOR_DATA_DIR.length), all[p]);
+			continue;
+		}
+		// Folders the CLI skips (out/, .git/, ...); a file of that name stays.
+		if (
+			rel
+				.split("/")
+				.slice(0, -1)
+				.some((x) => skipDirs.has(x))
+		)
+			continue;
 		files.set(rel, all[p]);
 	}
-	return { name: strip ? first : null, files };
+	return { name: strip ? first : null, files, editor };
+}
+
+/** Bounds on what an archive may unpack to. */
+export type ZipLimits = { maxBytes?: number; maxFiles?: number };
+/** At most this much unpacked from one archive. */
+export const ZIP_MAX_BYTES = 1024 * 1024 * 1024;
+/** At most this many entries in one archive. */
+export const ZIP_MAX_FILES = 50_000;
+
+/** Why an entry name of an archive is not a safe relative path, or "". */
+export function unsafeZipPath(name: string): string {
+	if (name.includes("\\")) return "has a backslash";
+	if (name.startsWith("/")) return "is absolute";
+	if (/^[A-Za-z]:/.test(name)) return "starts with a drive";
+	const segs = name.replace(/\/$/, "").split("/");
+	if (segs.some((s) => s === "" || s === "." || s === ".."))
+		return "has an empty, '.' or '..' part";
+	return "";
+}
+
+/**
+ * The entries of an archive from elsewhere, after checking every name is a
+ * safe relative path and the sizes the archive declares stay within the
+ * bounds (fflate unpacks no entry past its declared size). Throws, naming
+ * the problem, before anything is unpacked.
+ */
+export function readZip(
+	data: Uint8Array,
+	limits: ZipLimits = {},
+): Record<string, Uint8Array> {
+	const maxBytes = limits.maxBytes ?? ZIP_MAX_BYTES;
+	const maxFiles = limits.maxFiles ?? ZIP_MAX_FILES;
+	let bytes = 0;
+	let count = 0;
+	let bad = "";
+	unzipSync(data, {
+		filter: (f) => {
+			count++;
+			bytes += f.originalSize;
+			if (!bad) {
+				const why = unsafeZipPath(f.name);
+				if (why) bad = `'${f.name.slice(0, 80)}' ${why}`;
+			}
+			return false;
+		},
+	});
+	if (bad) throw new Error(`the archive is refused: the path ${bad}`);
+	if (count > maxFiles)
+		throw new Error(
+			`the archive is refused: it has more than ${maxFiles.toLocaleString("en")} files`,
+		);
+	if (bytes > maxBytes)
+		throw new Error(
+			`the archive is refused: it unpacks to more than ${Math.round(maxBytes / 1048576).toLocaleString("en")} MB`,
+		);
+	return unzipSync(data);
 }
 
 // ---------------------------------------------------------------- manifest settings
@@ -478,36 +644,10 @@ export const MANIFEST = "yoshida.json";
 /** Range of the manifest's utc_offset, in hours. */
 export const UTC_OFFSET_LIMIT = 14;
 
-/** The manifest's utc_offset in hours; 0 when absent or not a valid number. */
-export function utcOffsetOf(text: string | undefined): number {
-	if (!text) return 0;
-	try {
-		const v = JSON.parse(text)?.utc_offset;
-		return typeof v === "number" && Math.abs(v) <= UTC_OFFSET_LIMIT ? v : 0;
-	} catch {
-		return 0;
-	}
-}
-
-/**
- * The manifest text with utc_offset set to `hours` (the key is left out when
- * 0). A missing manifest starts as `{ "format": 1 }`. Other keys keep their
- * order. Throws when the existing text is not JSON.
- */
-export function withUtcOffset(text: string | undefined, hours: number): string {
-	const doc: Record<string, unknown> = text?.trim()
-		? JSON.parse(text)
-		: { format: 1 };
-	if (!doc || typeof doc !== "object" || Array.isArray(doc))
-		throw new Error("yoshida.json is not an object");
-	if (hours === 0) delete doc.utc_offset;
-	else doc.utc_offset = hours;
-	return formatJson(doc);
-}
-
 /** A set entry of the manifest. */
 export type ManifestSet = {
 	name: string;
+	title?: string;
 	design: string;
 	cards?: string;
 	group?: string;
@@ -543,7 +683,9 @@ export function newProjectFiles(name: string, stem: string): Files {
 	return new Map([
 		[
 			MANIFEST,
-			enc.encode(withSet(formatJson({ format: 1, name }), { name: stem, design, cards })),
+			enc.encode(
+				withSet(formatJson({ format: 1, name }), { name: stem, design, cards }),
+			),
 		],
 		[design, enc.encode(blankDesign(name))],
 		[cards, enc.encode(blankCards(design, name))],
@@ -554,5 +696,7 @@ export function newProjectFiles(name: string, stem: string): Files {
 export function groupSets<T extends { group: string }>(list: T[]): T[] {
 	const order: string[] = [];
 	for (const s of list) if (!order.includes(s.group)) order.push(s.group);
-	return [...list].sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
+	return [...list].sort(
+		(a, b) => order.indexOf(a.group) - order.indexOf(b.group),
+	);
 }

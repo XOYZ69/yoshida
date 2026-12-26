@@ -3,7 +3,9 @@
 // a few lines, what each level means. The server's default is preselected;
 // nothing leaves the browser until a button here is pressed. When the
 // server locks the level, this is a banner without a choice.
+import { keptWhere } from "../desktop";
 import Icon from "../ui/Icon.svelte";
+import type { Level } from "./core";
 import {
 	confirmNotice,
 	defaultLevel,
@@ -11,7 +13,6 @@ import {
 	openSettings,
 	telemetry,
 } from "./state.svelte";
-import type { Level } from "./core";
 
 const locked = $derived(lockedLevel());
 let pick: Level = $state(defaultLevel());
@@ -45,13 +46,13 @@ function details() {
 	{:else if locked === "basic"}
 		<p>
 			The server that hosts this editor counts <b>anonymous visits</b> (one ping per
-			session, no ID in your browser, no address stored). Extra statistics are
+			session, no ID {keptWhere()}, no address stored). Extra statistics are
 			turned off, and you cannot change that here.
 		</p>
 	{:else}
 		<p>
-			Your projects, cards and images never leave your browser. This server can count
-			how the editor is used. Counts stay on the server that hosts this editor, are
+			This server can count how the editor is used, never what is in your projects,
+			cards or images. Counts stay on the server that hosts this editor, are
 			kept {retention}, and go nowhere else.
 		</p>
 		<div class="levels" role="radiogroup" aria-label="Level">

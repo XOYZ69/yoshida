@@ -3,7 +3,7 @@ title = "Builder: Problems"
 description = "Every error, warning and hint in one panel, with jump-to-source."
 +++
 
-The **Problems** panel is the one place for every [diagnostic](@/docs/diagnostics.md): errors, warnings and hints for the design, the card files and the manifest.
+The **Problems** panel of the Design stage lists every [diagnostic](@/docs/diagnostics.md): errors, warnings and hints for the design, the card files and the manifest. For the whole project at once, set by set, use the [Project stage](@/docs/builder-project.md#overview).
 
 ## Reading it
 

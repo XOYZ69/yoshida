@@ -19,11 +19,6 @@
 	/* Filled accent surfaces (active toggles, primary buttons) and the text on them. */
 	--accent-strong: #3a62d8;
 	--on-accent: #ffffff;
-	/* Text on filled error / hint badges. */
-	--on-status: light-dark(#ffffff, #1a1814);
-	--err: light-dark(#c8321f, #ff6b5c);
-	--warn: light-dark(#e0a100, #f0b429);
-	--warn-text: light-dark(#96620a, #f0b429);
 	--check-a: light-dark(#ebe5d8, #2a2621);
 	--check-b: light-dark(#f7f3ea, #322d27);
 	/* Behind color swatches: the same in both themes, so a see-through color looks the same too. */
@@ -36,18 +31,6 @@
 	--logo-ink: light-dark(#ffffff, #1b1b1f);
 	/* File type icons in the Files tab (editor only). Each one is at least
 	   3:1 against --bg, --hover and --sel in both themes. */
-	/* Components (layers shared between designs); groups use the accent. */
-	--component: light-dark(#b23cc4, #e08cf0);
-	/* Colour tags of layers, mixed faintly into the row in the layer list. */
-	--tag-red: light-dark(#d9412e, #ff6b5c);
-	--tag-orange: light-dark(#e07a10, #f59a3c);
-	--tag-yellow: light-dark(#d4a900, #f0c63c);
-	--tag-green: light-dark(#2f8a3e, #5cc46c);
-	--tag-teal: light-dark(#0f8a8a, #3cc4c0);
-	--tag-blue: light-dark(#3b6cf6, #6e93ff);
-	--tag-purple: light-dark(#8a4fd6, #b48cff);
-	--tag-pink: light-dark(#c2387a, #f07ab0);
-	--tag-gray: light-dark(#6b7480, #9eabbc);
 	--file-design: light-dark(#3b6cf6, #6e93ff);
 	--file-component: var(--component);
 	--file-cards: light-dark(#2f8a3e, #5cc46c);
@@ -60,6 +43,133 @@
 	--mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
+/* The colour themes: every colour that means something (status, layer tags,
+   file types, code). The user picks one in the settings (settings/prefs.ts);
+   data-palette on any other element shows that theme there. Each theme sets
+   the status and tag colours, so nothing is left over from another.
+   tests/settings.mjs simulates colour blindness on them.
+
+   --err, --warn-text and --ok are text colours (4.5:1 on the backgrounds);
+   --warn is the lighter fill of warning marks. --on-status is the text on
+   filled --err and --ok, --on-warn the text on --warn. */
+:root,
+[data-palette="standard"] {
+	--err: light-dark(#c8321f, #ff6b5c);
+	--warn: light-dark(#e0a100, #f0b429);
+	--warn-text: light-dark(#96620a, #f0b429);
+	--ok: light-dark(#2a7d3f, #5fd17b);
+	--on-status: light-dark(#ffffff, #1a1814);
+	--on-warn: #1a1814;
+	/* Tags are mixed faintly into the row in the layer list. Components are
+	   layers shared between designs; groups use the accent. */
+	--component: light-dark(#b23cc4, #e08cf0);
+	--tag-red: light-dark(#d9412e, #ff6b5c);
+	--tag-orange: light-dark(#e07a10, #f59a3c);
+	--tag-yellow: light-dark(#d4a900, #f0c63c);
+	--tag-green: light-dark(#2f8a3e, #5cc46c);
+	--tag-teal: light-dark(#0f8a8a, #3cc4c0);
+	--tag-blue: light-dark(#3b6cf6, #6e93ff);
+	--tag-purple: light-dark(#8a4fd6, #b48cff);
+	--tag-pink: light-dark(#c2387a, #f07ab0);
+	--tag-gray: light-dark(#6b7480, #9eabbc);
+	/* The JSON editor and expression inputs. */
+	--syn-key: light-dark(#8b3d8f, #d9a6f2);
+	--syn-string: light-dark(#2f7a3a, #9bd49a);
+	--syn-number: light-dark(#b1560f, #f2b277);
+	--syn-keyword: light-dark(#2856c7, #8fb0ff);
+	--syn-ref: light-dark(#b0347f, #f08cc8);
+	--syn-param: light-dark(#0b7a87, #6fd0d8);
+	--syn-hole: light-dark(rgba(59, 108, 246, 0.09), rgba(110, 147, 255, 0.14));
+}
+
+/* Red-green safe (protanopia, deuteranopia): dark red, yellow and blue.
+   The tags are Okabe and Ito's eight colours and a dark indigo. */
+[data-palette="red-green"] {
+	--err: light-dark(#842300, #ff7f3f);
+	--warn: light-dark(#dca000, #ffe27a);
+	--warn-text: light-dark(#8a6a00, #ffe27a);
+	--ok: light-dark(#0062b8, #6cb6ff);
+	--component: light-dark(#b34e00, #f0a060);
+	--tag-red: #d55e00;
+	--tag-orange: #e69f00;
+	--tag-yellow: #f0e442;
+	--tag-green: #009e73;
+	--tag-teal: #56b4e9;
+	--tag-blue: #0072b2;
+	--tag-purple: light-dark(#332288, #7d6fd6);
+	--tag-pink: #cc79a7;
+	--tag-gray: light-dark(#6b7480, #b8c0cc);
+}
+
+/* Blue-yellow safe (tritanopia): red, teal and brown or yellow. */
+[data-palette="blue-yellow"] {
+	--err: light-dark(#d3042d, #ff5b86);
+	--warn: light-dark(#e0a100, #fbeb5c);
+	--warn-text: light-dark(#653500, #fbeb5c);
+	--ok: light-dark(#027486, #1fb895);
+	--component: light-dark(#b34e00, #f0a060);
+	--tag-red: light-dark(#ef3502, #ef2635);
+	--tag-orange: light-dark(#dc9804, #ffac8b);
+	--tag-yellow: light-dark(#896a08, #b78d00);
+	--tag-green: light-dark(#2ba20e, #3b8608);
+	--tag-teal: light-dark(#00c8bb, #0fd4d3);
+	--tag-blue: light-dark(#024fc5, #4f90fe);
+	--tag-purple: light-dark(#ab86fe, #c7acfd);
+	--tag-pink: light-dark(#990073, #b8349b);
+	--tag-gray: light-dark(#4b4050, #d1ecf2);
+	--file-design: light-dark(#0484f7, #356eec);
+	--file-cards: light-dark(#264e04, #38f998);
+	--file-json: light-dark(#945f06, #986e03);
+	--file-font: light-dark(#7b33b9, #bf80fe);
+	--file-markdown: light-dark(#006f5d, #0dbcae);
+	--file-pdf: light-dark(#c41937, #ffa682);
+	--file-text: light-dark(#707797, #e0e6fe);
+	--file-image: light-dark(#8f0453, #f24e76);
+	--syn-key: light-dark(#842eb1, #ffb7e9);
+	--syn-string: light-dark(#3e6006, #90d42c);
+	--syn-number: light-dark(#a45103, #b38704);
+	--syn-keyword: light-dark(#4119a5, #7086ff);
+	--syn-ref: light-dark(#762601, #ff5972);
+	--syn-param: light-dark(#017490, #3dfffd);
+}
+
+/* By lightness: errors, warnings and approvals differ in lightness alone, and
+   the tags are its steps, dark to light, along one run of hues (viridis). */
+[data-palette="lightness"] {
+	--err: light-dark(#5a0a00, #dd6a3c);
+	--warn: light-dark(#d9a13a, #ffee80);
+	--warn-text: light-dark(#935e06, #ffee80);
+	--ok: light-dark(#044382, #58bdf5);
+	--component: light-dark(#b34e00, #f0a060);
+	--tag-red: light-dark(#440154, #5b2a86);
+	--tag-orange: light-dark(#472d7b, #5a4fa3);
+	--tag-yellow: light-dark(#3b528b, #4a6cb0);
+	--tag-green: light-dark(#2c728e, #3a88ab);
+	--tag-teal: light-dark(#21918c, #2ba59f);
+	--tag-blue: light-dark(#28ae80, #35bd8c);
+	--tag-purple: light-dark(#5ec962, #6dd571);
+	--tag-pink: light-dark(#addc30, #b9e548);
+	--tag-gray: light-dark(#fde725, #fdef7a);
+}
+
+[data-palette="red-green"],
+[data-palette="lightness"] {
+	--file-design: light-dark(#023b93, #5865eb);
+	--file-cards: light-dark(#008bd8, #0186a2);
+	--file-json: light-dark(#c36701, #f7c502);
+	--file-font: light-dark(#5845cd, #c58cfe);
+	--file-markdown: light-dark(#0d9580, #1ac9ab);
+	--file-pdf: light-dark(#b20737, #ff723d);
+	--file-text: light-dark(#4f6580, #d0ecfe);
+	--file-image: light-dark(#760458, #d73260);
+	--syn-key: light-dark(#740063, #ba7ba4);
+	--syn-string: light-dark(#535ae0, #a0c0ff);
+	--syn-number: light-dark(#732700, #ffca74);
+	--syn-keyword: light-dark(#0b2eac, #6486fe);
+	--syn-ref: light-dark(#c71e50, #ff6627);
+	--syn-param: light-dark(#067492, #7afeed);
+}
+
 :root[data-theme="light"] {
 	color-scheme: light;
 }
@@ -70,6 +180,9 @@
 
 html,
 body {
+	/* Scrolling past the end of a panel must not drag or bounce the whole
+	   window. */
+	overscroll-behavior: none;
 	margin: 0;
 	background: var(--bg);
 	color: var(--fg);
@@ -78,6 +191,21 @@ body {
 		-apple-system,
 		"Segoe UI",
 		sans-serif;
+}
+
+/* The wide layout fills the window from a fixed body, so whatever makes the
+   page itself scroll, or a web view that keeps an old height after a resize,
+   cannot move the editor up and leave a blank below. It is the body and not the
+   editor: a fixed editor would be a stacking context of its own, and its menus
+   would open behind the floating windows. */
+@media (min-width: 901px) {
+	body {
+		position: fixed;
+		inset: 0;
+	}
+	#app {
+		height: 100%;
+	}
 }
 
 button,
@@ -139,17 +267,6 @@ textarea {
 	max-width: 100%;
 }
 
-/* Syntax colours for the JSON editor and expression inputs. */
-:root {
-	--syn-key: light-dark(#8b3d8f, #d9a6f2);
-	--syn-string: light-dark(#2f7a3a, #9bd49a);
-	--syn-number: light-dark(#b1560f, #f2b277);
-	--syn-keyword: light-dark(#2856c7, #8fb0ff);
-	--syn-ref: light-dark(#b0347f, #f08cc8);
-	--syn-param: light-dark(#0b7a87, #6fd0d8);
-	--syn-hole: light-dark(rgba(59, 108, 246, 0.09), rgba(110, 147, 255, 0.14));
-}
-
 /* While a splitter, window or grip is dragged: no text selection, no iframe/canvas stealing the pointer. */
 body.dragging-ui {
 	user-select: none;
@@ -205,7 +322,8 @@ body.dragging-ui {
 .btn-group > :not(:first-child) {
 	border-left: 1px solid var(--line);
 }
-.btn-group > button:hover:not(:disabled):not(.active):not([aria-selected="true"]) {
+.btn-group
+	> button:hover:not(:disabled):not(.active):not([aria-selected="true"]) {
 	background: var(--hover);
 }
 .btn-group > button.active,
@@ -332,4 +450,24 @@ body.dragging-ui {
 	letter-spacing: 0.05em;
 	color: var(--muted);
 	white-space: nowrap;
+}
+
+/* The mark of a problem without room for words: an error is a round dot, a
+   warning a triangle, so the shape tells them apart as well as the colour. */
+.sev-dot {
+	flex: none;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--err);
+}
+.sev-dot.warning {
+	width: 9px;
+	height: 8px;
+	border-radius: 0;
+	background: var(--warn-text);
+	clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+.sev-dot.hint {
+	background: var(--muted);
 }

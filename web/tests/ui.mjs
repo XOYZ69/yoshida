@@ -8,6 +8,7 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { unzipSync } from "fflate";
 import { chromium } from "playwright";
+import "./downloads.mjs";
 
 const base =
 	process.argv[2] ?? process.env.BASE_URL ?? "http://localhost:4173/";
@@ -21,6 +22,25 @@ const ctx = await b.newContext({
 	acceptDownloads: true,
 });
 const p = await ctx.newPage();
+
+// The builder keeps a Files or Card tab picked in the Advanced view; these
+// checks peek at files there and go back to the builder tab they came from.
+let navBack = -1;
+async function toAdvanced() {
+	const i = await p
+		.locator("[data-testid=nav-panel] .tabs button")
+		.evaluateAll((bs) => bs.findIndex((b) => b.classList.contains("active")));
+	if (i >= 0) navBack = i;
+	await p.click('button[role=tab]:has-text("Advanced")');
+}
+async function toBuilder() {
+	await p.click('button[role=tab]:has-text("Builder")');
+	if (navBack >= 0)
+		await p
+			.locator("[data-testid=nav-panel] .tabs button")
+			.nth(navBack)
+			.click();
+}
 const logs = [];
 let failed = 0;
 p.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
@@ -49,19 +69,23 @@ const rendered = () =>
 
 await p.goto(base);
 await rendered();
-ok("loads the poker example", (await p.textContent(".pname")) === "poker", await status());
+ok(
+	"loads the poker example",
+	(await p.textContent(".pname")) === "poker",
+	await status(),
+);
 
 async function fileText(path) {
-	await p.click('button[role=tab]:has-text("Advanced")');
-	await p.click('aside.files .tabs button:has-text("Files")');
-	await p.click(`aside.files li[data-path="${path}"] .row`);
+	await toAdvanced();
+	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
+	await p.click(`[data-testid=side-panel] li[data-path="${path}"] .row`);
 	await p.waitForSelector(".cm-content");
 	const t = await p.evaluate(() => {
 		const el = document.querySelector(".cm-content");
 		const v = el.cmView?.view ?? el.cmTile?.view;
 		return v ? v.state.doc.toString() : el.innerText;
 	});
-	await p.click('button[role=tab]:has-text("Builder")');
+	await toBuilder();
 	return t;
 }
 const design = "designs/number.design.json";
@@ -104,8 +128,10 @@ const L = (d, id) => flat(d.layers).find((l) => l.id === id);
 const newGroups = (d) => d.layers.filter((l) => l.type === "group");
 ok(
 	"align left changes positions",
-	JSON.stringify(L(before, "index_rank")) !== JSON.stringify(L(after, "index_rank")) ||
-		JSON.stringify(L(before, "ace_pip")) !== JSON.stringify(L(after, "ace_pip")),
+	JSON.stringify(L(before, "index_rank")) !==
+		JSON.stringify(L(after, "index_rank")) ||
+		JSON.stringify(L(before, "ace_pip")) !==
+			JSON.stringify(L(after, "ace_pip")),
 	JSON.stringify([
 		L(after, "index_rank").box ?? L(after, "index_rank").at,
 		L(after, "ace_pip").box,
@@ -232,7 +258,11 @@ after = JSON.parse(await fileText(design));
 ok("undo back to no group", !newGroups(after).length);
 
 // Themed selects
-await p.locator(".toolbar .picker .current").click();
+await p
+	.locator(
+		'[data-testid=design-toolbar] [aria-label="Card shown in the preview"] .current',
+	)
+	.click();
 const pickerSearch = p.locator('.pop input[aria-label="Search cards"]');
 await pickerSearch.waitFor();
 await pickerSearch.fill("7D");
@@ -240,8 +270,10 @@ await pickerSearch.press("Enter");
 await settle();
 ok(
 	"card picker search",
-	(await p.textContent(".picker .current")).includes("7D"),
-	await p.textContent(".picker .current"),
+	(
+		await p.textContent('[aria-label="Card shown in the preview"] .current')
+	).includes("7D"),
+	await p.textContent('[aria-label="Card shown in the preview"] .current'),
 );
 ok(
 	"no native selects left",
@@ -250,7 +282,7 @@ ok(
 );
 
 // Param rename
-await p.click('.left .tabs button:has-text("Params")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Params")');
 await p.click('.param .head:has(.mono:text-is("rank"))');
 const nameInput = p.locator(".param.open input.mono").first();
 await nameInput.fill("value");
@@ -279,7 +311,7 @@ ok(
 );
 
 // Card list
-await p.click('.left .tabs button:has-text("Card data")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Card data")');
 const cardCount = async () =>
 	Number((await p.textContent(".cards-head .muted")).replace(/\D/g, ""));
 const c0 = await cardCount();
@@ -296,13 +328,17 @@ await idInput.press("Enter");
 await settle();
 // The list is virtualized and has 40 cards: search to bring the row in.
 // Poker cards have no name param, so the row shows the id as its name.
-const cardSearch = p.locator('.left .cards input[aria-label="Search cards"]');
+const cardSearch = p.locator(
+	'[data-testid=nav-panel] .cards input[aria-label="Search cards"]',
+);
 await cardSearch.fill("renamed");
 await p.waitForTimeout(150);
 ok(
 	"rename card",
 	(await p
-		.locator('.left .cards [role=option] .name:text-is("renamed")')
+		.locator(
+			'[data-testid=nav-panel] .cards [role=option] .name:text-is("renamed")',
+		)
 		.count()) === 1,
 );
 await cardSearch.fill("");
@@ -317,7 +353,9 @@ await settle();
 ok("delete card", (await cardCount()) === c1);
 await cardSearch.fill("AH");
 await p.waitForTimeout(150);
-const found = await p.locator(".left .cards [role=option]").count();
+const found = await p
+	.locator("[data-testid=nav-panel] .cards [role=option]")
+	.count();
 ok("card search filters", found === 1, `rows=${found}`);
 
 // Add an image with the project menu's Add files
@@ -338,7 +376,7 @@ ok(
 );
 
 // Upload an image from an image layer's picker
-await p.click('.toolbar button:has-text("Image")');
+await p.click('[data-testid=design-toolbar] button:has-text("Image")');
 await settle();
 await p
 	.locator('.inspector button[aria-label="Choose or upload an image"]')
@@ -357,7 +395,7 @@ const imgLayer = flat(JSON.parse(await fileText(design)).layers).find(
 ok("image picker upload sets src", !!imgLayer, imgLayer?.id);
 
 // Advanced view editor
-await p.click('button[role=tab]:has-text("Advanced")');
+await toAdvanced();
 ok(
 	"codemirror loads",
 	!!(await p
@@ -365,7 +403,7 @@ ok(
 		.catch(() => null)),
 );
 await p.screenshot({ path: `${shots}/v02-code.png` });
-await p.click('button[role=tab]:has-text("Builder")');
+await toBuilder();
 
 // New design in this project (project menu)
 await p.click(".project-btn");
@@ -390,20 +428,18 @@ ok(
 	(await p.textContent(".pname")) === "poker" &&
 		(await p.locator(".tag").count()) === 0,
 );
-await p.click('button[role=tab]:has-text("Advanced")');
-await p.click('aside.files .tabs button:has-text("Files")');
+await toAdvanced();
+await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
 ok(
 	"uploaded image survives reload",
 	(await p
-		.locator('aside.files li[data-path="assets/images/logo.png"]')
+		.locator('[data-testid=side-panel] li[data-path="assets/images/logo.png"]')
 		.count()) === 1,
 );
-await p.click('button[role=tab]:has-text("Builder")');
-await p.click('.toolbar button[aria-label="Design file"]');
-// "New design…" is a command row in the same list, not a design.
-const designsAfter = await p
-	.locator("[role=option]:not(.action)")
-	.count();
+await toBuilder();
+await p.click("[data-testid=design-toolbar] [data-testid=set-picker]");
+// "New design…" is a link under the list, not a row of it.
+const designsAfter = await p.locator(".pop [role=option]").count();
 await p.keyboard.press("Escape");
 ok("new design survives reload", designsAfter === 5, String(designsAfter));
 
@@ -456,12 +492,14 @@ const saved = await p.evaluate(() => {
 		(h) => h.textContent.trim() === "Saved in this browser",
 	)?.nextElementSibling;
 	for (; el && !el.classList.contains("heading"); el = el.nextElementSibling)
-		if (el.getAttribute("role") === "menuitem") rows.push(el.textContent.trim());
+		if (el.getAttribute("role") === "menuitem")
+			rows.push(el.textContent.trim());
 	return rows;
 });
 ok(
 	"menu lists saved projects",
-	saved.some((t) => /^poker\b/.test(t)) && saved.some((t) => /^fresh-cards\b/.test(t)),
+	saved.some((t) => /^poker\b/.test(t)) &&
+		saved.some((t) => /^fresh-cards\b/.test(t)),
 	JSON.stringify(saved),
 );
 await p.screenshot({ path: `${shots}/project-menu.png` });
@@ -495,11 +533,17 @@ await p.evaluate(() => {
 			window.__loading.seen = true;
 			window.__loading.label = el.textContent;
 		}
-	}).observe(document.body, { childList: true, subtree: true, characterData: true });
+	}).observe(document.body, {
+		childList: true,
+		subtree: true,
+		characterData: true,
+	});
 });
 await p.click(".project-btn");
 await p.locator('.menu [role=menuitem]:has-text("board-game")').click();
-await p.waitForFunction(() => window.__loading.seen, null, { timeout: 5000 }).catch(() => {});
+await p
+	.waitForFunction(() => window.__loading.seen, null, { timeout: 5000 })
+	.catch(() => {});
 const loadingSeen = await p.evaluate(() => window.__loading);
 ok(
 	"opening a project shows a loading indicator",

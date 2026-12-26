@@ -1,6 +1,6 @@
 # Working on yoshida as an agent
 
-yoshida makes cards from JSON designs and card data. One I/O-free core in Zig (`src/core`) is used by three front ends: the CLI (`src/cli`), a small server (`src/server`) and the browser editor (`web/`, Svelte, with the core as WebAssembly from `src/wasm`).
+yoshida makes cards from JSON designs and card data. One I/O-free core in Zig (`src/core`) is used by three front ends: the CLI (`src/cli`), a small server (`src/server`) and the browser editor (`web/`, Svelte, with the core as WebAssembly from `src/wasm`), which is also the window of the desktop app (`desktop/`, Tauri). The editor works in five stages (Project, Design, Data, Translate, Review); [Architecture](site/content/docs/architecture.md) says where each one lives.
 
 ## Writing or changing yoshida files (designs, card data)
 
@@ -36,6 +36,9 @@ Things that must change together:
 - A new or changed **field**: `src/core/design.zig`, `schema/design.schema.json`, the page in `site/content/docs/`, then `node scripts/llms.mjs`.
 - A new or changed **expression function**: `src/core/builtins/`, `web/src/lib/expr/catalog.ts`, the functions page in `site/content/docs/`, then `node scripts/llms.mjs`.
 - A changed **example**: `yoshida fmt examples`, its `README.md`, and `node scripts/llms.mjs` if it is `examples/forge`.
+- A new or changed **editor feature, key or screen**: the page in `site/content/docs/` (`builder*.md`, `qa-review.md`, `translation.md`, `search-and-backup.md`), `builder-shortcuts.md`, the in-app hint or keys window that names it, and the screenshots (`npm run docs:screenshots` in `web/`, see `web/scripts/docs-screenshots/README.md`).
+- **Rules the editor repeats from the core**, change both: the JSON and CSV reading in `web/src/lib/search/check.ts` (`src/core/json.zig`, `project.zig`), the unread barcode fields in `web/src/lib/barcode.ts` (`barcodeIgnores` in `design.zig`), hex colours in `web/src/lib/hexcolor.ts` (`value.zig`).
+- The **strings file or `qa.json`**: `schema/strings.schema.json` or `schema/qa.schema.json`, with `src/core/lang.zig` or `web/src/lib/qa.ts`, and their docs pages.
 - The **version**: only with `node scripts/version.mjs <version>`.
 
 Do not edit `llms.txt`, `llms-full.txt` or their copies in `site/static/` by hand. Commits and pull request titles are conventional: `type(scope): description`.

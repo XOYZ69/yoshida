@@ -1,7 +1,8 @@
 <script lang="ts">
 // Privacy settings: the level, what each level collects, a live view of the
 // events this browser sent, and a download of that local log.
-import { hostWord } from "../desktop.ts";
+import { hostWord, keptWhere } from "../desktop.ts";
+import { closeOnEscape } from "../ui/escape";
 import Window from "../ui/Window.svelte";
 import { KNOWN_EVENTS, type Level, pingBody } from "./core";
 import {
@@ -29,8 +30,7 @@ const options: { value: Level; label: string; about: string }[] = [
 	{
 		value: "basic",
 		label: "Basic",
-		about:
-			`One anonymous ping per session. The server counts visitors per day with a salted hash that changes every UTC day and is never stored. Your address is not stored or logged, and ${hostWord()} keeps no ID.`,
+		about: `One anonymous ping per session. The server counts visitors per day with a salted hash that changes every UTC day and is never stored. Your address is not stored or logged, and ${hostWord()} keeps no ID.`,
 	},
 	{
 		value: "advanced",
@@ -47,11 +47,11 @@ function time(t: string): string {
 </script>
 
 <Window key="telemetry" title="Privacy and usage statistics" width={580} height={720} onclose={closeSettings}>
-	<div class="tel" data-testid="telemetry-window">
+	<div class="tel" use:closeOnEscape={{ close: closeSettings, first: "input:checked, button" }} data-testid="telemetry-window">
 		{#if !available()}
 			<p class="banner">
 				This editor is not served by a yoshida server that collects usage statistics, so
-				nothing is sent, whatever the level. Projects stay in {hostWord()}.
+				nothing is sent, whatever the level. Projects stay {keptWhere()}.
 			</p>
 		{:else}
 			{#if locked}
@@ -120,7 +120,7 @@ function time(t: string): string {
 			{/if}
 		</div>
 		<p class="note">
-			The log lives in {hostWord()} only. The server stores totals per day, not individual
+			The log lives {keptWhere()} only. The server stores totals per day, not individual
 			events, so it cannot tell which of them were yours.
 		</p>
 	</div>
@@ -130,7 +130,10 @@ function time(t: string): string {
 	.tel {
 		display: grid;
 		gap: 10px;
-		padding: 4px 2px 8px;
+		grid-auto-rows: max-content;
+		padding: 12px 14px;
+		min-height: 0;
+		overflow: auto;
 		font-size: 13px;
 	}
 	h3 {

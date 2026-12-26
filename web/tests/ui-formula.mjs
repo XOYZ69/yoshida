@@ -42,7 +42,7 @@ const rendered = () =>
 const val = (l) => l.evaluate((el) => (el.value ?? el.innerText).replace(/\n$/, ""));
 const row = (id) => p.locator(`.tree .row:has(.name:text-is("${id}"))`).first();
 const field = (label) =>
-	p.locator(`aside.right .cm-content[aria-label="${label}"]`).first();
+	p.locator(`[data-testid=inspector-panel] .cm-content[aria-label="${label}"]`).first();
 // The ⤢ button sits in the same field box as the editor.
 const formulaButton = (label) =>
 	field(label)

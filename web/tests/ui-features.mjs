@@ -6,6 +6,7 @@
 //   node tests/ui-features.mjs [http://localhost:4173/]
 import { mkdir, readFile } from "node:fs/promises";
 import { chromium } from "playwright";
+import "./downloads.mjs";
 
 const base =
 	process.argv[2] ?? process.env.BASE_URL ?? "http://localhost:4173/";
@@ -49,8 +50,8 @@ const rendered = () =>
 
 async function fileText(path) {
 	await p.click('button[role=tab]:has-text("Advanced")');
-	await p.click('aside.files .tabs button:has-text("Files")');
-	await p.click(`aside.files li[data-path="${path}"] .row`);
+	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
+	await p.click(`[data-testid=side-panel] li[data-path="${path}"] .row`);
 	await p.waitForSelector(".cm-content");
 	const t = await p.evaluate(() => {
 		const el = document.querySelector(".cm-content");
@@ -79,14 +80,14 @@ await p.screenshot({ path: `${shots}/features-board.png` });
 // The repeated tile group: translate and repeat in the inspector.
 await row("tile").click();
 const translate = await p
-	.locator('aside.right .cm-content[aria-label="translate.x"]')
+	.locator('[data-testid=inspector-panel] .cm-content[aria-label="translate.x"]')
 	.first()
 	.innerText();
 ok("group shows its translate", translate.includes("tile_x(i)"), translate);
 ok(
 	"group shows its repeat",
 	(
-		await p.locator('aside.right [aria-label="Repeat mode"]').textContent()
+		await p.locator('[data-testid=inspector-panel] [aria-label="Repeat mode"]').textContent()
 	)?.includes("each"),
 );
 const boxes = await p.locator(".stage rect.sel").count();
@@ -95,7 +96,7 @@ await p.keyboard.press("Escape");
 
 // Design functions in the design inspector.
 const fnHeads = await p
-	.locator("aside.right section:has(h3:text-is('Functions')) strong")
+	.locator("[data-testid=inspector-panel] section:has(h3:text-is('Functions')) strong")
 	.allTextContents();
 ok(
 	"functions are listed",
@@ -105,7 +106,7 @@ ok(
 // A function body knows its own arguments: no "Unknown name" marks.
 const tileX = p
 	.locator(
-		"aside.right section:has(h3:text-is('Functions')) .effect:has(strong:has-text('tile_x(')) .cm-content",
+		"[data-testid=inspector-panel] section:has(h3:text-is('Functions')) .effect:has(strong:has-text('tile_x(')) .cm-content",
 	)
 	.first();
 // Editors below the fold are built when the browser is idle: wait for this one.
@@ -120,7 +121,7 @@ ok(
 
 // Enum item fields: a dropdown in the card form; one changed tile is saved
 // as a change to the default list.
-await p.click('.left .tabs button:has-text("Card data")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Card data")');
 const kind12 = p.locator('button[aria-label="kind of row 12"]');
 ok("enum item field is a dropdown", (await kind12.count()) === 1);
 await kind12.click();
@@ -173,20 +174,20 @@ ok(
 );
 
 // A dashed stroke and a preset shape on new layers.
-await p.click('.left .tabs button:has-text("Layers")').catch(() => {});
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Layers")').catch(() => {});
 await p.click('button[aria-label="Add a rect layer"]');
 await settle();
 await p
 	.locator(
-		'aside.right .field-like:has(.lbl:text-is("stroke")) input[type=checkbox]',
+		'[data-testid=inspector-panel] .field-like:has(.lbl:text-is("stroke")) input[type=checkbox]',
 	)
 	.check();
 await settle();
 await p
-	.locator('aside.right input[placeholder="solid, or e.g. 12, 6"]')
+	.locator('[data-testid=inspector-panel] input[placeholder="solid, or e.g. 12, 6"]')
 	.fill("10, 5");
 await p.keyboard.press("Enter");
-await p.locator('aside.right input[placeholder="solid, or e.g. 12, 6"]').blur();
+await p.locator('[data-testid=inspector-panel] input[placeholder="solid, or e.g. 12, 6"]').blur();
 await settle();
 let d = JSON.parse(await fileText(design));
 const rect = d.layers.find(
@@ -202,7 +203,7 @@ ok("dashed rect renders", !/error/i.test(await status()), await status());
 
 await p.click('button[aria-label="Add a polygon layer"]');
 await settle();
-await p.locator('aside.right [aria-label="Polygon drawn from"]').click();
+await p.locator('[data-testid=inspector-panel] [aria-label="Polygon drawn from"]').click();
 await p.locator('[role=option]:has-text("shape")').click();
 await settle();
 d = JSON.parse(await fileText(design));

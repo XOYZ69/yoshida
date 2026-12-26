@@ -56,6 +56,19 @@ pub const Bitmap = struct {
         b.* = undefined;
     }
 
+    /// A hash of what the bitmap looks like: its size and its pixels, so two
+    /// renders that differ in any pixel (almost surely) differ here, and
+    /// equal pixels always give the same hash. The review (`qa.json`) keeps
+    /// it so a change of a design that draws the same card does not count as
+    /// an edit. Not cryptographic.
+    pub fn lookHash(b: *const Bitmap) u64 {
+        var h = std.hash.Wyhash.init(0x796f736869646131);
+        h.update(std.mem.asBytes(&b.w));
+        h.update(std.mem.asBytes(&b.h));
+        h.update(std.mem.sliceAsBytes(b.px));
+        return h.final();
+    }
+
     pub fn fill(b: *Bitmap, p: Paint) void {
         const v = [4]u16{ q16(p[0]), q16(p[1]), q16(p[2]), q16(p[3]) };
         var i: usize = 0;
@@ -191,7 +204,7 @@ pub fn compositeRotated(dst: *Bitmap, src: *const Bitmap, angle: f32, pivot_x: f
         max_x = @max(max_x, x);
         max_y = @max(max_y, y);
     }
-    const r = dst.clip(@intFromFloat(@floor(min_x)), @intFromFloat(@floor(min_y)), @intFromFloat(@ceil(max_x)), @intFromFloat(@ceil(max_y))) orelse return;
+    const r = dst.clip(pxFloor(min_x), pxFloor(min_y), pxCeil(max_x), pxCeil(max_y)) orelse return;
     dst.touch(r);
     const op = std.math.clamp(opacity, 0, 1);
     const sw: i32 = @intCast(src.w);
@@ -241,12 +254,25 @@ pub const StrokeStyle = struct {
     dash: []const f32 = &.{},
 };
 
+/// Pixel coordinates as whole numbers, for clipping: rounded down (up),
+/// with values far outside any bitmap (and NaN) kept to +-2^30 instead of
+/// overflowing the cast.
+fn pxFloor(v: f32) i32 {
+    return @intFromFloat(clampf(@floor(v), -px_lim, px_lim));
+}
+
+fn pxCeil(v: f32) i32 {
+    return @intFromFloat(clampf(@ceil(v), -px_lim, px_lim));
+}
+
+const px_lim: f32 = 1 << 30;
+
 /// Rounded rectangle via a signed distance field. Covers rect and ellipse
 /// (ellipse uses an approximate distance).
 pub fn drawShape(b: *Bitmap, kind: enum { rect, ellipse }, x: f32, y: f32, w: f32, h: f32, radius: f32, fill: ?Paint, stroke: ?StrokeStyle) void {
     const sw = if (stroke) |s| s.width else 0;
     const m = sw / 2 + 1;
-    const r = b.clip(@intFromFloat(@floor(x - m)), @intFromFloat(@floor(y - m)), @intFromFloat(@ceil(x + w + m)), @intFromFloat(@ceil(y + h + m))) orelse return;
+    const r = b.clip(pxFloor(x - m), pxFloor(y - m), pxCeil(x + w + m), pxCeil(y + h + m)) orelse return;
     const hw = w / 2;
     const hh = h / 2;
     const cx = x + hw;
@@ -256,8 +282,8 @@ pub fn drawShape(b: *Bitmap, kind: enum { rect, ellipse }, x: f32, y: f32, w: f3
     // the fill and out of the stroke's reach: those spans are filled flat.
     const inset = rad + sw / 2 + 1.5;
     const flat = kind == .rect and hw > inset and hh > inset;
-    const sx0: i32 = if (flat) @max(r[0], @as(i32, @intFromFloat(@ceil(cx - (hw - inset) - 0.5)))) else r[2];
-    const sx1: i32 = if (flat) @min(r[2], @as(i32, @intFromFloat(@floor(cx + (hw - inset) - 0.5))) + 1) else r[2];
+    const sx0: i32 = if (flat) @max(r[0], pxCeil(cx - (hw - inset) - 0.5)) else r[2];
+    const sx1: i32 = if (flat) @min(r[2], pxFloor(cx + (hw - inset) - 0.5) + 1) else r[2];
     var py = r[1];
     while (py < r[3]) : (py += 1) {
         const fy = @as(f32, @floatFromInt(py)) + 0.5 - cy;
@@ -328,7 +354,7 @@ pub fn fillPolygon(gpa: Allocator, b: *Bitmap, pts: []const [2]f32, p: Paint) Al
         miny = @min(miny, q[1]);
         maxy = @max(maxy, q[1]);
     }
-    const r = b.clip(@intFromFloat(@floor(minx)), @intFromFloat(@floor(miny)), @intFromFloat(@ceil(maxx)), @intFromFloat(@ceil(maxy))) orelse return;
+    const r = b.clip(pxFloor(minx), pxFloor(miny), pxCeil(maxx), pxCeil(maxy)) orelse return;
     const width: usize = @intCast(r[2] - r[0]);
     const cov = try gpa.alloc(f32, width);
     defer gpa.free(cov);
@@ -527,7 +553,7 @@ pub fn strokePolyline(b: *Bitmap, pts: []const [2]f32, closed: bool, s: StrokeSt
             acc += @sqrt((c[0] - a[0]) * (c[0] - a[0]) + (c[1] - a[1]) * (c[1] - a[1]));
         }
     }
-    const r = b.clip(@intFromFloat(@floor(minx - m)), @intFromFloat(@floor(miny - m)), @intFromFloat(@ceil(maxx + m)), @intFromFloat(@ceil(maxy + m))) orelse return;
+    const r = b.clip(pxFloor(minx - m), pxFloor(miny - m), pxCeil(maxx + m), pxCeil(maxy + m)) orelse return;
     // Row by row, only the segments that pass within `m` of the row are
     // tested, and only over the x range where they can reach a pixel.
     var spans: [512]Span = undefined;
@@ -592,8 +618,8 @@ const Span = struct {
 /// nearest of the segments in `only` (all segments when null).
 fn strokeRow(b: *Bitmap, pts: []const [2]f32, nseg: usize, py: i32, fy: f32, x0: f32, x1: f32, only: ?[]const Span, s: StrokeStyle, hw: f32, dashed: bool, starts: *const [2048]f32, period: f32) void {
     const m = hw + 1;
-    var px: i32 = @intFromFloat(@floor(x0));
-    const end: i32 = @intFromFloat(@ceil(x1));
+    var px: i32 = pxFloor(x0);
+    const end: i32 = pxCeil(x1);
     while (px < end) : (px += 1) {
         const fx = @as(f32, @floatFromInt(px)) + 0.5;
         var best: f32 = 1e9;
@@ -718,6 +744,24 @@ pub const Image = struct {
     h: u32,
     px: []u16,
     half: ?*Image = null,
+    /// When the assets last gave it out (`render.Assets.trim`).
+    used: u32 = 0,
+    /// Set when the pixels were dropped (`dropPixels`): their average.
+    flat: ?Color = null,
+
+    /// Keeps only the size and the average color, for cards that are
+    /// evaluated without being drawn.
+    pub fn dropPixels(img: *Image, gpa: Allocator) void {
+        img.flat = img.average();
+        img.deinit(gpa);
+        img.px = &.{};
+        img.half = null;
+    }
+
+    /// The bytes of its pixels and of the halved copies.
+    pub fn bytes(img: *const Image) usize {
+        return img.px.len * 2 + if (img.half) |h| h.bytes() else 0;
+    }
 
     pub fn deinit(img: *Image, gpa: Allocator) void {
         if (img.half) |h| {
@@ -725,6 +769,22 @@ pub const Image = struct {
             gpa.destroy(h);
         }
         gpa.free(img.px);
+    }
+
+    /// A copy of the pixels x, y, w, h (inside the image), mirrored left to
+    /// right with `flip_x` and top to bottom with `flip_y`.
+    pub fn part(img: *const Image, gpa: Allocator, x: u32, y: u32, w: u32, h: u32, flip_x: bool, flip_y: bool) Allocator.Error!Image {
+        std.debug.assert(x + w <= img.w and y + h <= img.h and w > 0 and h > 0);
+        const px = try gpa.alloc(u16, @as(usize, w) * h * 4);
+        for (0..h) |row| {
+            const sy = y + (if (flip_y) h - 1 - row else row);
+            const from = img.px[(@as(usize, sy) * img.w + x) * 4 ..][0 .. @as(usize, w) * 4];
+            const to = px[row * w * 4 ..][0 .. @as(usize, w) * 4];
+            if (!flip_x) {
+                @memcpy(to, from);
+            } else for (0..w) |col| @memcpy(to[col * 4 ..][0..4], from[(w - 1 - col) * 4 ..][0..4]);
+        }
+        return .{ .w = w, .h = h, .px = px };
     }
 
     /// Builds from straight-alpha 16-bit RGBA.
@@ -763,6 +823,7 @@ pub const Image = struct {
 
     /// Alpha-weighted average color.
     pub fn average(img: *const Image) Color {
+        if (img.flat) |f| return f;
         var sum: [4]f64 = .{ 0, 0, 0, 0 };
         var i: usize = 0;
         while (i < img.px.len) : (i += 4) {
@@ -793,7 +854,7 @@ pub fn drawImage(gpa: Allocator, b: *Bitmap, img: *Image, dx: f32, dy: f32, dw: 
     const cx1 = @min(dx + dw, clip_rect[2]);
     const cy1 = @min(dy + dh, clip_rect[3]);
     if (cx1 <= cx0 or cy1 <= cy0) return;
-    const r = b.clip(@intFromFloat(@floor(cx0)), @intFromFloat(@floor(cy0)), @intFromFloat(@ceil(cx1)), @intFromFloat(@ceil(cy1))) orelse return;
+    const r = b.clip(pxFloor(cx0), pxFloor(cy0), pxCeil(cx1), pxCeil(cy1)) orelse return;
     const sxk = @as(f32, @floatFromInt(src.w)) / dw;
     const syk = @as(f32, @floatFromInt(src.h)) / dh;
     // The source column of every destination column is the same on every row:
@@ -875,10 +936,10 @@ pub fn drawImage(gpa: Allocator, b: *Bitmap, img: *Image, dx: f32, dy: f32, dw: 
 
 /// Grey checkerboard used in previews for images that are missing.
 pub fn drawPlaceholder(b: *Bitmap, x: f32, y: f32, w: f32, h: f32) void {
-    const r = b.clip(@intFromFloat(@floor(x)), @intFromFloat(@floor(y)), @intFromFloat(@ceil(x + w)), @intFromFloat(@ceil(y + h))) orelse return;
+    const r = b.clip(pxFloor(x), pxFloor(y), pxCeil(x + w), pxCeil(y + h)) orelse return;
     const light = paint(.{ .r = 52000, .g = 52000, .b = 52000, .a = 65535 }, 1);
     const dark = paint(.{ .r = 38000, .g = 38000, .b = 38000, .a = 65535 }, 1);
-    const cell: i32 = @max(8, @as(i32, @intFromFloat(@min(w, h) / 8)));
+    const cell: i32 = @max(8, @as(i32, @intFromFloat(clampf(@min(w, h) / 8, 0, px_lim))));
     var py = r[1];
     while (py < r[3]) : (py += 1) {
         var px = r[0];
@@ -995,6 +1056,56 @@ pub fn tintReplace(b: *Bitmap, c: Color, strength: f32) void {
 
 /// Multiplies every pixel of `b` by the coverage of `mask` (a bitmap of
 /// the same position and size).
+/// `maskBy` with the mask `drawShape(mask, .rect, x, y, w, h, radius,
+/// white, null)` would draw, without drawing it: the same pixels come out,
+/// but the inside of the rounded box, which the mask keeps as it is, is
+/// skipped. Pixels outside the shape's reach are cleared.
+pub fn maskRoundRect(b: *Bitmap, x: f32, y: f32, w: f32, h: f32, radius: f32) void {
+    const white = paint(Color.white, 1);
+    const bx1 = b.x + @as(i32, @intCast(b.w));
+    const r = b.clip(pxFloor(x - 1), pxFloor(y - 1), pxCeil(x + w + 1), pxCeil(y + h + 1)) orelse {
+        @memset(b.px, 0);
+        return;
+    };
+    const hw = w / 2;
+    const hh = h / 2;
+    const cx = x + hw;
+    const cy = y + hh;
+    const rad = std.math.clamp(radius, 0, @min(hw, hh));
+    // As in drawShape: pixels this far inside every edge are fully covered.
+    const inset = rad + 1.5;
+    const flat = hw > inset and hh > inset;
+    const sx0: i32 = if (flat) @max(r[0], pxCeil(cx - (hw - inset) - 0.5)) else r[2];
+    const sx1: i32 = if (flat) @min(r[2], pxFloor(cx + (hw - inset) - 0.5) + 1) else r[2];
+    var py = b.y;
+    while (py < b.y + @as(i32, @intCast(b.h))) : (py += 1) {
+        const row = b.px[@as(usize, @intCast(py - b.y)) * b.w * 4 ..][0 .. b.w * 4];
+        if (py < r[1] or py >= r[3]) {
+            @memset(row, 0);
+            continue;
+        }
+        @memset(row[0 .. @as(usize, @intCast(r[0] - b.x)) * 4], 0);
+        @memset(row[@as(usize, @intCast(r[2] - b.x)) * 4 .. @as(usize, @intCast(bx1 - b.x)) * 4], 0);
+        const fy = @as(f32, @floatFromInt(py)) + 0.5 - cy;
+        const row_flat = flat and @abs(fy) <= hh - inset and sx0 < sx1;
+        var px = r[0];
+        while (px < r[2]) : (px += 1) {
+            if (row_flat and px == sx0) {
+                px = sx1 - 1;
+                continue;
+            }
+            const fx = @as(f32, @floatFromInt(px)) + 0.5 - cx;
+            const cov = clampf(0.5 - sdRoundBox(fx, fy, hw, hh, rad), 0, 1);
+            var q = [4]u16{ 0, 0, 0, 0 };
+            if (cov > 0) blendAt(&q, white, cov);
+            const m: u32 = q[3];
+            if (m == 65535) continue;
+            const o = row[@as(usize, @intCast(px - b.x)) * 4 ..][0..4];
+            inline for (0..4) |k| o[k] = @intCast((@as(u32, o[k]) * m + 32767) / 65535);
+        }
+    }
+}
+
 pub fn maskBy(b: *Bitmap, mask: *const Bitmap) void {
     std.debug.assert(b.x == mask.x and b.y == mask.y and b.w == mask.w and b.h == mask.h);
     var i: usize = 0;
@@ -1252,11 +1363,29 @@ pub fn encodePngLevel(gpa: Allocator, b: *const Bitmap, sixteen: bool, compressi
             }
         }
     };
-    return encodeRows(gpa, b.w, b.h, sixteen, b.dpi, compression, Rows{ .b = b, .sixteen = sixteen });
+    return encodeRows(gpa, b.w, b.h, sixteen, b.dpi, compression, Rows{ .b = b, .sixteen = sixteen }, @max(1, b.h), .serial);
 }
 
-/// Encodes straight-alpha 8-bit RGBA pixels (`w` x `h`, row-major) as PNG.
-pub fn encodePngRgba8(gpa: Allocator, w: u32, h: u32, rgba: []const u8, dpi: f64) ![]u8 {
+/// Runs jobs that do not depend on each other. The core starts no threads;
+/// a shell that has some gives its own (src/crew.zig).
+pub const Runner = struct {
+    ptr: ?*anyopaque = null,
+    /// Calls `job(jobs, i)` once for every i below `count`, on any thread
+    /// and in any order, and returns when all are done.
+    runFn: *const fn (ptr: ?*anyopaque, count: usize, jobs: *anyopaque, job: Job) void = oneByOne,
+
+    pub const Job = *const fn (jobs: *anyopaque, i: usize) void;
+    pub const serial: Runner = .{};
+
+    pub fn oneByOne(_: ?*anyopaque, count: usize, jobs: *anyopaque, job: Job) void {
+        for (0..count) |i| job(jobs, i);
+    }
+};
+
+/// Encodes straight-alpha 8-bit RGBA pixels (`w` x `h`, row-major) as PNG,
+/// a block of rows at a time. The blocks are the same whoever runs them, so
+/// the file is too.
+pub fn encodePngRgba8(gpa: Allocator, w: u32, h: u32, rgba: []const u8, dpi: f64, runner: Runner) ![]u8 {
     const Rows = struct {
         px: []const u8,
         w: usize,
@@ -1265,40 +1394,134 @@ pub fn encodePngRgba8(gpa: Allocator, w: u32, h: u32, rgba: []const u8, dpi: f64
             @memcpy(cur, r.px[y * r.w * 4 ..][0 .. r.w * 4]);
         }
     };
-    return encodeRows(gpa, w, h, false, dpi, .default, Rows{ .px = rgba, .w = w });
+    return encodeRows(gpa, w, h, false, dpi, .default, Rows{ .px = rgba, .w = w }, @max(1, png_block / (@as(usize, w) * 4 + 1)), runner);
 }
 
-/// PNG from rows that `src.row(y, out)` writes, RGBA at 8 or 16 bits.
-fn encodeRows(gpa: Allocator, width: u32, height: u32, sixteen: bool, dpi: f64, compression: Compression, src: anytype) ![]u8 {
-    const bpp: usize = if (sixteen) 8 else 4;
-    const stride = @as(usize, width) * bpp;
-    // Raw scanlines with a filter byte each (Paeth for every row).
-    const raw = try gpa.alloc(u8, (stride + 1) * height);
-    defer gpa.free(raw);
-    const prev = try gpa.alloc(u8, stride);
-    defer gpa.free(prev);
-    const cur = try gpa.alloc(u8, stride);
-    defer gpa.free(cur);
-    @memset(prev, 0);
-    for (0..height) |y| {
-        src.row(y, cur);
-        const row = raw[y * (stride + 1) ..][0 .. stride + 1];
-        row[0] = 4; // Paeth
-        for (0..stride) |i| {
-            const left: i16 = if (i >= bpp) cur[i - bpp] else 0;
-            const up: i16 = prev[i];
-            const ul: i16 = if (i >= bpp) prev[i - bpp] else 0;
-            const pp = left + up - ul;
-            const pa = @abs(pp - left);
-            const pb = @abs(pp - up);
-            const pc = @abs(pp - ul);
-            const pred: i16 = if (pa <= pb and pa <= pc) left else if (pb <= pc) up else ul;
-            row[1 + i] = cur[i] -% @as(u8, @intCast(pred));
-        }
-        @memcpy(prev, cur);
-    }
+/// Bytes of scanlines in a block of a sheet's PNG.
+const png_block = 1 << 20;
 
-    var out: std.Io.Writer.Allocating = .init(gpa);
+/// Writes the scanline of `cur` with its filter byte (Paeth for every row).
+fn paethRow(out: []u8, cur: []const u8, prev: []const u8, bpp: usize) void {
+    const n = cur.len;
+    out[0] = 4;
+    const o = out[1..][0..n];
+    // Without a pixel to the left the predictor is the one above.
+    for (o[0..bpp], cur[0..bpp], prev[0..bpp]) |*d, c, up| d.* = c -% up;
+    // The predictor of a byte needs no output, so whole vectors go at once.
+    const lanes = 16;
+    const V8 = @Vector(lanes, u8);
+    const V16 = @Vector(lanes, i16);
+    var i = bpp;
+    while (i + lanes <= n) : (i += lanes) {
+        const c: V8 = cur[i..][0..lanes].*;
+        const l: V8 = cur[i - bpp ..][0..lanes].*;
+        const u: V8 = prev[i..][0..lanes].*;
+        const q: V8 = prev[i - bpp ..][0..lanes].*;
+        const left: V16 = l;
+        const up: V16 = u;
+        const ul: V16 = q;
+        const pa = @abs(up - ul);
+        const pb = @abs(left - ul);
+        const pc = @abs(left + up - ul - ul);
+        const pick: V8 = @select(u8, pa <= @min(pb, pc), l, @select(u8, pb <= pc, u, q));
+        o[i..][0..lanes].* = c -% pick;
+    }
+    while (i < n) : (i += 1) {
+        const left: i16 = cur[i - bpp];
+        const up: i16 = prev[i];
+        const ul: i16 = prev[i - bpp];
+        const pa = @abs(up - ul);
+        const pb = @abs(left - ul);
+        const pc = @abs(left + up - 2 * ul);
+        o[i] = cur[i] -% (if (pa <= pb and pa <= pc) cur[i - bpp] else if (pb <= pc) prev[i] else prev[i - bpp]);
+    }
+}
+
+/// PNG from rows that `src.row(y, out)` writes, RGBA at 8 or 16 bits. Every
+/// `block_rows` rows are compressed on their own, by `runner`, into an IDAT
+/// chunk each; matches still reach into the rows before.
+fn encodeRows(gpa: Allocator, width: u32, height: u32, sixteen: bool, dpi: f64, compression: Compression, src: anytype, block_rows: usize, runner: Runner) ![]u8 {
+    const flate = std.compress.flate;
+    const Block = struct {
+        /// Compressed bytes, once done.
+        data: ?[]u8 = null,
+        crc: std.hash.Crc32 = undefined,
+        adler: u32 = 1,
+        /// Bytes before compression.
+        len: usize = 0,
+    };
+    const Blocks = struct {
+        gpa: Allocator,
+        height: usize,
+        stride: usize,
+        bpp: usize,
+        rows: usize,
+        options: flate.Compress.Options,
+        src: @TypeOf(src),
+        blocks: []Block,
+
+        fn job(ptr: *anyopaque, i: usize) void {
+            const s: *@This() = @ptrCast(@alignCast(ptr));
+            s.make(i) catch {}; // `data` stays null
+        }
+
+        fn make(s: *@This(), i: usize) !void {
+            const line = s.stride + 1;
+            const first = i * s.rows;
+            const end = @min(first + s.rows, s.height);
+            // The rows before the block that fill the window.
+            const from = first -| (flate.history_len + line - 1) / line;
+            const raw = try s.gpa.alloc(u8, line * (end - from));
+            defer s.gpa.free(raw);
+            const two = try s.gpa.alloc(u8, s.stride * 2);
+            defer s.gpa.free(two);
+            var prev = two[0..s.stride];
+            var cur = two[s.stride..];
+            if (from > 0) s.src.row(from - 1, prev) else @memset(prev, 0);
+            for (from..end, 0..) |y, n| {
+                s.src.row(y, cur);
+                paethRow(raw[n * line ..][0..line], cur, prev, s.bpp);
+                std.mem.swap([]u8, &prev, &cur);
+            }
+            const own = raw[(first - from) * line ..];
+            const before = raw[0 .. raw.len - own.len];
+
+            var z: std.Io.Writer.Allocating = try .initCapacity(s.gpa, own.len / 2 + 64);
+            defer z.deinit();
+            const window = try s.gpa.alloc(u8, flate.max_window_len);
+            defer s.gpa.free(window);
+            var comp = try flate.Compress.init(&z.writer, window, .raw, s.options);
+            if (before.len > 0) {
+                // The block before writes these bytes: here they only fill
+                // the window. A flush ends on a whole byte.
+                try comp.writer.writeAll(before[before.len -| flate.history_len..]);
+                try comp.writer.flush();
+                z.writer.end = 0;
+            } else try z.writer.writeAll(flate.Container.header(.zlib));
+            try comp.writer.writeAll(own);
+            if (end == s.height) try comp.finish() else try comp.writer.flush();
+            const b = &s.blocks[i];
+            b.len = own.len;
+            b.adler = std.hash.Adler32.hash(own);
+            b.crc = .init();
+            b.crc.update("IDAT");
+            b.crc.update(z.written());
+            b.data = try z.toOwnedSlice();
+        }
+    };
+    const blocks = try gpa.alloc(Block, (height + block_rows - 1) / block_rows);
+    @memset(blocks, .{});
+    defer {
+        for (blocks) |b| if (b.data) |d| gpa.free(d);
+        gpa.free(blocks);
+    }
+    const bpp: usize = if (sixteen) 8 else 4;
+    var all: Blocks = .{ .gpa = gpa, .height = height, .stride = @as(usize, width) * bpp, .bpp = bpp, .rows = block_rows, .options = compression.options(), .src = src, .blocks = blocks };
+    runner.runFn(runner.ptr, blocks.len, &all, Blocks.job);
+    var size: usize = 128;
+    for (blocks) |b| size += (b.data orelse return error.OutOfMemory).len + 16;
+
+    var out: std.Io.Writer.Allocating = try .initCapacity(gpa, size);
     errdefer out.deinit();
     const w = &out.writer;
     try w.writeAll("\x89PNG\r\n\x1a\n");
@@ -1320,19 +1543,95 @@ fn encodeRows(gpa: Allocator, width: u32, height: u32, sixteen: bool, dpi: f64, 
         phys[8] = 1;
         try chunk(w, "pHYs", &phys);
     }
-
-    var z: std.Io.Writer.Allocating = try .initCapacity(gpa, raw.len / 2 + 64);
-    defer z.deinit();
-    {
-        const window = try gpa.alloc(u8, std.compress.flate.max_window_len);
-        defer gpa.free(window);
-        var comp = try std.compress.flate.Compress.init(&z.writer, window, .zlib, compression.options());
-        try comp.writer.writeAll(raw);
-        try comp.finish();
+    var adler: u32 = 1;
+    for (blocks, 1..) |*b, n| {
+        const data = b.data.?;
+        adler = adlerJoin(adler, b.adler, b.len);
+        // The last one ends the zlib stream with its checksum.
+        var sum: [4]u8 = undefined;
+        std.mem.writeInt(u32, &sum, adler, .big);
+        const tail: []const u8 = if (n == blocks.len) &sum else "";
+        try w.writeInt(u32, @intCast(data.len + tail.len), .big);
+        try w.writeAll("IDAT");
+        try w.writeAll(data);
+        try w.writeAll(tail);
+        b.crc.update(tail);
+        try w.writeInt(u32, b.crc.final(), .big);
+        gpa.free(data);
+        b.data = null;
     }
-    try chunk(w, "IDAT", z.written());
     try chunk(w, "IEND", "");
     return out.toOwnedSlice();
+}
+
+/// The Adler-32 checksum of two parts in a row, from theirs and the length
+/// of the second.
+fn adlerJoin(first: u32, second: u32, second_len: usize) u32 {
+    const base = 65521;
+    const n: u64 = second_len % base;
+    const a1: u64 = first & 0xffff;
+    const b1: u64 = first >> 16;
+    const a2: u64 = second & 0xffff;
+    const b2: u64 = second >> 16;
+    // The second part was summed from 1, not from `a1`.
+    const a = (a1 + a2 + base - 1) % base;
+    const b = (b1 + b2 + n * ((a1 + base - 1) % base)) % base;
+    return @intCast(b << 16 | a);
+}
+
+test "blocks of a PNG hold the same pixels, whoever compresses them" {
+    const c = @import("c.zig");
+    const gpa = std.testing.allocator;
+    const Backwards = struct {
+        fn run(_: ?*anyopaque, count: usize, jobs: *anyopaque, job: Runner.Job) void {
+            var i = count;
+            while (i > 0) {
+                i -= 1;
+                job(jobs, i);
+            }
+        }
+    };
+    var random = std.Random.DefaultPrng.init(7);
+    // Rows shorter and longer than the window, one block and several, one
+    // row left over, and pixels that compress well, badly and not at all.
+    for ([_][2]u32{ .{ 700, 1000 }, .{ 9000, 130 }, .{ 3, 5 }, .{ 1, 1 }, .{ 1023, 257 } }) |size| for (0..3) |kind| {
+        const px = try gpa.alloc(u8, @as(usize, size[0]) * size[1] * 4);
+        defer gpa.free(px);
+        random.fill(px);
+        if (kind < 2) for (px, 0..) |*v, i| {
+            v.* = if (kind == 0) 200 else @truncate(i / 4096 *% 31 + (v.* & 3));
+        };
+        const png = try encodePngRgba8(gpa, size[0], size[1], px, 300, .serial);
+        defer gpa.free(png);
+        const other = try encodePngRgba8(gpa, size[0], size[1], px, 300, .{ .runFn = Backwards.run });
+        defer gpa.free(other);
+        try std.testing.expectEqualSlices(u8, png, other);
+        // The checksums, which stb_image does not look at.
+        var stream: std.ArrayList(u8) = .empty;
+        defer stream.deinit(gpa);
+        var at: usize = 8;
+        while (at < png.len) {
+            const len = std.mem.readInt(u32, png[at..][0..4], .big);
+            const body = png[at + 4 ..][0 .. len + 4];
+            try std.testing.expectEqual(std.hash.Crc32.hash(body), std.mem.readInt(u32, png[at + 8 + len ..][0..4], .big));
+            if (std.mem.eql(u8, body[0..4], "IDAT")) try stream.appendSlice(gpa, body[4..]);
+            at += len + 12;
+        }
+        var in: std.Io.Reader = .fixed(stream.items);
+        const window = try gpa.alloc(u8, std.compress.flate.max_window_len);
+        defer gpa.free(window);
+        var dec = std.compress.flate.Decompress.init(&in, .zlib, window);
+        const raw = try dec.reader.allocRemaining(gpa, .unlimited);
+        defer gpa.free(raw);
+        try std.testing.expectEqual((@as(usize, size[0]) * 4 + 1) * size[1], raw.len);
+        try std.testing.expectEqual(std.hash.Adler32.hash(raw), std.mem.readInt(u32, stream.items[stream.items.len - 4 ..][0..4], .big));
+        var w: c_int = 0;
+        var h: c_int = 0;
+        var ch: c_int = 0;
+        const back = c.stbi_load_from_memory(png.ptr, @intCast(png.len), &w, &h, &ch, 4) orelse return error.DecodeFailed;
+        defer c.stbi_image_free(back);
+        try std.testing.expectEqualSlices(u8, px, back[0..px.len]);
+    };
 }
 
 // ------------------------------------------------------------------ JPEG and WebP
@@ -1503,6 +1802,30 @@ fn webpFromPixels(gpa: Allocator, w: u32, h: u32, px: []const u8, channels: u8, 
     defer c.WebPFree(data);
     if (len == 0 or data == null) return error.EncodeFailed;
     return gpa.dupe(u8, data.?[0..len]);
+}
+
+test "maskRoundRect gives the pixels of drawShape and maskBy" {
+    const gpa = std.testing.allocator;
+    var prng = std.Random.DefaultPrng.init(7);
+    const rnd = prng.random();
+    const boxes = [_][5]f32{
+        .{ 3.3, 2.7, 80.4, 50.2, 12.5 }, .{ 0, 0, 90, 60, 30 },      .{ -5.5, 4.25, 120, 40, 8 },
+        .{ 10, 10, 6, 6, 2 },            .{ 1.5, 1.5, 70, 55, 0.5 }, .{ 20, -30, 40, 200, 100 },
+    };
+    for (boxes) |bx| {
+        var a = try Bitmap.init(gpa, -3, 2, 96, 64);
+        defer a.deinit(gpa);
+        for (a.px) |*v| v.* = rnd.int(u16);
+        var b = try Bitmap.init(gpa, -3, 2, 96, 64);
+        defer b.deinit(gpa);
+        @memcpy(b.px, a.px);
+        var mask = try Bitmap.init(gpa, a.x, a.y, a.w, a.h);
+        defer mask.deinit(gpa);
+        drawShape(&mask, .rect, bx[0], bx[1], bx[2], bx[3], bx[4], paint(Color.white, 1), null);
+        maskBy(&a, &mask);
+        maskRoundRect(&b, bx[0], bx[1], bx[2], bx[3], bx[4]);
+        try std.testing.expectEqualSlices(u16, a.px, b.px);
+    }
 }
 
 test "jpeg over a background" {
@@ -1683,14 +2006,15 @@ pub const Sheet = struct {
         }
     }
 
-    pub fn encodePng(s: *const Sheet, gpa: Allocator) ![]u8 {
-        return encodePngRgba8(gpa, s.w, s.h, s.px, s.dpi);
+    pub fn encodePng(s: *const Sheet, gpa: Allocator, runner: Runner) ![]u8 {
+        return encodePngRgba8(gpa, s.w, s.h, s.px, s.dpi, runner);
     }
 
-    /// The sheet as a PNG, JPEG or WebP file; `o` is for JPEG and WebP.
-    pub fn encode(s: *const Sheet, gpa: Allocator, format: FileFormat, o: LossyOptions) ![]u8 {
+    /// The sheet as a PNG, JPEG or WebP file; `o` is for JPEG and WebP,
+    /// `runner` for PNG.
+    pub fn encode(s: *const Sheet, gpa: Allocator, format: FileFormat, o: LossyOptions, runner: Runner) ![]u8 {
         return switch (format) {
-            .png => s.encodePng(gpa),
+            .png => s.encodePng(gpa, runner),
             .jpg => encodeJpegRgba8(gpa, s.w, s.h, s.px, s.dpi, o),
             .webp => encodeWebpRgba8(gpa, s.w, s.h, s.px, o),
         };
@@ -1727,7 +2051,7 @@ test "sheet tiles cards along rows" {
     // A decoded card goes in as it is; here over the third cell.
     sheet.putRgba8(2, &(.{ 0, 0, 255, 255 } ** 12), 4, 3);
     try std.testing.expect(Sheet.validGrid(10, 7) and !Sheet.validGrid(0, 7) and !Sheet.validGrid(2.5, 7) and !Sheet.validGrid(101, 1));
-    const png = try sheet.encodePng(gpa);
+    const png = try sheet.encodePng(gpa, .serial);
     defer gpa.free(png);
     var w: c_int = 0;
     var h: c_int = 0;
@@ -1921,4 +2245,25 @@ test "composite walks only the drawn part" {
     try std.testing.expect(ink[0] <= 10 and ink[1] <= 12 and ink[2] >= 15 and ink[3] >= 16);
     composite(&dst, &src);
     try std.testing.expectEqualSlices(u16, src.px, dst.px);
+}
+
+test "shapes, images and masks far off the bitmap do not overflow the pixel cast" {
+    const gpa = std.testing.allocator;
+    var b = try Bitmap.init(gpa, 0, 0, 20, 10);
+    defer b.deinit(gpa);
+    const red = paint(Color{ .r = 65535, .g = 0, .b = 0, .a = 65535 }, 1);
+    const line: StrokeStyle = .{ .paint = red, .width = 2 };
+    for ([_]f32{ 3e9, -3e9, 1e30, -3e38, std.math.nan(f32) }) |v| {
+        drawShape(&b, .rect, v, 0, @abs(v) * 2, 5, 4, red, line);
+        drawShape(&b, .ellipse, 0, v, 5, @abs(v), 0, red, null);
+        maskRoundRect(&b, v, 0, @abs(v) * 2, 5, 3);
+        drawPlaceholder(&b, v, 0, @abs(v), @abs(v));
+        strokePolyline(&b, &.{ .{ v, 1 }, .{ -v, 2 } }, false, line);
+        var img = try Image.fromStraight(gpa, 1, 1, &.{ 65535, 0, 0, 65535 });
+        defer img.deinit(gpa);
+        try drawImage(gpa, &b, &img, v, 0, @abs(v) * 2, 5, .{ -3e38, -3e38, 3e38, 3e38 }, true, 1);
+    }
+    // A rect from -3e9 to 3e9 covers the bitmap.
+    drawShape(&b, .rect, -3e9, 0, 6e9, 10, 0, red, null);
+    try std.testing.expectEqual(@as(u16, 65535), b.px[(5 * 20 + 10) * 4]);
 }

@@ -5,28 +5,39 @@ description = "Where the editor keeps your work, and what leaves your machine."
 
 ## Saved in the browser
 
-Every change is saved automatically in the browser's storage (IndexedDB), with **all files of the project**: designs, card data, images and fonts.
+Every change is saved automatically in the browser's storage (IndexedDB), with **all files of the project**: designs, card data, images and fonts. The [desktop app](@/docs/desktop-app.md) keeps it the same way in its own storage on this computer, and says *on this computer* where the web editor says *in this browser*.
 
 - Closing the tab loses nothing. The last project opens again on the next visit, and the **project menu** lists every saved project.
 - An example is only saved once you change it, and opening an example from the menu always gives a fresh copy.
-- The editor asks the browser to keep this storage (`navigator.storage.persist()`), but **clearing site data still deletes it**. Use **Export project file** (project menu) to keep a copy.
+- The editor asks the browser to keep this storage (`navigator.storage.persist()`), but **clearing site data still deletes it**. Use **Export project file** or **Backup and snapshots…** (project menu) to keep a copy; **Back up all projects** saves every project of the browser in one file (see [Search, replace and backups](@/docs/search-and-backup.md#backups)).
+- Before a change that touches many files (a replace across the project, an import that deletes cards, a restore, a reload from the linked folder) the editor keeps a [snapshot](@/docs/search-and-backup.md#snapshots) of the project in the same storage, so you can go back after a reload too.
 
-<img class="only-light" src="../images/editor-project-menu-light.png" alt="The project menu" width="509" height="596">
-<img class="only-dark" src="../images/editor-project-menu-dark.png" alt="The project menu" width="509" height="596">
+<img class="only-light" src="../images/editor-project-menu-light.png" alt="The project menu" width="577" height="793">
+<img class="only-dark" src="../images/editor-project-menu-dark.png" alt="The project menu" width="577" height="793">
 
 ## The project menu
 
 The project's name in the top bar opens the menu, in sections:
 
 - **Start**: new project, open a folder, open a project file (`.yoshida`).
-- **This project**: new design (with its own card file), add files, link to a folder, export the project file, rename, delete from this browser.
+- **This project**: new design (with its own card file), add set, fonts, add files, link to a folder (and reload from it), export the project file, backup and snapshots, **Export cards…** (the [export dialog](@/docs/builder.md#export-dialog)), [project settings](@/docs/builder-project.md#the-settings-window) (`yoshida.json`), rename, delete from this browser.
 - **Saved in this browser** and **Examples**.
 
 Next to it the editor shows whether the project is saved in this browser.
 
+## Where exported files go
+
+The editor asks for the place before it renders, and says where the file went in a line at the bottom. This covers the quick **PNG**, **ZIP** and **PDF** buttons, the export dialog, server renders, the translators' CSV and TSV, project files, backups, snapshots and the usage statistics log.
+
+- **A project linked to a folder.** The first export asks for a folder: **In the project folder** (its `out/`, which is not read as part of the project) or **Another folder…**. With **Remember for this project** ticked, later exports go there without asking, replacing files of the same name; **Change…**, on that line or under **Save to** in the export dialog, picks another. A folder among the project's own files is refused, and a folder that cannot be written to any more is asked for again. A card's file goes into the folder of its set, as with `yoshida render`. Project files, the translators' tables, backups, snapshots and the log ask every time.
+- **Other projects.** A save dialog opens, where this project was last saved to.
+- **Without save dialogs** (Firefox, Safari, or a browser that refuses the dialog) the file goes to the browser's downloads.
+
+In the desktop app the line shows the full path, with **Open folder**. A browser does not reveal paths, so there it names the file, or `folder/out/file`. What is remembered stays on this computer and is not part of the project. [File names](@/docs/project-layout-and-manifest.md#file-names) come from the project's `output_name`.
+
 ## Work on a folder on your computer
 
-A project can live in a normal folder, so you can edit its files with other tools, keep them in git and render them with the [command line](@/docs/command-line.md). This needs a browser with the File System Access API: **Chrome, Edge and other Chromium browsers**. Firefox and Safari have no folder picker for web pages; there, *Open folder…* reads the folder once (it cannot write back) and *Link to folder…* is greyed out. Use *Export project file* to take your work out. The [desktop app](@/docs/building-from-source.md#desktop-app) (see [Desktop App](@/docs/desktop-app.md)) links folders on any system, with the system's folder dialog and without asking for access again.
+A project can live in a normal folder, so you can edit its files with other tools, keep them in git and render them with the [command line](@/docs/command-line.md). This needs a browser with the File System Access API: **Chrome, Edge and other Chromium browsers**. Firefox and Safari have no folder picker for web pages; there, *Open folder…* reads the folder once (it cannot write back) and *Link to folder…* is greyed out. Use *Export project file* to take your work out. The [desktop app](@/docs/desktop-app.md) links folders on any system, with the system's folder dialog and without asking for access again.
 
 - **Open folder…** opens a folder as a project and links it.
 - **Link to folder…** (project menu) links the open project, from this browser or an example, to a folder you pick. Files in the folder that the project also has are replaced by the project's version (the editor asks first); files only the folder has are added to the project; nothing is deleted.
@@ -42,9 +53,9 @@ The project is also kept in this browser, as always, so a linked folder is a sec
 
 ## Export and open a project file
 
-**Export project file** (project menu) downloads the whole project as `<name>.yoshida`, a zip with one folder inside, files at their project paths (images and fonts as files, not base64). It opens again with *Open project file…* (or by dropping it on the window); unpacked, it is a normal project folder for the CLI and the server.
+**Export project file** (project menu) saves the whole project as `<name>.yoshida`, a zip with one folder inside, files at their project paths (images and fonts as files, not base64). It opens again with *Open project file…* (or by dropping it on the window); unpacked, it is a normal project folder for the CLI and the server.
 
-The project file is an ordinary zip with the media type `application/vnd.yoshida+zip`, so renaming it to `.zip` lets any archive tool open it. When opening, the editor removes a single top folder and uses its name as the project name. *Open project file…* also accepts a plain `.zip` of a project folder, such as an older export.
+The project file is an ordinary zip with the media type `application/vnd.yoshida+zip`, so renaming it to `.zip` lets any archive tool open it. When opening, the editor removes a single top folder and uses its name as the project name. *Open project file…* also accepts a plain `.zip` of a project folder, such as an older export, and a backup of all projects (each project in it is added as a new one). A backup may carry what only the browser had (pictures of approved cards, watch pins) in `.yoshida/editor/`; opening it puts them back, and the command line ignores that folder.
 
 ## Images
 
@@ -98,10 +109,11 @@ That is a 63 x 88 mm poker card with 3 mm bleed: 744 + 2 x 35 by 1039 + 2 x 35 p
 
 ## Privacy
 
-- **Your project content is never sent to a server.** Rendering runs in the browser (WebAssembly), and projects live in the browser's storage.
+- **Your project content is not sent to a server** unless you switch one of the two features below on that do so (**Render on server**, **Draft translations**). Rendering runs in the browser (WebAssembly), and projects live in the browser's storage.
 - **Usage statistics** are optional anonymous counts that go only to the server that hosts the editor, after a start-up notice. You can switch them off, or see exactly what was sent, in **Privacy** (top bar). A copy of the editor opened from plain files, or served by something other than `yoshida-server`, sends nothing. See [Usage Statistics](@/docs/telemetry.md).
 - **Google Fonts** in the [Fonts window](@/docs/builder-fonts.md) is off until you allow it. Once allowed, the browser contacts `fonts.googleapis.com`, `fonts.gstatic.com` and `raw.githubusercontent.com`. Google receives your IP address and the preview text. Project files are not sent. The choice is remembered in this browser, and you can turn it off in the Fonts window.
-- The only upload is the optional **Render on server** export (ZIP and PDF, and PNG, SVG and PDF files and sheets from the export dialog). The switch appears only when the editor is served by `yoshida-server` with rendering enabled, and nothing is sent unless you switch it on. The progress window then logs what is uploaded and where. See [Server and Docker](@/docs/server-and-docker.md).
+- **Draft translations** are off until you set a service up. Then the source texts of missing strings go to the address you set, after a question for each new address, and only when you press **Draft**. An API key is kept in memory unless you ask to remember it, goes to that address only and is never in a project, backup or snapshot. See [Drafts from a service](@/docs/translation.md#drafts-from-a-service).
+- The only upload of project files is the optional **Render on server** export (ZIP and PDF, and PNG, SVG and PDF files and sheets from the export dialog). The switch appears only when the editor is served by `yoshida-server` with rendering enabled, and nothing is sent unless you switch it on. The progress window then logs what is uploaded and where. See [Server and Docker](@/docs/server-and-docker.md).
 - Images given as `https://` URLs are downloaded by your browser directly from the site that hosts them.
 - The hosted editor at <https://yoshida.xoyz.dev/editor/> is a static site on GitHub Pages: it has no backend that could receive your data. See [CI and Deployment](@/docs/ci-and-deployment.md).
 

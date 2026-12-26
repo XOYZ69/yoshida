@@ -36,7 +36,9 @@ A **project** is a folder. A **design** (`designs/<name>.design.json`) is a canv
 Usage:
   yoshida check  <project>...  [--set NAME] [--card ID] [--format text|json]
                             [--now YYYY-MM-DDTHH:MM:SSZ] [--utc-offset HOURS]
-  yoshida render <project>  [--set NAME] [--card ID] [--out DIR]
+                            [--lang CODE] [--jobs N]
+  yoshida render <project>  [--set NAME] [--card ID] [--out DIR] [--lang CODE]
+                            [--name TEMPLATE]
                             [--date YYYY-MM-DD] [--now YYYY-MM-DDTHH:MM:SSZ]
                             [--utc-offset HOURS] [--16bit] [--preview]
                             [--offline] [--pdf] [--crop-marks] [--svg]
@@ -45,13 +47,20 @@ Usage:
                             [--sheet COLSxROWS|auto] [--sheet-last none|blank|back|card:ID]
                             [--page a4|letter|...|WxH] [--gap MM] [--margin MM]
                             [--back SET[:ID]] [--duplex long|short]
-                            [--manifest FILE] [--format text|json]
+                            [--manifest FILE] [--format text|json] [--jobs N]
   yoshida fmt    <project or file>...  [--check]
   yoshida version
 
 check   loads every design and card file and evaluates every card
-        (without drawing), then reports problems.
+        (without drawing), then reports problems. With a qa.json it also
+        reports the review: cards that need changes are errors, cards
+        changed since their approval or not reviewed are warnings.
+        render ignores the review.
 render  writes <out>/<set>/<card id>.png (default out: <project>/out).
+        --name "{set}_{id}_{lang}" names the files instead (default: the
+        project's "output_name"); "/" makes folders. {project}, {set},
+        {set_title}, {design}, {id}, {n} (the card's number), {lang} and
+        params of the design. Two files of one name are an error.
         Images given as https:// URLs are downloaded (once per run);
         --offline turns that off. --pdf writes <out>/<set>.pdf instead,
         one page per card; --crop-marks adds a margin with crop marks
@@ -91,6 +100,17 @@ clock   --now is the UTC instant the cards are rendered at (render.now,
         render.date, render.time). Without --now or --date it is the
         current UTC time; --date alone pins the local date at midnight.
         --utc-offset (-14 to 14 hours) replaces the project's utc_offset.
+lang    --lang CODE draws the cards in that language of the project's
+        "languages": the strings of lang/CODE.strings.json replace the
+        source texts, and render writes into <out>/CODE/. check --lang
+        also gives a hint for every text without a string; check
+        without --lang checks every strings file, evaluates the cards
+        in each of those languages too and counts the texts without a
+        string. Both warn about text drawn much smaller than in the
+        source language.
+jobs    --jobs N is the number of cards worked on at a time (default: one
+        per CPU). The files and messages are the same for every N; a
+        lower one takes less memory.
 fmt     rewrites JSON files in the canonical layout; --check only lists
         the files that are not formatted (exit status 1 if any).
         check and fmt take several projects (or files) in one run.
@@ -113,10 +133,16 @@ Exit status: 0 no errors, 1 errors were reported, 2 usage error.
 - `format` (1, required)
 - `name` (string)
 - `note` (string)
+- `languages` ({ source, targets, note }): The languages the cards are made in. Each target has its texts in lang/<code>.strings.json. See https://yoshida.xoyz.dev/docs/translation/
+  - `source` (lang_code, required): The language the designs and card data are written in
+  - `targets` ([lang_code, ...]): The languages the project is translated into, each once and not the source
+  - `note` (string)
 - `utc_offset` (number): Hours from UTC for render.date and render.time (default 0).
+- `output_name` (string): The names of the written files, without the extension, as a template like "{set}_{id}_{lang}"; / makes folders. {project}, {set}, {set_title}, {design}, {id}, {n} (the card's number), {lang} and text, number, bool and enum params of the design. Default: {set}/{id}.
 - `discover` (boolean): Find sets by file ending (default true). false: only the sets listed in sets are used.
-- `sets` ([{ name, design, cards, canvas, params, group, sheet, back }, ...])
+- `sets` ([{ name, title, design, cards, canvas, params, output_name, group, sheet, back }, ...])
   - `name` (string)
+  - `title` (string): A name for people, shown in the editor's set lists. name stays the identifier.
   - `design` (string, required)
   - `cards` (string)
   - `canvas` ({ width, height, background, dpi, bleed }): Replaces canvas fields of the design for this set. Plain numbers and a color, no expressions.
@@ -126,6 +152,7 @@ Exit status: 0 no errors, 1 errors were reported, 2 usage error.
     - `dpi` (number)
     - `bleed` (number)
   - `params` (object): Replaces the default of a param of the design for this set: param name to value.
+  - `output_name` (string): Names the files of this set instead of the project's output_name.
   - `group` (string): Heading of the set in the editor's set picker. Default: the design name.
   - `sheet` ({ note, cols, rows, last }): The deck sheets of the set (yoshida render --sheet auto, the editor's sheet export): cards tiled left to right, top to bottom.
     - `note` (string)
@@ -176,11 +203,22 @@ Layers shared by designs: a group takes them with "include" and gives the params
 
 ### `qa.json`, the card review state written by the editor
 
-Written by the editor. The command line does not read it. An approval stays valid while the card and the design inputs hash to the same value. Format 1 files (one note per card) are read and rewritten as format 2.
+Written by the editor. yoshida check reports it; yoshida render ignores it. An approval stays valid while the card and the design inputs hash to the same value. Format 1 files (one note per card) are read and rewritten as format 2.
 
 - `$schema` (string)
 - `format` (1 | 2, required): The editor writes 2. Format 1 has a single "note" per card instead of "comments".
-- `cards` ({ name: { name: { status, hash, by, at, note, comments, content } } }): Reviews by card file path, then by card id. A card without an entry is unreviewed.
+- `cards` ({ name: { name: { status, hash, look, by, at, note, comments, content } } }): Reviews by card file path (the set's name for a set without one), then by card id. A target language has its own reviews, comments and pins under the same key followed by # and the language (cards/drinks.cards.json#de); the key without one is the source language. A card without an entry is unreviewed.
+
+### `lang/<code>.strings.json`, the texts of one target language
+
+lang/<code>.strings.json: the texts of a project in one of its target languages, see https://yoshida.xoyz.dev/docs/translation/. A text without a string here is drawn in the source language.
+
+- `$schema` (string)
+- `format` (1, required)
+- `lang` (string, required): The language of the file; must match <code> in its name
+- `note` (string)
+- `cards` ({ name: { name: { name: string } } }): Card texts: card file (the design file for a set without card data), then card id, then field to text. A text param is keyed by its name, a text field of a list item by param.<index>.field or param.<key>.field (the key is the item's first text field in the source language).
+- `designs` ({ name: { name: string } }): The text of text layers: design or component file the layer is written in, then "<layer id>.text" to text. The text is a template like the source, with {expressions}.
 
 ### `*.design.json`, a design
 
@@ -227,8 +265,9 @@ Each entry of a design's `params` declares one value a card can set. Card data i
 - `min` (number)
 - `max` (number)
 - `max_length` (integer)
+- `translate` (boolean): Text params only: false keeps the text the same in every language (ids, URLs, codes); default true. See https://yoshida.xoyz.dev/docs/translation/
 - `options` ([string, ...])
-- `item` ({ name: "number" | "integer" | "text" | "bool" | "color" | { type, options, default } })
+- `item` ({ name: "number" | "integer" | "text" | "bool" | "color" | { type, options, default, translate } })
 
 ## Layers
 
@@ -407,6 +446,12 @@ Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.
 - `radius` (number|expr): Clips the image to a box with rounded corners
 - `clip` ([[number|expr, ...], ...]): Clips the image to this polygon
 - `tint` (string): Colour that replaces the picture's colours, keeping its alpha (an SVG with currentColor: only currentColor). Color literal or expression
+- `source` ({ x, y, w, h }): The part of the picture drawn, in the picture's own pixels (an SVG's width and height units); a sprite sheet cell. Cut to the picture
+  - `x` (number|expr, required): Left edge. Number literal or expression
+  - `y` (number|expr, required): Top edge. Number literal or expression
+  - `w` (number|expr, required): Width. Number literal or expression
+  - `h` (number|expr, required): Height. Number literal or expression
+- `flip` ("none" | "x" | "y" | "both" | string): mirrors the picture: x left to right, y top to bottom, both. Or an expression that gives one
 - `tint_strength` (number|expr): How much of the tint, 0 to 1 (default 1). Number literal or expression
 
 Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.bottom`, `bounds.w`, `bounds.h`, `bounds.cx`, `bounds.cy`, `opacity`, `visible`, `rotate`, `box.x`, `box.y`, `box.w`, `box.h`, `src`.
@@ -597,6 +642,7 @@ Readable as `@id.<field>`: `bounds.left`, `bounds.top`, `bounds.right`, `bounds.
 - `render.time` (text): Render time, HH:MM:SS local time.
 - `render.now` (text): Render date-time in UTC, YYYY-MM-DDTHH:MM:SSZ.
 - `pi` (number): The number pi, 3.14159…, for angles in radians: sin(pi / 2) is 1. A design param, const or local named pi takes its place.
+- `lang` (text): The language the card is drawn in, like "en" (render --lang); the source language without --lang, "" when the project has no languages. A design param, const or local named lang takes its place.
 
 ### Text templates
 
@@ -704,11 +750,15 @@ Reported as `file:line:column: severity[code]: message`; `yoshida check --format
 - 1119 error: Two shared files (definitions files or components) define a function or font of the same name differently; names both files
 - 1120 error: A path layer's `d` (without `{…}` placeholders) is not valid SVG path data; the message gives the byte where reading stopped
 - 1121 error: A set's `back` or `sheet.last` in yoshida.json names a set or card that does not exist (or a back set without cards), `last: "back"` with no `back`, or a reserved `last` on a 1x1 sheet
+- 1122 error: A language code in `languages` or a strings file is not valid or is listed twice, a strings file's `lang` does not match its name, or `--lang` names a language the project does not have (or the project has no `languages`); see Translation
+- 1123 warning: A string in a strings file matches no text of the project (unknown card file, card or layer, or a field that is not translated), or a target language has no strings file
+- 1124 hint: `check --lang`: a text has no string in that language, so it is drawn in the source language. `check` without `--lang`: how many such texts a language has
+- 1125 warning: `output_name` in yoshida.json gives two cards the same file name, so they cannot be exported together; add `{id}`, `{n}` or `{set}`. See File names
 - 1201 error: File not found
 - 1202 error: CSV syntax error (also a missing header row, or a row with the wrong number of fields)
 - 1203 error: Path escapes the project root
 - 2001 warning: Card sets an unknown param
-- 2002 error: Value outside `min` / `max` / `max_length`
+- 2002 error: Value outside `min` / `max` / `max_length`. A warning for a string in a strings file that is longer than `max_length`: it is still drawn
 - 2003 error: Required param missing
 - 2004 error: Duplicate card id
 - 2005 error: Card id not safe as a file name
@@ -727,7 +777,7 @@ Reported as `file:line:column: severity[code]: message`; `yoshida check --format
 - 3106 error: Text result over 10 000 bytes (at render time)
 - 3107 error: Argument out of range: `roman` outside 1 to 3999, an empty `part` separator, `rand_int` with `lo` greater than `hi` (at render time)
 - 3108 error: QR code text too long for its error correction level (at render time)
-- 3109 error: An `anchor`, `align` or `fit` expression gives a word that is not one of the options, or a baseline anchor on a layer that is not text (at render time)
+- 3109 error: An `anchor`, `align`, `fit` or `flip` expression gives a word that is not one of the options, or a baseline anchor on a layer that is not text (at render time)
 - 3110 error: A polygon whose points come from point runs has fewer than 3 points (2 for an open polygon) (at render time)
 - 3111 error: A `barcode` layer's text cannot be encoded: characters the format does not hold, text too long for the symbol (at render time)
 - 3112 error: An EAN, UPC or ITF-14 text has the wrong number of digits, or a wrong check digit (at render time)
@@ -745,12 +795,17 @@ Reported as `file:line:column: severity[code]: message`; `yoshida check --format
 - 3213 hint: A `barcode` text was changed to fit its format: a leading 0 added to ITF digits, start and stop added to Codabar
 - 3214 warning: A 1D code's label is wider than its bars, or the box is too short for bars and label (the label is left out)
 - 3215 warning: A repeat grid has more iterations than `columns` x `rows` cells; the rest are left out
+- 3216 warning: An image layer's `source` rectangle has nothing of the picture in it; nothing is drawn
+- 3217 warning: A text is drawn below 80 % of its size in the source language, because auto-shrink had to make a longer string fit (`check`, and the editor's language check)
 - 4001 error: Image not found or unreachable (placeholder in preview)
 - 4002 error: Image could not be decoded
 - 4003 warning: Neither the font nor the bundled fallback fonts have glyphs for some characters (drawn as boxes)
 - 4004 error: Font name not declared in `fonts`
 - 4005 warning: Font file missing or not a TrueType/OpenType font; the default font is used
 - 5001 error: A limit was exceeded: canvas size, layers after repeat (the message names the layers that use most of it), repeat iterations, group nesting, cards per set, image size. Most can be raised. See Limits and Versioning
+- 6001 error: A card is marked as needing changes in `qa.json`, or has an open comment
+- 6002 warning: The card or its design changed since it was approved; more than 5 such cards are one message with the count per set
+- 6003 warning: The card is not reviewed; more than 5 such cards are one message with the count per set
 
 ## A complete small project
 

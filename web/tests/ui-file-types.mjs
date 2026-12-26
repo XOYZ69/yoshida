@@ -19,7 +19,9 @@ const b = await chromium.launch();
 const ctx = await b.newContext({ viewport: { width: 1500, height: 950 } });
 // The tests assume no server: a server on the preview proxy would add its
 // telemetry notice on top of the editor.
-await ctx.route("**/api/capabilities", (r) => r.fulfill({ status: 404, body: "" }));
+await ctx.route("**/api/capabilities", (r) =>
+	r.fulfill({ status: 404, body: "" }),
+);
 const p = await ctx.newPage();
 const logs = [];
 let failed = 0;
@@ -66,7 +68,7 @@ async function packFixture(name) {
 
 await p.goto(base);
 await rendered();
-await p.click('.left .tabs button:has-text("Files")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Files")');
 
 // Icons per file kind (poker)
 const kinds = {
@@ -125,7 +127,7 @@ ok(
 );
 ok(
 	"no reset button at the root",
-	(await p.locator(".browser .target button").count()) === 0,
+	(await p.locator(".browser .target .reset").count()) === 0,
 );
 await row("assets/fonts").locator(".row").click();
 ok(
@@ -207,7 +209,7 @@ await (await chooser).setFiles({
 	buffer: await packFixture("editor-test"),
 });
 await rendered();
-await p.click('.left .tabs button:has-text("Files")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Files")');
 ok(
 	"images show a thumbnail",
 	(await row("assets/images/cards/spell.png")
@@ -259,14 +261,25 @@ await (await uploadSvg).setFiles({
 await p.waitForSelector('.ftree li[data-path="mark.svg"] img.thumb', {
 	timeout: 5000,
 });
+// The image is lazy: it loads once its row is in view, so wait for that.
+await row("mark.svg").scrollIntoViewIfNeeded();
 ok(
 	"an SVG shows a thumbnail",
-	await row("mark.svg")
-		.locator("img.thumb[data-type=image]")
-		.evaluate(async (e) => {
-			await e.decode().catch(() => {});
-			return e.complete && e.naturalWidth > 0;
-		}),
+	await p
+		.waitForFunction(
+			() => {
+				const e = document.querySelector(
+					'.ftree li[data-path="mark.svg"] img.thumb[data-type=image]',
+				);
+				return e?.complete && e.naturalWidth > 0;
+			},
+			null,
+			{ timeout: 5000 },
+		)
+		.then(
+			() => true,
+			() => false,
+		),
 );
 await row("mark.svg").locator(".row").click();
 await p.waitForSelector(".file-info img.file-preview.vector");
@@ -309,7 +322,7 @@ const nameW = await row("assets/images/lvl/level-star-blue.png")
 	.evaluate((e) => e.getBoundingClientRect().width);
 
 // Narrowest left panel
-const sp = await p.locator(".split-l .split").boundingBox();
+const sp = await p.locator("[data-testid=nav-splitter] .split").boundingBox();
 await p.mouse.move(sp.x + sp.width / 2, sp.y + sp.height / 2);
 await p.mouse.down();
 await p.mouse.move(0, sp.y + sp.height / 2, { steps: 4 });
@@ -337,7 +350,7 @@ ok(
 	!(await row("cards").locator(".name").getAttribute("title")),
 );
 await p.screenshot({ path: `${shots}/files-narrow.png` });
-await p.dblclick(".split-l .split");
+await p.dblclick("[data-testid=nav-splitter] .split");
 
 ok("no page errors", !logs.length, logs.join("\n"));
 await b.close();

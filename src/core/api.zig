@@ -102,7 +102,24 @@ fn writeParts(w: *Writer, parts: []const []const u8) Writer.Error!void {
     try w.writeByte('"');
 }
 
-/// `{name, design, design_name, group, cards_file, ok, sheet, back, params, cards}`.
+/// The values a card sets, by param name: `{"title":"Foundry",...}`. The
+/// review hashes them too (qa.zig).
+pub fn writeValues(w: *Writer, d: *const design_mod.Design, card: *const project.Card) Writer.Error!void {
+    try w.writeByte('{');
+    var first = true;
+    for (d.params, 0..) |*p, pi| {
+        const v = if (pi < card.values.len) card.values[pi] else null;
+        if (v == null) continue;
+        if (!first) try w.writeByte(',');
+        first = false;
+        try json.writeString(w, p.name);
+        try w.writeByte(':');
+        try writeParamValue(w, p, v.?);
+    }
+    try w.writeByte('}');
+}
+
+/// `{name, title, design, design_name, group, cards_file, ok, sheet, back, params, cards}`.
 /// `sheet` is the set's sheet in yoshida.json, `{cols, rows, last}` with
 /// last `none`, `blank`, `back` or `card:ID`, or null; `back` is its back
 /// card as written (`SET` or `SET:ID`) or null.
@@ -111,6 +128,8 @@ pub fn writeSet(w: *Writer, s: *const project.Set) Writer.Error!void {
     const d = s.design;
     try w.writeAll("{\"name\":");
     try json.writeString(w, s.name);
+    try w.writeAll(",\"title\":");
+    if (s.title) |t| try json.writeString(w, t) else try w.writeAll("null");
     try w.writeAll(",\"design\":");
     try json.writeString(w, s.design_path);
     try w.writeAll(",\"design_name\":");
@@ -140,18 +159,8 @@ pub fn writeSet(w: *Writer, s: *const project.Set) Writer.Error!void {
         if (ci > 0) try w.writeByte(',');
         try w.writeAll("{\"id\":");
         try json.writeString(w, card.id);
-        try w.writeAll(",\"values\":{");
-        var first = true;
-        for (d.params, 0..) |*p, pi| {
-            const v = if (pi < card.values.len) card.values[pi] else null;
-            if (v == null) continue;
-            if (!first) try w.writeByte(',');
-            first = false;
-            try json.writeString(w, p.name);
-            try w.writeByte(':');
-            try writeParamValue(w, p, v.?);
-        }
-        try w.writeByte('}');
+        try w.writeAll(",\"values\":");
+        try writeValues(w, d, card);
         // Only a card that sets its own canvas has this.
         const cv = card.canvas;
         if (cv.width != null or cv.height != null or cv.dpi != null or cv.bleed != null) {

@@ -2,11 +2,20 @@
 // so it is committed with the project and travels with a linked folder.
 // Pure functions only; the editor reads and writes the file through the
 // project's normal file path (docs: site/content/docs/qa-review.md).
+// `yoshida check` works out the same statuses in src/core/qa.zig: change the
+// hashes, `parseQa`, `reconcileQa` or `statusOf` in both, and the shared
+// cases with `node --experimental-strip-types tests/qa-core.mjs --write`.
 //
 // An approval stores a hash of what the card's render depends on: the card's
 // values (and its id when the design reads `card.id`) plus the design inputs
 // (see `designFingerprint`). Renamed or moved cards keep their review (`reconcileQa`). When the hash no
-// longer matches, the approval counts as stale ("changed since review").
+// longer matches, the approval counts as stale ("changed since approval").
+//
+// An approval may also keep the card's look: a hash of its pixels from the
+// core (the "look" request of the engine). Where the editor has the current
+// look of a card, the look decides instead of the text hash, so a design
+// refactor that draws the same card keeps its approval, and a changed image
+// or font (not in the text hash) makes it stale.
 
 import { formatJson } from "./project.ts";
 
@@ -40,6 +49,8 @@ export type QaEntry = {
 	hash: string;
 	/** The hash without the card id, when the design shows the id: how a renamed card is found again. Left out when it equals `hash`. */
 	content?: string;
+	/** The look hash (pixels) of the card when it was marked, when the editor had it. */
+	look?: string;
 	/** Who set the mark and when. */
 	by?: string;
 	at?: string;
@@ -80,7 +91,12 @@ export function hashText(s: string): string {
 }
 
 /** What a card's render depends on besides its own values. */
-export type DesignInputs = { print: string; usesId: boolean };
+export type DesignInputs = {
+	print: string;
+	usesId: boolean;
+	/** The files read for the print: the design and what it includes and imports. */
+	files: string[];
+};
 
 /** The text of a JSON file with key order and layout removed, so a reformat or a reordering does not count as an edit. */
 function normalized(text: string): string {
@@ -149,7 +165,7 @@ export function designFingerprint(
 		}
 	};
 	visit(designPath);
-	const out = { print: hashText(parts.join("\0")), usesId };
+	const out = { print: hashText(parts.join("\0")), usesId, files: [...seen] };
 	fingerprints.set(designPath, { deps, out });
 	return out;
 }
@@ -167,6 +183,70 @@ const fingerprints = new Map<
 	string,
 	{ deps: [string, Uint8Array | undefined][]; out: DesignInputs }
 >();
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj =>
+	!!v && typeof v === "object" && !Array.isArray(v);
+const ownOf = (o: unknown, k: string) =>
+	isObj(o) && Object.hasOwn(o, k) ? o[k] : undefined;
+
+/**
+ * The print of a card in a language: the design inputs' print, the card's
+ * strings (`cards` → `cardsFile` → `id` of the parsed strings file) and the
+ * design strings of the files the design uses (`inputs.files`), so that a
+ * changed string makes its approval stale and a string of another design
+ * does not.
+ */
+export function langPrint(
+	inputs: DesignInputs,
+	strings: unknown,
+	cardsFile: string,
+	id: string,
+): string {
+	const { own, used } = stringsOf(inputs, strings, cardsFile, id);
+	return hashText(
+		`${inputs.print}\0strings:${stableJson(own ?? null)}\0${stableJson(used)}`,
+	);
+}
+
+/** The strings a card in a language depends on: its own, and those of the design files it uses. */
+function stringsOf(inputs: DesignInputs, strings: unknown, cardsFile: string, id: string) {
+	const designs = ownOf(strings, "designs");
+	const used: Obj = {};
+	for (const f of inputs.files) {
+		const v = ownOf(designs, f);
+		if (v !== undefined) used[f] = v;
+	}
+	return { own: ownOf(ownOf(ownOf(strings, "cards"), cardsFile), id), used };
+}
+
+/**
+ * The strings `langPrint` hashes as one flat list, to say which of them
+ * changed since an approval: the card's by field, a design's by file and
+ * layer ("designs/a.design.json title.text").
+ */
+export function langTexts(
+	inputs: DesignInputs,
+	strings: unknown,
+	cardsFile: string,
+	id: string,
+): Record<string, unknown> {
+	const { own, used } = stringsOf(inputs, strings, cardsFile, id);
+	const out = new Map<string, unknown>(isObj(own) ? Object.entries(own) : []);
+	for (const [file, texts] of Object.entries(used))
+		if (isObj(texts))
+			for (const [k, v] of Object.entries(texts)) out.set(`${file} ${k}`, v);
+	return Object.fromEntries(out);
+}
+
+/** A strings file parsed; null without one, or when it cannot be read (it translates nothing: the core draws the source). */
+export function parseStrings(bytes: Uint8Array | undefined): unknown {
+	try {
+		return bytes ? JSON.parse(new TextDecoder().decode(bytes)) : null;
+	} catch {
+		return null;
+	}
+}
 
 /** What the fingerprint needs from one file, worked out once per file content. */
 function fileInfo(bytes: Uint8Array): FileInfo {
@@ -193,15 +273,126 @@ function fileInfo(bytes: Uint8Array): FileInfo {
 export function cardHash(
 	card: { id: string; values: Record<string, unknown> },
 	inputs: DesignInputs,
+	lang?: string,
 ): string {
-	return hashText(
-		`${inputs.print}\0${stableJson(inputs.usesId ? [card.id, card.values] : [card.values])}`,
+	// A card in a language of the project (`lang`, with its values and the
+	// design's print in that language) hashes the language too, so that
+	// approving it in one language does not approve it in another. Without
+	// a language the hash is the one it always was.
+	return memoHash(
+		`${lang ?? ""}\0${inputs.print}\0${inputs.usesId ? card.id : ""}`,
+		card.values,
+		() => {
+			const values = stableJson(inputs.usesId ? [card.id, card.values] : [card.values]);
+			return hashText(
+				lang ? `${inputs.print}\0lang:${lang}\0${values}` : `${inputs.print}\0${values}`,
+			);
+		},
 	);
+}
+
+// The editor hashes every card of the project after each edit (each check
+// brings new card objects), and almost all of them are as they were. A
+// hash is kept by what it was made from, written with JSON.stringify
+// (native and much faster than stableJson and hashText): another key order
+// only misses the memo, it never gives a wrong hash.
+const hashMemo = new Map<string, string>();
+function memoHash(prefix: string, values: unknown, make: () => string): string {
+	const key = `${prefix}\0${JSON.stringify(values)}`;
+	let h = hashMemo.get(key);
+	if (h === undefined) {
+		h = make();
+		if (hashMemo.size >= 50_000) hashMemo.clear();
+		hashMemo.set(key, h);
+	}
+	return h;
+}
+
+/**
+ * The key of a set's reviews in qa.json: the set's key, or for a project
+ * with languages `key#lang` for every language but the source, so each
+ * language is reviewed on its own and the source keeps the reviews it had.
+ */
+export function qaKey(setKey: string, lang?: string, source?: string): string {
+	return lang && lang !== source ? `${setKey}#${lang}` : setKey;
 }
 
 /** The hash of the card without its id: what stays the same when the card is renamed. */
 export function contentHash(card: { values: Record<string, unknown> }, inputs: DesignInputs): string {
-	return hashText(`${inputs.print}\0${stableJson([card.values])}`);
+	return memoHash(`content\0${inputs.print}`, card.values, () =>
+		hashText(`${inputs.print}\0${stableJson([card.values])}`),
+	);
+}
+
+/** What the review reads of a set of the core's project summary. */
+export type QaSource = {
+	name: string;
+	design: string;
+	cards_file: string | null;
+	cards: { id: string; values: Record<string, unknown> }[];
+};
+
+/** Every set with the hashes of its cards in the source language. */
+export function qaSets(
+	files: ReadonlyMap<string, Uint8Array>,
+	sets: readonly QaSource[],
+) {
+	return sets.map((s) => {
+		const inputs = designFingerprint(files, s.design);
+		return {
+			key: s.cards_file ?? s.name,
+			cards: s.cards.map((c) => ({
+				id: c.id,
+				hash: cardHash(c, inputs),
+				content: contentHash(c, inputs),
+			})),
+		};
+	});
+}
+
+/**
+ * Every set in each target language: key `<set key>#<lang>` (`qaKey`), and
+ * hashes that add the language, the card's strings and the design strings
+ * of the files the set's design uses (`langPrint`), so that a changed
+ * translation makes its approval stale.
+ */
+export function qaLangSets(
+	files: ReadonlyMap<string, Uint8Array>,
+	sets: readonly QaSource[],
+	languages: { source: string; targets: string[] } | null,
+) {
+	const out: {
+		key: string;
+		lang: string;
+		set: string;
+		cards: { id: string; hash: string; content: string }[];
+	}[] = [];
+	for (const code of languages?.targets ?? []) {
+		const strings = parseStrings(files.get(`lang/${code}.strings.json`));
+		for (const s of sets) {
+			const inputs = designFingerprint(files, s.design);
+			const file = s.cards_file ?? s.design;
+			out.push({
+				key: qaKey(s.cards_file ?? s.name, code, languages?.source),
+				lang: code,
+				set: s.name,
+				cards: s.cards.map((c) => {
+					const print = langPrint(inputs, strings, file, c.id);
+					const lang = { print, usesId: inputs.usesId, files: inputs.files };
+					return {
+						id: c.id,
+						hash: cardHash(c, lang, code),
+						content: cardHash(
+							{ id: "", values: c.values },
+							{ ...lang, usesId: false },
+							code,
+						),
+					};
+				}),
+			});
+		}
+	}
+	return out;
 }
 
 /** One set as the reconciliation sees it: its key in qa.json and its cards with their current hashes. */
@@ -246,11 +437,14 @@ export const openComments = (entry: QaEntry | undefined): QaComment[] =>
 /**
  * The status of a card, given its entry (if any) and its current hash. Open
  * comments mean "needs changes"; once they are resolved, the mark decides.
+ * With the card's current `look` and an approval that kept one, the look
+ * decides: same pixels, still approved.
  */
-export function statusOf(entry: QaEntry | undefined, hash: string): QaStatus {
+export function statusOf(entry: QaEntry | undefined, hash: string, look?: string): QaStatus {
 	if (!entry) return "unreviewed";
 	if (openComments(entry).length || entry.status === "needs-changes") return "needs-changes";
 	if (!entry.status) return "unreviewed";
+	if (look && entry.look) return entry.look === look ? "approved" : "stale";
 	return entry.hash === hash ? "approved" : "stale";
 }
 
@@ -261,7 +455,7 @@ export const statusLabel: Record<QaStatus, string> = {
 	unreviewed: "Unreviewed",
 	approved: "Approved",
 	"needs-changes": "Needs changes",
-	stale: "Changed since review",
+	stale: "Changed since approval",
 };
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
@@ -308,6 +502,7 @@ export function parseQa(text: string | undefined): QaDoc {
 			if (!mark && !comments.length) continue;
 			const entry: QaEntry = { hash: typeof x.hash === "string" ? x.hash : "" };
 			if (str(x.content)) entry.content = x.content;
+			if (str(x.look)) entry.look = x.look;
 			if (mark) entry.status = mark;
 			if (str(x.by)) entry.by = x.by;
 			if (str(x.at)) entry.at = x.at;
@@ -327,11 +522,12 @@ export function writeQa(doc: QaDoc): string {
 		if (!ids.length) continue;
 		cards[key] = {};
 		for (const id of ids) {
-			const { status, hash, content, by, at, comments } = byId[id];
+			const { status, hash, content, look, by, at, comments } = byId[id];
 			cards[key][id] = {
 				...(status ? { status } : {}),
 				hash,
 				...(content && content !== hash ? { content } : {}),
+				...(status && look ? { look } : {}),
 				...(status && by ? { by } : {}),
 				...(status && at ? { at } : {}),
 				...(comments?.length ? { comments } : {}),
@@ -356,7 +552,8 @@ function put(doc: QaDoc, key: string, id: string, entry: QaEntry | undefined): Q
 
 /**
  * The document after recording a mark: `mark` null removes the mark and keeps
- * the comments. The hash is that of the card as reviewed now.
+ * the comments. The hash is that of the card as reviewed now, `look` its
+ * look hash when the editor has it.
  */
 export function withMark(
 	doc: QaDoc,
@@ -366,6 +563,7 @@ export function withMark(
 	hash: string,
 	stamp: QaStamp = {},
 	content?: string,
+	look?: string,
 ): QaDoc {
 	const old = doc.cards[key]?.[id];
 	const entry: QaEntry = { hash: mark ? hash : (old?.hash ?? hash) };
@@ -373,6 +571,7 @@ export function withMark(
 	if (c && c !== entry.hash) entry.content = c;
 	if (mark) {
 		entry.status = mark;
+		if (look) entry.look = look;
 		if (stamp.by) entry.by = stamp.by;
 		if (stamp.at) entry.at = stamp.at;
 	}

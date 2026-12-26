@@ -30,7 +30,7 @@ const rendered = () =>
 
 await p.goto(base);
 await rendered();
-await p.click('.left .tabs button:has-text("Files")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Files")');
 
 // Enough files to overflow the tree. The first one added sorts last, so
 // showing it after the upload means scrolling the tree to the end.
@@ -45,11 +45,11 @@ const names = Array.from(
 	(_, i) => `zz-extra-${String(19 - i).padStart(2, "0")}.png`,
 );
 const chooser = p.waitForEvent("filechooser");
-await p.click('.left .bar button[aria-label="Upload files"]');
+await p.click('[data-testid=nav-panel] .bar button[aria-label="Upload files"]');
 await (await chooser).setFiles(
 	names.map((name) => ({ name, mimeType: "image/png", buffer: png })),
 );
-await p.waitForSelector('.left li[data-path="zz-extra-19.png"]');
+await p.waitForSelector('[data-testid=nav-panel] li[data-path="zz-extra-19.png"]');
 await p.waitForTimeout(500);
 
 // Geometry of the panel in `aside`, and whether the given row is the
@@ -102,7 +102,7 @@ const layout = (aside, row) =>
 	);
 
 const last = "zz-extra-19.png";
-let g = await layout("aside.left", last);
+let g = await layout("[data-testid=nav-panel]", last);
 ok(
 	"builder: a new file is scrolled into view in the tree",
 	g.rowInside && g.rowOnTop,
@@ -140,15 +140,15 @@ async function check(label, aside) {
 	);
 }
 
-await check("builder", "aside.left");
+await check("builder", "[data-testid=nav-panel]");
 ok(
 	"builder: the selected file shows its preview",
-	await p.locator("aside.left .file-info .file-preview").isVisible(),
+	await p.locator("[data-testid=nav-panel] .file-info .file-preview").isVisible(),
 );
 await p.click('button[role=tab]:has-text("Advanced")');
-await p.click('aside.files .tabs button:has-text("Files")');
-await p.waitForSelector("aside.files .ftree");
-await check("advanced", "aside.files");
+await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
+await p.waitForSelector("[data-testid=side-panel] .ftree");
+await check("advanced", "[data-testid=side-panel]");
 
 await b.close();
 console.log(failed ? `${failed} failed` : "all passed");

@@ -2,6 +2,11 @@
 
 const std = @import("std");
 const y = @import("yoshida");
+const cards = @import("cards.zig");
+const DiskFs = @import("disk.zig").DiskFs;
+const ImageOutput = cards.ImageOutput;
+const ordered = @import("ordered");
+const Crew = @import("crew").Crew;
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
@@ -11,7 +16,9 @@ const usage =
     \\Usage:
     \\  yoshida check  <project>...  [--set NAME] [--card ID] [--format text|json]
     \\                            [--now YYYY-MM-DDTHH:MM:SSZ] [--utc-offset HOURS]
-    \\  yoshida render <project>  [--set NAME] [--card ID] [--out DIR]
+    \\                            [--lang CODE] [--jobs N]
+    \\  yoshida render <project>  [--set NAME] [--card ID] [--out DIR] [--lang CODE]
+    \\                            [--name TEMPLATE]
     \\                            [--date YYYY-MM-DD] [--now YYYY-MM-DDTHH:MM:SSZ]
     \\                            [--utc-offset HOURS] [--16bit] [--preview]
     \\                            [--offline] [--pdf] [--crop-marks] [--svg]
@@ -20,13 +27,20 @@ const usage =
     \\                            [--sheet COLSxROWS|auto] [--sheet-last none|blank|back|card:ID]
     \\                            [--page a4|letter|...|WxH] [--gap MM] [--margin MM]
     \\                            [--back SET[:ID]] [--duplex long|short]
-    \\                            [--manifest FILE] [--format text|json]
+    \\                            [--manifest FILE] [--format text|json] [--jobs N]
     \\  yoshida fmt    <project or file>...  [--check]
     \\  yoshida version
     \\
     \\check   loads every design and card file and evaluates every card
-    \\        (without drawing), then reports problems.
+    \\        (without drawing), then reports problems. With a qa.json it also
+    \\        reports the review: cards that need changes are errors, cards
+    \\        changed since their approval or not reviewed are warnings.
+    \\        render ignores the review.
     \\render  writes <out>/<set>/<card id>.png (default out: <project>/out).
+    \\        --name "{{set}}_{{id}}_{{lang}}" names the files instead (default: the
+    \\        project's "output_name"); "/" makes folders. {{project}}, {{set}},
+    \\        {{set_title}}, {{design}}, {{id}}, {{n}} (the card's number), {{lang}} and
+    \\        params of the design. Two files of one name are an error.
     \\        Images given as https:// URLs are downloaded (once per run);
     \\        --offline turns that off. --pdf writes <out>/<set>.pdf instead,
     \\        one page per card; --crop-marks adds a margin with crop marks
@@ -66,6 +80,17 @@ const usage =
     \\        render.date, render.time). Without --now or --date it is the
     \\        current UTC time; --date alone pins the local date at midnight.
     \\        --utc-offset (-14 to 14 hours) replaces the project's utc_offset.
+    \\lang    --lang CODE draws the cards in that language of the project's
+    \\        "languages": the strings of lang/CODE.strings.json replace the
+    \\        source texts, and render writes into <out>/CODE/. check --lang
+    \\        also gives a hint for every text without a string; check
+    \\        without --lang checks every strings file, evaluates the cards
+    \\        in each of those languages too and counts the texts without a
+    \\        string. Both warn about text drawn much smaller than in the
+    \\        source language.
+    \\jobs    --jobs N is the number of cards worked on at a time (default: one
+    \\        per CPU). The files and messages are the same for every N; a
+    \\        lower one takes less memory.
     \\fmt     rewrites JSON files in the canonical layout; --check only lists
     \\        the files that are not formatted (exit status 1 if any).
     \\        check and fmt take several projects (or files) in one run.
@@ -90,6 +115,7 @@ const Args = struct {
     set: ?[]const u8 = null,
     card: ?[]const u8 = null,
     out: ?[]const u8 = null,
+    name: ?[]const u8 = null,
     date: ?[]const u8 = null,
     now: ?[]const u8 = null,
     utc_offset: ?[]const u8 = null,
@@ -115,6 +141,8 @@ const Args = struct {
     margin: ?[]const u8 = null,
     back: ?[]const u8 = null,
     duplex: ?[]const u8 = null,
+    lang: ?[]const u8 = null,
+    jobs: ?[]const u8 = null,
 };
 
 pub fn main(init: std.process.Init) !u8 {
@@ -196,6 +224,10 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
         try err.print("error: --manifest goes with render\n", .{});
         return 2;
     }
+    if (args.name != null and !is_render) {
+        try err.print("error: --name goes with render\n", .{});
+        return 2;
+    }
     const image = imageOutput(args, err) catch |e| switch (e) {
         error.Usage => return 2,
         else => |other| return other,
@@ -227,6 +259,10 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
         }
         scale = k;
     }
+    const jobs: usize = if (args.jobs) |s| parseJobs(s) orelse {
+        try err.print("error: --jobs must be a whole number from 1 to {d}, got '{s}'\n", .{ max_jobs, s });
+        return 2;
+    } else std.math.clamp(std.Thread.getCpuCount() catch 1, 1, max_jobs);
     // One clock for the whole run: the current UTC instant unless the
     // render is pinned with --date alone (then the date is local midnight).
     const instant = try utcNow(io, arena);
@@ -242,10 +278,24 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
     if (is_render and !args.offline) {
         http.initDefaultProxies(arena, init.environ_map) catch {};
         disk.http = &http;
-        disk.log = err;
     }
+    // The main thread's view of the folder.
+    var view: DiskFs.View = .{ .disk = &disk };
+    const vfs = view.vfs();
+    const memory = cards.memory();
     var diags = y.diag.List.init(arena);
-    const proj = try y.project.load(arena, disk.vfs(), &diags);
+    var proj = try y.project.load(arena, vfs, &diags);
+    // --lang: the texts of that language in place of the source texts;
+    // check also lists the texts that have none. Without it, check reads
+    // the strings file of every language for its own problems.
+    var translations: []const y.lang.Translation = &.{};
+    // The review (qa.json) is about the cards in the source language and
+    // their strings.
+    const source_proj = proj;
+    if (args.lang) |code| {
+        proj = try y.lang.apply(arena, &diags, vfs, &proj, code, .{ .hints = !is_render });
+    } else if (!is_render) translations = try y.lang.checkAll(arena, &diags, vfs, &proj);
+    if (!is_render) try y.outname.check(arena, &diags, &proj);
 
     var rendered: usize = 0;
     var written: Written = .{ .arena = arena };
@@ -259,25 +309,34 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
     var checked_cards: usize = 0;
     if (!is_render and diags.errorCount() == 0) {
         // Errors that depend on card data (layer limit, missing images,
-        // indexes out of range) only show up while a card is evaluated.
-        var assets = y.render.Assets.init(gpa, disk.vfs());
-        defer assets.deinit();
-        for (proj.sets) |*set| {
-            if (args.set) |s| if (!std.mem.eql(u8, s, set.name)) continue;
-            if (!set.ok) continue;
-            for (set.cards, 0..) |card, i| {
-                if (args.card) |cid| if (!std.mem.eql(u8, cid, card.id)) continue;
-                var bmp = (try y.render.renderCard(gpa, &assets, set, i, .{ .date = date, .now = now, .utc_offset = utc_offset, .dry = true }, &diags)) orelse continue;
-                bmp.deinit(gpa);
-                checked_cards += 1;
-            }
+        // indexes out of range) only show up while a card is evaluated:
+        // in the source language, then in every language with strings.
+        var source: cards.Source = .{ .gpa = gpa, .tasks = &.{}, .options = .{ .render = .{ .date = date, .now = now, .utc_offset = utc_offset } }, .files = .{ .disk = &disk }, .image_bytes = cards.imageMemory(memory, jobs) };
+        // --lang: that language, with the source for the text sizes.
+        const only_lang = if (args.lang) |code| (if (proj.languages) |l| !std.mem.eql(u8, l.source, code) else false) else false;
+        if (only_lang) {
+            const one = try arena.alloc(y.lang.Translation, 1);
+            one[0] = .{ .code = args.lang.?, .project = proj };
+            translations = one;
         }
+        checked_cards = try checkCards(io, arena, &source, .{ .jobs = jobs, .bytes = memory / 2 }, if (only_lang) &source_proj else &proj, translations, args.set, args.card, only_lang, &diags, err);
     }
+    // Only `check` looks at the review: open points never keep a card from
+    // being rendered.
+    if (!is_render) try y.qa.check(arena, vfs, &source_proj, &diags, .{ .set = args.set, .card = args.card, .lang = args.lang });
     // An exit status that ends the render early; the manifest is still written.
     const early: ?u8 = render: {
         if (!is_render or diags.errorCount() > 0) break :render null;
-        const out_root = args.out orelse try std.fs.path.join(arena, &.{ args.project.?, "out" });
-        var assets = y.render.Assets.init(gpa, disk.vfs());
+        const out_base = args.out orelse try std.fs.path.join(arena, &.{ args.project.?, "out" });
+        // Files are named by core/outname.zig, in one folder per language.
+        if (args.name) |t| if (try y.outname.problem(arena, t, proj.sets)) |p| {
+            try err.print("error: --name: {s}\n", .{p.message});
+            if (p.hint) |h| try err.print("  hint: {s}\n", .{h});
+            break :render 2;
+        };
+        const names: y.outname.Names = .{ .proj = &proj, .override = args.name, .folder = args.lang };
+        var files: OutFiles = .{ .io = io, .arena = arena, .base = out_base };
+        var assets = y.render.Assets.init(gpa, vfs);
         defer assets.deinit();
         var matched_set = args.set == null;
         // --back: the card behind every card of the print layout, or in the
@@ -317,6 +376,41 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
             try to_render.append(arena, set);
         }
         if (!try checkSheetLast(arena, &proj, to_render.items, sheet_opts, cli_back, err)) break :render 2;
+        const card_ext = if (args.svg) "svg" else image.format.extension();
+        if (!try checkNames(arena, names, to_render.items, sheet_opts, args, card_ext, err)) break :render 1;
+        // The cards that go on threads, in the order the loop below asks
+        // for them.
+        const ropts: y.render.Options = .{ .date = date, .now = now, .utc_offset = utc_offset, .preview = args.preview };
+        var tasks: std.ArrayList(cards.Task) = .empty;
+        for (to_render.items) |set| {
+            const spec = sheet_opts.of(set);
+            const reserved = reservedCard(set, spec);
+            for (set.cards, 0..) |card, i| if (wanted(args, reserved, card, i)) {
+                try tasks.append(arena, .{ .set = set, .index = i, .make = if (args.pdf and args.vector) (if (print == null) .vector_page else .vector_form) else if (args.pdf) .page else if (args.svg) .svg else if (spec != null) .cell else .file });
+            };
+        }
+        if (image.format == .webp) y.raster.initEncoders(gpa);
+        var source: cards.Source = .{
+            .gpa = gpa,
+            .tasks = tasks.items,
+            .options = .{ .render = ropts, .scale = scale, .crop_marks = args.crop_marks and print == null, .image = image, .sixteen = args.sixteen },
+            .files = .{ .disk = &disk },
+            .image_bytes = cards.imageMemory(memory, jobs),
+        };
+        var made = cards.Cards.init(io, gpa, &source, tasks.items.len, .{ .jobs = jobs, .bytes = memory / 2 });
+        defer made.deinit();
+        made.start();
+        // Full sheets are encoded on threads of their own while the next is
+        // filled; messages after one wait for it (`sheets_out.err`). Those of
+        // PNG sheets hand their blocks to the crew.
+        var crew: Crew = .{ .io = io, .gpa = gpa };
+        const any_sheet = for (to_render.items) |set| {
+            if (sheet_opts.of(set) != null) break true;
+        } else false;
+        if (any_sheet and image.format == .png) crew.start(jobs);
+        defer crew.deinit();
+        var sheets_out: SheetQueue = .{ .runner = crew.runner(), .io = io, .gpa = gpa, .arena = arena, .jobs = jobs, .max_bytes = memory / 2, .image = image, .json = args.json, .out = out, .direct_err = err, .written = &written, .rendered = &rendered };
+        defer sheets_out.deinit();
         for (proj.sets) |*set| {
             if (args.set) |s| if (!std.mem.eql(u8, s, set.name)) continue;
             matched_set = true;
@@ -325,13 +419,10 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
             const spec = sheet_opts.of(set);
             const back = backFor(&proj, cli_back, set);
             // The card of `last: card:ID`, which is not a front.
-            const reserved: ?usize = if (spec) |sp| switch (sp.last) {
-                .card => |id| set.cardIndex(id),
-                else => null,
-            } else null;
-            const dir = if (args.pdf or spec != null) out_root else try std.fs.path.join(arena, &.{ out_root, set.name });
-            Io.Dir.cwd().createDirPath(io, dir) catch |e| {
-                try err.print("error: cannot create '{s}': {s}\n", .{ dir, @errorName(e) });
+            const reserved = reservedCard(set, spec);
+            // The set's PDF or sheets, without the extension.
+            const set_file = (try files.path(try names.whole(arena, set), args.pdf or spec != null, sheets_out.err())) orelse {
+                _ = try sheets_out.drain();
                 break :render 1;
             };
             var pdf: ?y.pdf.Writer = if (args.pdf) try y.pdf.Writer.init(gpa) else null;
@@ -354,149 +445,103 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
             var slot: SlotImage = .{};
             defer slot.deinit(gpa);
             var set_cards: usize = 0;
-            for (set.cards, 0..) |card, i| {
-                if (args.card) |cid| if (!std.mem.eql(u8, cid, card.id)) continue;
-                if (reserved == i) continue;
+            for (set.cards, 0..) |card, i| if (wanted(args, reserved, card, i)) {
                 set_cards += 1;
-            }
-            const ropts: y.render.Options = .{ .date = date, .now = now, .utc_offset = utc_offset, .preview = args.preview };
+            };
             if (sheets) |*sh| if (back) |b| if (set_cards > 0) {
                 const errors_before = diags.errorCount();
                 sh.back = try printCard(gpa, &assets, b.set, b.index, ropts, args.vector, scale, &pdf.?, &diags);
+                try DiskFs.tell(view.takeFailed(), err);
                 if (diags.errorCount() > errors_before) pdf_errors = true;
             };
             for (set.cards, 0..) |card, i| {
-                if (args.card) |cid| if (!std.mem.eql(u8, cid, card.id)) continue;
-                if (reserved == i) continue;
+                if (!wanted(args, reserved, card, i)) continue;
                 const errors_before = diags.errorCount();
-                if (sheets) |*sh| {
-                    const pc = (try printCard(gpa, &assets, set, i, ropts, args.vector, scale, &pdf.?, &diags)) orelse continue;
-                    const same = sh.add(pc) catch |e| switch (e) {
-                        error.CardTooLarge => {
-                            try err.print("error: card '{s}' ({d:.1} x {d:.1} mm) does not fit on the page inside the margins\n", .{ card.id, pc.w / y.print.mm, pc.h / y.print.mm });
-                            break :render 1;
-                        },
-                        else => |other| return other,
-                    };
-                    if (!same) try err.print("warning: card '{s}' is not the size of the first card; it is centred on its place and cut to it\n", .{card.id});
-                    pdf_pages += 1;
-                    if (diags.errorCount() > errors_before) pdf_errors = true;
-                    continue;
-                }
-                if (args.pdf and args.vector) {
-                    var scene = y.vector.Scene.init(gpa);
-                    defer scene.deinit();
-                    scene.raster_scale = @floatCast(scale orelse 2);
-                    if (!try y.render.renderVector(gpa, &assets, set, i, .{ .date = date, .now = now, .utc_offset = utc_offset, .preview = args.preview }, &scene, &diags)) continue;
-                    try pdf.?.addVector(&scene, args.crop_marks);
-                    pdf_pages += 1;
-                    if (diags.errorCount() > errors_before) pdf_errors = true;
-                    continue;
-                }
-                if (args.svg) {
-                    var scene = y.vector.Scene.init(gpa);
-                    defer scene.deinit();
-                    scene.raster_scale = @floatCast(scale orelse 2);
-                    if (!try y.render.renderVector(gpa, &assets, set, i, .{ .date = date, .now = now, .utc_offset = utc_offset, .preview = args.preview }, &scene, &diags)) continue;
-                    const card_errors = diags.errorCount() - errors_before;
-                    const svg = try y.svg.write(gpa, &scene);
-                    defer gpa.free(svg);
-                    const file = try std.fmt.allocPrint(arena, "{s}/{s}.svg", .{ dir, card.id });
-                    Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = svg }) catch |e| {
-                        try err.print("error: cannot write '{s}': {s}\n", .{ file, @errorName(e) });
-                        break :render 1;
-                    };
-                    rendered += 1;
-                    try written.add(file, svg, .{ .path = file, .set = set.name, .kind = .svg, .format = .svg, .card = card.id, .width = @floatFromInt(scene.width), .height = @floatFromInt(scene.height), .cards = 1, .errors = card_errors > 0 });
-                    if (args.json) {} else if (card_errors > 0) {
-                        try out.print("wrote {s} ({d} x {d}) with {d} error(s): parts of the card are missing\n", .{ file, scene.width, scene.height, card_errors });
-                    } else try out.print("wrote {s} ({d} x {d})\n", .{ file, scene.width, scene.height });
-                    continue;
-                }
-                var bmp = (try y.render.renderCard(gpa, &assets, set, i, .{ .date = date, .now = now, .utc_offset = utc_offset, .preview = args.preview, .scale = scale orelse 1 }, &diags)) orelse continue;
+                var c = made.next();
+                defer c.deinit(gpa);
+                try c.report(&diags, sheets_out.err());
+                if (!c.drawn) continue;
                 const card_errors = diags.errorCount() - errors_before;
-                defer bmp.deinit(gpa);
-                if (args.crop_marks) {
-                    const marked = try y.raster.withCropMarks(gpa, &bmp);
-                    bmp.deinit(gpa);
-                    bmp = marked;
+                if (args.pdf) {
+                    if (sheets) |*sh| {
+                        const placed = if (c.vector) |*v| try pdf.?.preparedVectorCard(v) else try pdf.?.preparedCard(&c.page.?);
+                        if (!try placeCard(sh, placed, card.id, err)) break :render 1;
+                    } else if (c.vector) |*v| try pdf.?.addPreparedVector(v) else try pdf.?.addPrepared(&c.page.?);
+                    pdf_pages += 1;
+                    if (card_errors > 0) pdf_errors = true;
+                    continue;
                 }
                 if (spec) |sp| {
                     if (sheet == null) {
-                        sheet = y.raster.Sheet.init(gpa, sp.cols, sp.rows, bmp.w, bmp.h) catch |e| switch (e) {
+                        // Its pixels are memory too.
+                        if (!try sheets_out.makeRoom(@as(u64, sp.cols) * sp.rows * c.bytes.len)) break :render 1;
+                        sheet = y.raster.Sheet.init(gpa, sp.cols, sp.rows, c.w, c.h) catch |e| switch (e) {
                             error.OutOfMemory => return error.OutOfMemory,
                             error.TooLarge => {
-                                try err.print("error: a {d}x{d} sheet of {d} x {d} cards is above the limit of {d} pixels per side\n", .{ sp.cols, sp.rows, bmp.w, bmp.h, y.raster.Sheet.max_side });
+                                if (!try sheets_out.drain()) break :render 1;
+                                try err.print("error: a {d}x{d} sheet of {d} x {d} cards is above the limit of {d} pixels per side\n", .{ sp.cols, sp.rows, c.w, c.h, y.raster.Sheet.max_side });
                                 break :render 1;
                             },
                         };
-                        sheet.?.dpi = bmp.dpi;
+                        sheet.?.dpi = c.dpi;
                         if (image.format == .webp and (sheet.?.w > y.c.webp_max_side or sheet.?.h > y.c.webp_max_side)) {
-                            try err.print("error: a {d}x{d} sheet of {d} x {d} cards is {d} x {d} pixels; WebP allows at most {d} per side\n", .{ sp.cols, sp.rows, bmp.w, bmp.h, sheet.?.w, sheet.?.h, y.c.webp_max_side });
+                            if (!try sheets_out.drain()) break :render 1;
+                            try err.print("error: a {d}x{d} sheet of {d} x {d} cards is {d} x {d} pixels; WebP allows at most {d} per side\n", .{ sp.cols, sp.rows, c.w, c.h, sheet.?.w, sheet.?.h, y.c.webp_max_side });
                             break :render 1;
                         }
                         sheet_ids = try arena.alloc(?[]const u8, sheet.?.capacity());
                         @memset(sheet_ids, null);
                     }
                     const sh = &sheet.?;
-                    if (bmp.w != sh.cell_w or bmp.h != sh.cell_h) try err.print("warning: card '{s}' is {d} x {d}, the sheet's cells are {d} x {d}; it is cut to the cell\n", .{ card.id, bmp.w, bmp.h, sh.cell_w, sh.cell_h });
-                    sh.put(sheet_cards, &bmp);
+                    if (c.w != sh.cell_w or c.h != sh.cell_h) try sheets_out.err().print("warning: card '{s}' is {d} x {d}, the sheet's cells are {d} x {d}; it is cut to the cell\n", .{ card.id, c.w, c.h, sh.cell_w, sh.cell_h });
+                    sh.putRgba8(sheet_cards, c.bytes, c.w, c.h);
                     sheet_ids[sheet_cards] = card.id;
                     sheet_cards += 1;
                     if (card_errors > 0) sheet_errors = true;
                     if (sheet_cards == y.sheetplan.perSheet(sp)) {
                         sheet_no += 1;
                         const many = set_cards > y.sheetplan.perSheet(sp);
-                        const filled = try fillLastSlot(gpa, &assets, set, back, sp, ropts, scale, args.crop_marks, sh, sheet_ids, &slot, &diags, err);
-                        if (!try writeSheet(io, gpa, arena, sh, image, dir, set.name, if (many) sheet_no else null, .{ .spec = sp, .cards = sheet_cards, .slots = sheet_cards + filled, .ids = sheet_ids, .errors = sheet_errors or (filled > 0 and slot.errors) }, args.json, out, err, &written)) break :render 1;
-                        rendered += sheet_cards;
-                        sheet.?.deinit(gpa);
+                        const filled = try fillLastSlot(gpa, &assets, set, back, sp, ropts, scale, args.crop_marks, sh, sheet_ids, &slot, &diags, sheets_out.err());
+                        try DiskFs.tell(view.takeFailed(), sheets_out.err());
+                        const full = sheet.?;
                         sheet = null;
+                        if (!try sheets_out.push(full, set_file, set.name, if (many) sheet_no else null, .{ .spec = sp, .cards = sheet_cards, .slots = sheet_cards + filled, .ids = sheet_ids, .errors = sheet_errors or (filled > 0 and slot.errors) })) break :render 1;
                         sheet_cards = 0;
                         sheet_errors = false;
                     }
                     continue;
                 }
-                if (pdf) |*p| {
-                    try p.addPage(&bmp);
-                    pdf_pages += 1;
-                    if (card_errors > 0) pdf_errors = true;
-                    continue;
-                }
-                if (image.format == .webp and (bmp.w > y.c.webp_max_side or bmp.h > y.c.webp_max_side)) {
-                    try err.print("error: card '{s}' is {d} x {d} pixels; WebP allows at most {d} per side\n", .{ card.id, bmp.w, bmp.h, y.c.webp_max_side });
+                if (!try sheets_out.drain()) break :render 1;
+                if (c.too_large) {
+                    try err.print("error: card '{s}' is {d} x {d} pixels; WebP allows at most {d} per side\n", .{ card.id, c.w, c.h, y.c.webp_max_side });
                     break :render 1;
                 }
-                const png = switch (image.format) {
-                    .png => try y.raster.encodePng(gpa, &bmp, args.sixteen),
-                    .jpg => try y.raster.encodeJpeg(gpa, &bmp, image.lossy),
-                    .webp => try y.raster.encodeWebp(gpa, &bmp, image.lossy),
-                };
-                defer gpa.free(png);
-                const file = try std.fmt.allocPrint(arena, "{s}/{s}.{s}", .{ dir, card.id, image.format.extension() });
-                Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = png }) catch |e| {
+                const file = (try files.path(try names.card(arena, set, i, card_ext), true, err)) orelse break :render 1;
+                Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = c.bytes }) catch |e| {
                     try err.print("error: cannot write '{s}': {s}\n", .{ file, @errorName(e) });
                     break :render 1;
                 };
                 rendered += 1;
-                try written.add(file, png, .{ .path = file, .set = set.name, .kind = .card, .format = manifestFormat(image.format), .card = card.id, .width = @floatFromInt(bmp.w), .height = @floatFromInt(bmp.h), .cards = 1, .errors = card_errors > 0 });
+                try written.add(file, c.bytes, .{ .path = file, .set = set.name, .kind = if (args.svg) .svg else .card, .format = if (args.svg) .svg else manifestFormat(image.format), .card = card.id, .width = @floatFromInt(c.w), .height = @floatFromInt(c.h), .cards = 1, .errors = card_errors > 0 });
                 if (args.json) {} else if (card_errors > 0) {
-                    try out.print("wrote {s} ({d} x {d}) with {d} error(s): parts of the card are missing\n", .{ file, bmp.w, bmp.h, card_errors });
-                } else try out.print("wrote {s} ({d} x {d})\n", .{ file, bmp.w, bmp.h });
+                    try out.print("wrote {s} ({d} x {d}) with {d} error(s): parts of the card are missing\n", .{ file, c.w, c.h, card_errors });
+                } else try out.print("wrote {s} ({d} x {d})\n", .{ file, c.w, c.h });
             }
             if (sheet) |*sh| if (sheet_cards > 0) {
                 sheet_no += 1;
                 const many = sheet_no > 1;
                 const sp = spec.?;
-                const filled = try fillLastSlot(gpa, &assets, set, back, sp, ropts, scale, args.crop_marks, sh, sheet_ids, &slot, &diags, err);
-                if (!try writeSheet(io, gpa, arena, sh, image, dir, set.name, if (many) sheet_no else null, .{ .spec = sp, .cards = sheet_cards, .slots = sheet_cards + filled, .ids = sheet_ids, .errors = sheet_errors or (filled > 0 and slot.errors) }, args.json, out, err, &written)) break :render 1;
-                rendered += sheet_cards;
+                const filled = try fillLastSlot(gpa, &assets, set, back, sp, ropts, scale, args.crop_marks, sh, sheet_ids, &slot, &diags, sheets_out.err());
+                try DiskFs.tell(view.takeFailed(), sheets_out.err());
+                const last = sheet.?;
+                sheet = null;
+                if (!try sheets_out.push(last, set_file, set.name, if (many) sheet_no else null, .{ .spec = sp, .cards = sheet_cards, .slots = sheet_cards + filled, .ids = sheet_ids, .errors = sheet_errors or (filled > 0 and slot.errors) })) break :render 1;
             };
             if (pdf) |*p| if (pdf_pages > 0) {
                 if (sheets) |*sh| try sh.finish();
                 const bytes = try p.finish();
                 defer gpa.free(bytes);
-                const file = try std.fmt.allocPrint(arena, "{s}/{s}.pdf", .{ dir, set.name });
+                const file = try std.fmt.allocPrint(arena, "{s}.pdf", .{set_file});
                 Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = bytes }) catch |e| {
                     try err.print("error: cannot write '{s}': {s}\n", .{ file, @errorName(e) });
                     break :render 1;
@@ -519,6 +564,7 @@ fn checkOrRender(init: std.process.Init, args: Args, multi: bool, out: *Io.Write
                 } else try out.print("wrote {s} ({d} page(s)){s}\n", .{ file, pdf_pages, if (pdf_errors) " with errors: parts of some cards are missing" else "" });
             };
         }
+        if (!try sheets_out.drain()) break :render 1;
         if (!matched_set) {
             try err.print("error: no set named '{s}'. Sets:", .{args.set.?});
             for (proj.sets) |s| try err.print(" {s}", .{s.name});
@@ -652,7 +698,7 @@ fn parseArgs(arena: Allocator, argv: []const [:0]const u8) !Args {
             if (i + 1 >= argv.len) return error.MissingOptionValue;
             i += 1;
             const v = argv[i];
-            if (std.mem.eql(u8, name, "set")) a.set = v else if (std.mem.eql(u8, name, "card")) a.card = v else if (std.mem.eql(u8, name, "out")) a.out = v else if (std.mem.eql(u8, name, "date")) a.date = v else if (std.mem.eql(u8, name, "now")) a.now = v else if (std.mem.eql(u8, name, "utc-offset")) a.utc_offset = v else if (std.mem.eql(u8, name, "scale")) a.scale = v else if (std.mem.eql(u8, name, "quality")) a.quality = v else if (std.mem.eql(u8, name, "background")) a.background = v else if (std.mem.eql(u8, name, "sheet")) a.sheet = v else if (std.mem.eql(u8, name, "sheet-last")) a.sheet_last = v else if (std.mem.eql(u8, name, "manifest")) a.manifest = v else if (std.mem.eql(u8, name, "page")) a.page = v else if (std.mem.eql(u8, name, "gap")) a.gap = v else if (std.mem.eql(u8, name, "margin")) a.margin = v else if (std.mem.eql(u8, name, "back")) a.back = v else if (std.mem.eql(u8, name, "duplex")) a.duplex = v else if (std.mem.eql(u8, name, "format")) {
+            if (std.mem.eql(u8, name, "set")) a.set = v else if (std.mem.eql(u8, name, "card")) a.card = v else if (std.mem.eql(u8, name, "out")) a.out = v else if (std.mem.eql(u8, name, "name")) a.name = v else if (std.mem.eql(u8, name, "date")) a.date = v else if (std.mem.eql(u8, name, "now")) a.now = v else if (std.mem.eql(u8, name, "utc-offset")) a.utc_offset = v else if (std.mem.eql(u8, name, "scale")) a.scale = v else if (std.mem.eql(u8, name, "quality")) a.quality = v else if (std.mem.eql(u8, name, "background")) a.background = v else if (std.mem.eql(u8, name, "sheet")) a.sheet = v else if (std.mem.eql(u8, name, "sheet-last")) a.sheet_last = v else if (std.mem.eql(u8, name, "manifest")) a.manifest = v else if (std.mem.eql(u8, name, "page")) a.page = v else if (std.mem.eql(u8, name, "gap")) a.gap = v else if (std.mem.eql(u8, name, "margin")) a.margin = v else if (std.mem.eql(u8, name, "back")) a.back = v else if (std.mem.eql(u8, name, "duplex")) a.duplex = v else if (std.mem.eql(u8, name, "lang")) a.lang = v else if (std.mem.eql(u8, name, "jobs")) a.jobs = v else if (std.mem.eql(u8, name, "format")) {
                 if (std.mem.eql(u8, v, "json")) a.json = true else if (!std.mem.eql(u8, v, "text")) return error.UnknownFormat;
             } else return error.UnknownOption;
         } else if (std.mem.eql(u8, s, "-h")) {
@@ -667,6 +713,103 @@ fn parseArgs(arena: Allocator, argv: []const [:0]const u8) !Args {
     a.paths = paths.items;
     if (paths.items.len > 1 and !(std.mem.eql(u8, a.command, "check") or std.mem.eql(u8, a.command, "fmt"))) return error.TooManyArguments;
     return a;
+}
+
+/// Evaluates the cards of `proj` without drawing them (`yoshida check`),
+/// then those of each translation, whose text sizes are compared with the
+/// source's (`y.langfit`). Returns the cards checked in one language.
+/// `only_lang` (`check --lang`): the source is evaluated for its sizes only.
+/// Otherwise a problem of a translation is told with its language ("in
+/// 'en': ..."), and one the source language has too is not repeated.
+fn checkCards(io: Io, arena: Allocator, source: *cards.Source, limits: ordered.Limits, proj: *const y.project.Project, translations: []const y.lang.Translation, only_set: ?[]const u8, only_card: ?[]const u8, only_lang: bool, diags: *y.diag.List, err: *Io.Writer) !usize {
+    var tasks: std.ArrayList(cards.Task) = .empty;
+    // Where the cards of each language end in `tasks`.
+    const ends = try arena.alloc(usize, translations.len + 1);
+    for (ends, 0..) |*end, ti| {
+        const p = if (ti == 0) proj else &translations[ti - 1].project;
+        for (p.sets) |*set| {
+            if (only_set) |s| if (!std.mem.eql(u8, s, set.name)) continue;
+            if (!set.ok) continue;
+            for (set.cards, 0..) |card, i| {
+                if (only_card) |cid| if (!std.mem.eql(u8, cid, card.id)) continue;
+                try tasks.append(arena, .{ .set = set, .index = i, .make = .dry });
+            }
+        }
+        end.* = tasks.items.len;
+    }
+    source.tasks = tasks.items;
+    source.options.sizes = translations.len > 0;
+    // The sizes of the cards in the source language, in the order of `tasks`;
+    // the cards of a translation come in the same order.
+    const sizes = try arena.alloc([]const y.langfit.Size, if (translations.len > 0) ends[0] else 0);
+    @memset(sizes, &.{});
+    var ignored = y.diag.List.init(arena);
+    var made = cards.Cards.init(io, source.gpa, source, tasks.items.len, limits);
+    defer made.deinit();
+    made.start();
+    var checked: usize = 0;
+    var done: usize = 0;
+    for (ends, 0..) |end, ti| {
+        const before = diags.items.items.len;
+        const start = done;
+        while (done < end) : (done += 1) {
+            var c = made.next();
+            defer c.deinit(source.gpa);
+            const skip = only_lang and ti == 0;
+            try c.report(if (skip) &ignored else diags, err);
+            if (c.drawn and ti == @intFromBool(only_lang)) checked += 1;
+            if (sizes.len == 0) continue;
+            if (ti == 0) {
+                const kept = try arena.dupe(y.langfit.Size, c.sizes);
+                sizes[done] = kept;
+                continue;
+            }
+            const t = tasks.items[done];
+            const of = done - start;
+            // A set that is broken in one language only would shift them.
+            if (of >= sizes.len or tasks.items[of].index != t.index or !std.mem.eql(u8, tasks.items[of].set.name, t.set.name)) continue;
+            try y.langfit.compare(diags, t.set, t.set.cards[t.index].id, tasks.items[of].set.lang, sizes[of], c.sizes);
+        }
+        if (ti == 0 or only_lang) continue;
+        // What is new in this language (`add` drops what the source
+        // language has too) gets the language in front.
+        for (diags.items.items[before..]) |*d| d.message = try std.fmt.allocPrint(arena, "in '{s}': {s}", .{ translations[ti - 1].code, d.message });
+    }
+    return checked;
+}
+
+/// The card of `last: card:ID` of a sheet, which is not a front.
+fn reservedCard(set: *const y.project.Set, spec: ?y.sheetplan.Spec) ?usize {
+    const sp = spec orelse return null;
+    return if (sp.last == .card) set.cardIndex(sp.last.card) else null;
+}
+
+/// Whether `render` draws card `i` of a set as a front.
+fn wanted(args: Args, reserved: ?usize, card: y.project.Card, i: usize) bool {
+    if (args.card) |cid| if (!std.mem.eql(u8, cid, card.id)) return false;
+    return reserved != i;
+}
+
+/// Puts a card on the print pages. False, after the message, when it is too
+/// large for them.
+fn placeCard(sheets: *y.print.Sheets, pc: y.pdf.Card, id: []const u8, err: *Io.Writer) !bool {
+    const same = sheets.add(pc) catch |e| switch (e) {
+        error.CardTooLarge => {
+            try err.print("error: card '{s}' ({d:.1} x {d:.1} mm) does not fit on the page inside the margins\n", .{ id, pc.w / y.print.mm, pc.h / y.print.mm });
+            return false;
+        },
+        else => |other| return other,
+    };
+    if (!same) try err.print("warning: card '{s}' is not the size of the first card; it is centred on its place and cut to it\n", .{id});
+    return true;
+}
+
+const max_jobs = 256;
+
+/// `--jobs`: 1 to `max_jobs`.
+fn parseJobs(s: []const u8) ?usize {
+    const n = std.fmt.parseInt(usize, s, 10) catch return null;
+    return if (n >= 1 and n <= max_jobs) n else null;
 }
 
 /// Card `index` of `set` written once into `w` for a print layout page: as
@@ -810,13 +953,6 @@ fn sheetOptions(args: Args, err: *Io.Writer) !SheetOptions {
     if (args.back) |b| _ = try parseBack(b, err);
     return o;
 }
-
-/// The image format of `render` (PNG, `--jpg` or `--webp`) and the JPEG
-/// and WebP options.
-const ImageOutput = struct {
-    format: y.raster.FileFormat = .png,
-    lossy: y.raster.LossyOptions = .{},
-};
 
 /// The image format and its options; error.Usage (after the message) when
 /// they are wrong or do not go together.
@@ -962,6 +1098,69 @@ fn checkSheetLast(arena: Allocator, proj: *const y.project.Project, sets: []cons
     return no_back.items.len == 0 and no_card.items.len == 0 and !no_room;
 }
 
+/// Files below the output folder; their folders are made when needed.
+const OutFiles = struct {
+    io: Io,
+    arena: Allocator,
+    base: []const u8,
+    /// The folder made last.
+    made: []const u8 = "",
+
+    /// `rel` below the output folder, its folder there (with `make`); null
+    /// (after the message) when the folder cannot be made.
+    fn path(f: *OutFiles, rel: []const u8, make: bool, err: *Io.Writer) !?[]const u8 {
+        const full = try std.fs.path.join(f.arena, &.{ f.base, rel });
+        if (!make) return full;
+        const dir = std.fs.path.dirname(full) orelse ".";
+        if (std.mem.eql(u8, dir, f.made)) return full;
+        Io.Dir.cwd().createDirPath(f.io, dir) catch |e| {
+            try err.print("error: cannot create '{s}': {s}\n", .{ dir, @errorName(e) });
+            return null;
+        };
+        f.made = dir;
+        return full;
+    }
+};
+
+/// Whether every file the render writes has a name of its own; prints the
+/// first two that do not. Runs before anything is drawn.
+fn checkNames(arena: Allocator, names: y.outname.Names, sets: []const *const y.project.Set, sheet_opts: SheetOptions, args: Args, card_ext: []const u8, err: *Io.Writer) !bool {
+    var taken: y.outname.Taken = .{ .arena = arena };
+    for (sets) |set| {
+        const loose = names.template(set) != null;
+        const spec = sheet_opts.of(set);
+        const whole = args.pdf or spec != null;
+        const reserved = reservedCard(set, spec);
+        var fronts: usize = 0;
+        for (set.cards, 0..) |card, i| {
+            if (!wanted(args, reserved, card, i)) continue;
+            fronts += 1;
+            if (whole) continue;
+            const file = try names.card(arena, set, i, card_ext);
+            if (!try claimName(arena, &taken, file, .{ .set = set.name, .card = card.id }, loose, err)) return false;
+        }
+        if (!whole or fronts == 0) continue;
+        const base = try names.whole(arena, set);
+        // With the extension, as another set may write cards of that name.
+        // Several sheets are numbered: "a-2.png" may be the name of a set, too.
+        const ext = if (args.pdf) "pdf" else card_ext;
+        const files = if (args.pdf) 1 else y.sheetplan.sheetCount(spec.?, fronts);
+        for (0..files) |k| {
+            const file = if (files > 1) try std.fmt.allocPrint(arena, "{s}-{d}.{s}", .{ base, k + 1, ext }) else try std.fmt.allocPrint(arena, "{s}.{s}", .{ base, ext });
+            if (!try claimName(arena, &taken, file, .{ .set = set.name }, loose, err)) return false;
+        }
+    }
+    return true;
+}
+
+fn claimName(arena: Allocator, taken: *y.outname.Taken, file: []const u8, owner: y.outname.Taken.Owner, loose: bool, err: *Io.Writer) !bool {
+    const other = (try taken.claim(file, owner, loose)) orelse return true;
+    const p = try y.outname.clash(arena, file, other, owner);
+    try err.print("error: {s}; nothing was written\n", .{p.message});
+    if (p.hint) |h| try err.print("  hint: {s}\n", .{h});
+    return false;
+}
+
 fn backFor(proj: *const y.project.Project, cli: ?y.project.BackCard, set: *const y.project.Set) ?y.project.BackCard {
     if (cli) |b| return b;
     const b = set.back orelse return null;
@@ -1026,14 +1225,110 @@ const SheetContent = struct {
     errors: bool,
 };
 
-/// Writes a filled (or the last) sheet of a set as `<set>.png` (.jpg,
-/// .webp), or `<set>-<n>.png` when the set takes several. False when it
-/// cannot be written.
-fn writeSheet(io: Io, gpa: Allocator, arena: Allocator, sh: *const y.raster.Sheet, image: ImageOutput, dir: []const u8, set_name: []const u8, n: ?usize, c: SheetContent, json: bool, out: *Io.Writer, err: *Io.Writer, written: *Written) !bool {
-    const png = try sh.encode(gpa, image.format, image.lossy);
-    defer gpa.free(png);
-    const name = try y.raster.Sheet.fileName(arena, set_name, n orelse 1, n != null, image.format);
-    const file = try std.fmt.allocPrint(arena, "{s}/{s}", .{ dir, name });
+/// Full sheets on their way to a file. Each is encoded on a thread of its
+/// own (large ones take seconds) and written in order.
+const SheetQueue = struct {
+    /// Compresses the blocks of PNG sheets.
+    runner: y.raster.Runner,
+    io: Io,
+    gpa: Allocator,
+    arena: Allocator,
+    /// 1: no threads, each sheet is written at once.
+    jobs: usize,
+    /// The most bytes of pixels to hold.
+    max_bytes: u64,
+    image: ImageOutput,
+    json: bool,
+    out: *Io.Writer,
+    direct_err: *Io.Writer,
+    written: *Written,
+    /// Counts the cards of the sheets written.
+    rendered: *usize,
+    waiting: std.ArrayList(*Pending) = .empty,
+
+    const Pending = struct {
+        sheet: y.raster.Sheet,
+        /// The file without number and extension.
+        base: []const u8,
+        set: []const u8,
+        n: ?usize,
+        content: SheetContent,
+        thread: ?std.Thread = null,
+        file: anyerror![]u8 = error.OutOfMemory,
+        /// What was written to `err` since: it belongs after this sheet.
+        after: Io.Writer.Allocating,
+
+        fn encode(p: *Pending, gpa: Allocator, image: ImageOutput, runner: y.raster.Runner) void {
+            p.file = p.sheet.encode(gpa, image.format, image.lossy, runner);
+        }
+    };
+
+    fn deinit(q: *SheetQueue) void {
+        for (q.waiting.items) |p| {
+            if (p.thread) |t| t.join();
+            q.free(p);
+        }
+        q.waiting.clearRetainingCapacity();
+    }
+
+    fn free(q: *SheetQueue, p: *Pending) void {
+        p.sheet.deinit(q.gpa);
+        if (p.file) |bytes| q.gpa.free(bytes) else |_| {}
+    }
+
+    /// Where messages go: they are kept back while a sheet before them is
+    /// not written, as it may still fail and end the run.
+    fn err(q: *SheetQueue) *Io.Writer {
+        const n = q.waiting.items.len;
+        return if (n == 0) q.direct_err else &q.waiting.items[n - 1].after.writer;
+    }
+
+    /// Takes over `sheet`. False when a sheet cannot be written (after the
+    /// message).
+    fn push(q: *SheetQueue, sheet: y.raster.Sheet, base: []const u8, set: []const u8, n: ?usize, content: SheetContent) !bool {
+        const p = try q.arena.create(Pending);
+        p.* = .{ .sheet = sheet, .base = base, .set = set, .n = n, .content = content, .after = .init(q.arena) };
+        try q.waiting.append(q.arena, p);
+        if (q.jobs > 1) p.thread = std.Thread.spawn(.{}, Pending.encode, .{ p, q.gpa, q.image, q.runner }) catch null;
+        if (p.thread == null) p.encode(q.gpa, q.image, q.runner);
+        if (q.jobs <= 1) return q.drain();
+        while (q.waiting.items.len >= q.jobs) if (!try q.finishFirst()) return false;
+        return true;
+    }
+
+    /// Writes sheets until another of `bytes` fits. False as for `push`.
+    fn makeRoom(q: *SheetQueue, bytes: u64) !bool {
+        while (q.waiting.items.len > 0) {
+            var used = bytes;
+            for (q.waiting.items) |p| used += p.sheet.px.len;
+            if (used <= q.max_bytes) break;
+            if (!try q.finishFirst()) return false;
+        }
+        return true;
+    }
+
+    /// Writes every sheet. False as for `push`.
+    fn drain(q: *SheetQueue) !bool {
+        while (q.waiting.items.len > 0) if (!try q.finishFirst()) return false;
+        return true;
+    }
+
+    fn finishFirst(q: *SheetQueue) !bool {
+        const p = q.waiting.orderedRemove(0);
+        defer q.free(p);
+        if (p.thread) |t| t.join();
+        if (!try writeSheet(q.io, q.arena, &p.sheet, try p.file, q.image, p.base, p.set, p.n, p.content, q.json, q.out, q.direct_err, q.written)) return false;
+        q.rendered.* += p.content.cards;
+        try q.direct_err.writeAll(p.after.written());
+        return true;
+    }
+};
+
+/// Writes the sheet `sh`, encoded as `png`, as `<base>.png` (.jpg, .webp),
+/// or `<base>-<n>.png` when the set takes several. False when it cannot be
+/// written.
+fn writeSheet(io: Io, arena: Allocator, sh: *const y.raster.Sheet, png: []const u8, image: ImageOutput, base: []const u8, set_name: []const u8, n: ?usize, c: SheetContent, json: bool, out: *Io.Writer, err: *Io.Writer, written: *Written) !bool {
+    const file = try y.raster.Sheet.fileName(arena, base, n orelse 1, n != null, image.format);
     Io.Dir.cwd().writeFile(io, .{ .sub_path = file, .data = png }) catch |e| {
         try err.print("error: cannot write '{s}': {s}\n", .{ file, @errorName(e) });
         return false;
@@ -1104,78 +1399,6 @@ fn parseOffset(s: []const u8) ?f64 {
     return if (v >= -14 and v <= 14) v else null;
 }
 
-/// A project folder on disk, read lazily and cached for the whole run.
-const DiskFs = struct {
-    io: Io,
-    arena: Allocator,
-    dir: Io.Dir,
-    files: []const []const u8,
-    cache: std.StringHashMapUnmanaged(?[]const u8) = .empty,
-    /// Downloads https:// images when set.
-    http: ?*std.http.Client = null,
-    log: ?*Io.Writer = null,
-
-    fn open(io: Io, arena: Allocator, path: []const u8) !DiskFs {
-        const dir = try Io.Dir.cwd().openDir(io, path, .{ .iterate = true });
-        var files: std.ArrayList([]const u8) = .empty;
-        var walker = try dir.walkSelectively(arena);
-        defer walker.deinit();
-        while (try walker.next(io)) |e| {
-            if (e.kind == .directory) {
-                const skip = [_][]const u8{ ".git", ".yoshida", "node_modules", "out", "zig-out", ".zig-cache" };
-                var skipped = false;
-                for (skip) |s| if (std.mem.eql(u8, e.basename, s)) {
-                    skipped = true;
-                };
-                if (!skipped) try walker.enter(io, e);
-                continue;
-            }
-            if (e.kind != .file and e.kind != .sym_link) continue;
-            const p = try arena.dupe(u8, e.path);
-            std.mem.replaceScalar(u8, p, '\\', '/');
-            try files.append(arena, p);
-        }
-        std.mem.sort([]const u8, files.items, {}, struct {
-            fn lt(_: void, a: []const u8, b: []const u8) bool {
-                return std.mem.lessThan(u8, a, b);
-            }
-        }.lt);
-        return .{ .io = io, .arena = arena, .dir = dir, .files = files.items };
-    }
-
-    fn vfs(d: *DiskFs) y.project.Vfs {
-        return .{ .ctx = d, .readFn = read, .listFn = list };
-    }
-
-    fn read(ctx: *anyopaque, path: []const u8) ?[]const u8 {
-        const d: *DiskFs = @ptrCast(@alignCast(ctx));
-        if (d.cache.get(path)) |v| return v;
-        const data: ?[]const u8 = if (y.project.isUrl(path)) d.download(path) else d.dir.readFileAlloc(d.io, path, d.arena, .limited(256 * 1024 * 1024)) catch null;
-        const key = d.arena.dupe(u8, path) catch return data;
-        d.cache.put(d.arena, key, data) catch {};
-        return data;
-    }
-
-    fn download(d: *DiskFs, url: []const u8) ?[]const u8 {
-        const client = d.http orelse return null;
-        var body: std.Io.Writer.Allocating = .init(d.arena);
-        const res = client.fetch(.{ .location = .{ .url = url }, .response_writer = &body.writer }) catch |e| {
-            if (d.log) |l| l.print("warning: cannot download {s}: {s}\n", .{ url, @errorName(e) }) catch {};
-            return null;
-        };
-        if (res.status != .ok) {
-            if (d.log) |l| l.print("warning: cannot download {s}: HTTP {d}\n", .{ url, @intFromEnum(res.status) }) catch {};
-            return null;
-        }
-        return body.written();
-    }
-
-    fn list(ctx: *anyopaque, _: Allocator) Allocator.Error![]const []const u8 {
-        const d: *DiskFs = @ptrCast(@alignCast(ctx));
-        return d.files;
-    }
-};
-
 /// `yoshida fmt`: canonical layout for every JSON file of one or more
 /// projects or files.
 fn formatCommand(io: Io, arena: Allocator, args: Args, out: *Io.Writer, err: *Io.Writer) !u8 {
@@ -1223,6 +1446,10 @@ fn formatCommand(io: Io, arena: Allocator, args: Args, out: *Io.Writer, err: *Io
     return if (args.check and changed > 0) 1 else 0;
 }
 
+test {
+    _ = cards;
+}
+
 test "check and fmt take several paths, the other commands one" {
     // The core's C support (exported memory functions) must be linked in.
     std.testing.refAllDecls(y);
@@ -1238,6 +1465,9 @@ test "check and fmt take several paths, the other commands one" {
     try std.testing.expectEqual(@as(usize, 2), fmt.paths.len);
     try std.testing.expect(fmt.check);
     try std.testing.expectError(error.TooManyArguments, parseArgs(a, &.{ "render", "one", "two" }));
+    try std.testing.expectEqualStrings("4", (try parseArgs(a, &.{ "check", "one", "--jobs", "4" })).jobs.?);
+    try std.testing.expectEqual(@as(?usize, 4), parseJobs("4"));
+    for ([_][]const u8{ "0", "-1", "all", "", "257", "1.5" }) |bad| try std.testing.expect(parseJobs(bad) == null);
     const single = try parseArgs(a, &.{ "render", "one" });
     try std.testing.expectEqual(@as(usize, 1), single.paths.len);
 }
@@ -1458,6 +1688,38 @@ test "the last slot is checked for every set before anything is written" {
     try std.testing.expect(try check(a, &proj, &both, &.{ "render", "p", "--sheet", "1x1" }, &w));
 }
 
+test "a sheet and a card file of one name are found before anything is written" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var mem = y.project.MemFs.init(std.testing.allocator);
+    defer mem.deinit();
+    try mem.put("yoshida.json",
+        \\{ "format": 1, "name": "t", "sets": [
+        \\  { "name": "a", "design": "d.design.json", "cards": "a.cards.json", "sheet": { "cols": 2, "rows": 2 }, "output_name": "{set}" },
+        \\  { "name": "b", "design": "d.design.json", "cards": "b.cards.json", "output_name": "{id}" } ] }
+    );
+    try mem.put("d.design.json",
+        \\{ "format": 1, "name": "d", "canvas": { "width": 4, "height": 4 },
+        \\  "layers": [ { "id": "r", "type": "rect", "box": { "x": 0, "y": 0, "w": 4, "h": 4 }, "fill": "#FF0000" } ] }
+    );
+    try mem.put("a.cards.json", "{\"format\":1,\"design\":\"d.design.json\",\"cards\":[{\"id\":\"x\"}]}");
+    try mem.put("b.cards.json", "{\"format\":1,\"design\":\"d.design.json\",\"cards\":[{\"id\":\"a\"}]}");
+    var diags = y.diag.List.init(a);
+    const proj = try y.project.load(a, mem.vfs(), &diags);
+    try std.testing.expectEqual(@as(usize, 0), diags.errorCount());
+    const both = [_]*const y.project.Set{ proj.findSet("a").?, proj.findSet("b").? };
+    var buf: [512]u8 = undefined;
+    var w: Io.Writer = .fixed(&buf);
+    const args = try parseArgs(a, &.{ "render", "p", "--sheet", "auto" });
+    const opts = try sheetOptions(args, &w);
+    const names: y.outname.Names = .{ .proj = &proj };
+    try std.testing.expect(!try checkNames(a, names, &both, opts, args, "png", &w));
+    try std.testing.expect(std.mem.indexOf(u8, w.buffered(), "would both be written as 'a.png'") != null);
+    // One of them alone is fine.
+    try std.testing.expect(try checkNames(a, names, both[0..1], opts, args, "png", &w));
+}
+
 test "the manifest lists written files relative to its folder" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
@@ -1475,4 +1737,35 @@ test "the manifest lists written files relative to its folder" {
     try std.testing.expectEqualStrings("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", &m.entries.items[0].sha256);
     try std.testing.expectEqualStrings("forge.png", m.entries.items[1].path);
     try std.testing.expectEqualStrings("../elsewhere/x.pdf", m.entries.items[2].path);
+}
+
+test "check evaluates the cards in every language with strings" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var mem = y.project.MemFs.init(std.testing.allocator);
+    defer mem.deinit();
+    try mem.put("yoshida.json",
+        \\{ "format": 1, "name": "t", "languages": { "source": "de", "targets": ["en"] },
+        \\  "sets": [{ "name": "s", "design": "d.design.json", "cards": "c.cards.json" }] }
+    );
+    try mem.put("d.design.json",
+        \\{ "format": 1, "name": "d", "canvas": { "width": 40, "height": 20 },
+        \\  "params": { "steps": { "type": "list", "item": { "name": "text" }, "default": [] } },
+        \\  "layers": [ { "id": "label", "type": "text", "text": "{steps[0].name}", "at": { "x": 0, "y": 0 } } ] }
+    );
+    try mem.put("c.cards.json", "{\"format\":1,\"design\":\"d.design.json\",\"cards\":[{\"id\":\"a\",\"steps\":[{\"name\":\"Eins\"}]}]}");
+    // Compiles, but the second step is out of range when the card is drawn.
+    try mem.put("lang/en.strings.json", "{\"format\":1,\"lang\":\"en\",\"designs\":{\"d.design.json\":{\"label.text\":\"{steps[1].name}\"}}}");
+    var diags = y.diag.List.init(a);
+    const proj = try y.project.load(a, mem.vfs(), &diags);
+    const translations = try y.lang.checkAll(a, &diags, mem.vfs(), &proj);
+    try std.testing.expectEqual(@as(usize, 0), diags.errorCount());
+    var source: cards.Source = .{ .gpa = std.testing.allocator, .tasks = &.{}, .options = .{ .render = .{ .date = "2026-01-01" } }, .files = .{ .vfs = mem.vfs() } };
+    var buf: [64]u8 = undefined;
+    var w: Io.Writer = .fixed(&buf);
+    const checked = try checkCards(std.testing.io, a, &source, .{ .jobs = 2, .bytes = 1 << 20 }, &proj, translations, null, null, false, &diags, &w);
+    try std.testing.expectEqual(@as(usize, 1), checked);
+    try std.testing.expectEqual(@as(usize, 1), diags.errorCount());
+    try std.testing.expect(std.mem.startsWith(u8, diags.items.items[diags.items.items.len - 1].message, "in 'en': "));
 }

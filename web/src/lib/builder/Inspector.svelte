@@ -8,7 +8,9 @@ let handled = 0;
 // is selected. Every field accepts a literal or an expression; fields a
 // layer inherits through `extends` are marked and editing them adds an
 // override to this layer.
-import { setContext, tick } from "svelte";
+import FoldAll from "../ui/FoldAll.svelte";
+import { Folds } from "../ui/folds.svelte";
+import { flushSync, setContext, tick } from "svelte";
 import {
 	type AlignMode,
 	ancestorsOf,
@@ -66,6 +68,7 @@ import Field from "./Field.svelte";
 import GradientEditor from "./GradientEditor.svelte";
 import GridColumns from "./GridColumns.svelte";
 import Scope from "./Scope.svelte";
+import { type Size, sourceRect } from "./picture";
 
 let {
 	doc,
@@ -84,6 +87,7 @@ let {
 	componentInfo = () => undefined,
 	onopencomponent = () => {},
 	component = false,
+	host = "",
 	diagnostics,
 	designFile,
 	editLayer,
@@ -100,6 +104,7 @@ let {
 	listKeys = {},
 	cardValues = {},
 	barcodeInfo = async () => ({ ok: false, code: 0, message: "", hint: null }) as BarcodeInfo,
+	pictureSize = () => null,
 	focus = null,
 }: {
 	doc: Obj;
@@ -130,6 +135,8 @@ let {
 	onopencomponent?: (path: string) => void;
 	/** The file is a component edited on its own: no canvas and no constants. */
 	component?: boolean;
+	/** The design the component is shown in, if any. */
+	host?: string;
 	diagnostics: Diagnostic[];
 	designFile: string;
 	editLayer: (fn: (own: Obj) => void, key?: string) => void;
@@ -141,6 +148,8 @@ let {
 	cardValues?: Record<string, unknown>;
 	/** What a barcode makes of a text (the engine's barcode call). */
 	barcodeInfo?: (req: BarcodeRequest) => Promise<BarcodeInfo>;
+	/** The size in its own pixels of the picture at a project path; null when it is not known. */
+	pictureSize?: (path: string) => Size | null;
 	/** Scrolls to and highlights a part of the inspector (go to definition). */
 	focus?: { key: string; n: number } | null;
 	onalign: (mode: AlignMode) => void;
@@ -442,6 +451,11 @@ $effect(() => {
 			`[data-goto="${CSS.escape(f.key)}"]`,
 		);
 		if (!el) return;
+		const fold = el
+			.closest("section")
+			?.querySelector<HTMLElement>("[data-fold]")?.dataset.fold;
+		if (fold) folds.open(fold);
+		flushSync();
 		el.scrollIntoView({ block: "center" });
 		el.classList.remove("goto-flash");
 		void el.offsetWidth;
@@ -861,6 +875,38 @@ const viewBox = $derived(
 	Array.isArray(eff?.view_box) ? (eff!.view_box as Json[]) : null,
 );
 
+/**
+ * The picture an image layer draws now: its `src` as written, or the card's
+ * value of a param when `src` is only that (`{art}`).
+ */
+function pictureOf(): string {
+	const src = typeof eff?.src === "string" ? eff.src.trim() : "";
+	const m = /^\{\s*([A-Za-z_][\w]*)\s*\}$/.exec(src);
+	if (m) {
+		const v = cardValues[m[1]];
+		return typeof v === "string" ? v : "";
+	}
+	return src.includes("{") ? "" : src;
+}
+
+/**
+ * Sets one side of an image's `source` rectangle; the core needs all four,
+ * so missing ones are filled. `source` is in the picture's own pixels: a
+ * new one is the whole picture (0, 0 and its size), 64 by 64 when the size
+ * of the picture is not known.
+ */
+function setSource(part: "x" | "y" | "w" | "h", v: Json | undefined) {
+	editLayer((l) => {
+		const own = isObj(l.source) ? (l.source as Record<string, Json>) : null;
+		const base: Record<string, Json> = structuredClone(own ?? (isObj(eff?.source) ? (eff!.source as Record<string, Json>) : {}));
+		delete base[part];
+		const path = pictureOf();
+		const rect = sourceRect(base, path ? pictureSize(path) : null, null);
+		if (v !== undefined) rect[part] = v as number | string;
+		l.source = rect;
+	}, `source.${part}`);
+}
+
 /** Sets one number of view_box; a new frame starts as [0, 0, 24, 24]. */
 function setViewBox(i: number, raw: string) {
 	editLayer((l) => {
@@ -1032,6 +1078,25 @@ function commitConstJson() {
 	constJson = null;
 }
 let newFunction = $state("");
+
+/** The sections that fold; which are folded is kept for every layer. */
+const SECTIONS = [
+	"layer",
+	"effects",
+	"repeat",
+	"layout",
+	"group",
+	"args",
+	"origin",
+	"position",
+	"appearance",
+	"component",
+	"design",
+	"constants",
+	"functions",
+	"fonts",
+];
+const folds = new Folds("inspector");
 </script>
 
 {#snippet nameHead(kind: 'font' | 'function', name: string, suffix: string)}
@@ -1050,9 +1115,14 @@ let newFunction = $state("");
   {/if}
 {/snippet}
 
+{#snippet head(key: string, title: string, all = false)}
+  {@const shut = folds.shut(key)}
+  <h3 class="hd" class:shut data-fold={key}><button type="button" class="hdb" aria-label={title} aria-expanded={!shut} onclick={() => folds.toggle(key)}><Icon name={shut ? 'chevron-right' : 'chevron-down'} /></button>{title}{#if all}<span class="hall"><FoldAll {folds} ids={SECTIONS} /></span>{/if}</h3>
+{/snippet}
+
 {#snippet effectsSection()}
-  <section>
-    <h3>Effects</h3>
+  <section class:folded={folds.shut('effects')}>
+    {@render head('effects', 'Effects')}
     {#each effects as fx, i}
       <div class="effect">
         <div class="effect-head">
@@ -1082,8 +1152,8 @@ let newFunction = $state("");
 {/snippet}
 
 {#snippet repeatSection()}
-    <section data-goto="repeat">
-      <h3>Repeat</h3>
+    <section class:folded={folds.shut('repeat')} data-goto="repeat">
+      {@render head('repeat', 'Repeat')}
       <div class="field-like">
         <span class="lbl">mode</span>
         <Select
@@ -1141,8 +1211,8 @@ let newFunction = $state("");
 
 {#snippet layoutSection()}
   {@const dir = layoutDirection}
-  <section data-goto="layout">
-    <h3>Layout</h3>
+  <section class:folded={folds.shut('layout')} data-goto="layout">
+    {@render head('layout', 'Layout')}
     <div class="field-like">
       <span class="lbl">direction</span>
       <Select
@@ -1226,6 +1296,7 @@ let newFunction = $state("");
       <button class="back" onclick={onback} title="Back to the design settings (Esc)">‹ Design settings</button>
       <span class="sep" aria-hidden="true">/</span>
       <span class="here" title={ids.join(', ')}>{ids.length === 1 ? ids[0] : `${ids.length} layers`}</span>
+      {#if ids.length === 1}<span class="spacer"></span><FoldAll {folds} ids={SECTIONS} />{/if}
     </nav>
   {/if}
   {#if ids.length > 1}
@@ -1241,8 +1312,8 @@ let newFunction = $state("");
       <p class="hint">Drag any of them on the canvas to move them together. Arrow keys nudge, Ctrl+C / Ctrl+V copy and paste.</p>
     </section>
   {:else if id && own && eff}
-    <section>
-      <h3>{type === 'group' || type === 'divider' ? type : `${type} layer`}</h3>
+    <section class:folded={folds.shut('layer')}>
+      {@render head('layer', type === 'group' || type === 'divider' ? type : `${type} layer`)}
       <div class="field-like">
         <span class="lbl">id</span>
         <input class="mono" value={id} onchange={(e) => renameTo(e.currentTarget.value.trim())} />
@@ -1265,8 +1336,8 @@ let newFunction = $state("");
       <p class="hint">A divider only organises the layer list: it is never drawn and cannot be referenced. Drag layers above or below it.</p>
     </section>
   {:else if ids.length === 1 && id && own && eff && isGroupLayer}
-    <section>
-      <h3>Group contents</h3>
+    <section class:folded={folds.shut('group')}>
+      {@render head('group', 'Group contents')}
       {#if typeof eff.include === 'string'}
         <div class="component-note">
           <p><strong><Icon name="component" /> Component.</strong> The layers inside are shared: they live in <code>{eff.include}</code> ({usedBy(String(eff.include))}). Select one in the layer list or double-click it on the card to change it; the change shows in every design that includes the component. Moving, hiding, repeating or laying out this group only affects this design, and its args (below) give the component's params their values here.</p>
@@ -1293,8 +1364,8 @@ let newFunction = $state("");
     </section>
     {#if typeof eff.include === 'string'}
       {@const inc = String(eff.include)}
-      <section data-goto="args">
-        <h3>Args</h3>
+      <section class:folded={folds.shut('args')} data-goto="args">
+        {@render head('args', 'Args')}
         <ComponentArgs
           params={componentInfo(inc)?.params ?? null}
           args={own.args}
@@ -1314,8 +1385,8 @@ let newFunction = $state("");
         />
       </section>
     {/if}
-    <section>
-      <h3>Origin</h3>
+    <section class:folded={folds.shut('origin')}>
+      {@render head('origin', 'Origin')}
       <Field label="translate.x" kind="number" optional value={ownVal(['translate', 'x'])} fallback={0} title="Moves everything inside; coordinates inside the group are relative to this point" bindings={numberParams} error={errorAt(['translate', 'x'])} path={pathOf(['translate', 'x'])} onchange={(v) => set(['translate', 'x'], v)} />
       <Field label="translate.y" kind="number" optional value={ownVal(['translate', 'y'])} fallback={0} bindings={numberParams} error={errorAt(['translate', 'y'])} path={pathOf(['translate', 'y'])} onchange={(v) => set(['translate', 'y'], v)} />
       <p class="hint">With a translate, the layers inside use coordinates relative to it, and moving the group on the canvas changes only the translate.</p>
@@ -1325,8 +1396,8 @@ let newFunction = $state("");
     {@render effectsSection()}
   {:else if ids.length === 1 && id && own && eff}
 
-    <section>
-      <h3>Position and size</h3>
+    <section class:folded={folds.shut('position')}>
+      {@render head('position', 'Position and size')}
       {@render alignBar(true)}
       {#if type === 'polygon'}
         <div class="field-like">
@@ -1435,8 +1506,8 @@ let newFunction = $state("");
       <Field label="rotate" kind="number" optional value={ownVal(['rotate'])} fallback={effVal(['rotate']) ?? 0} title="Degrees clockwise around the anchor point (polygons with a point list, paths without a box and groups: their centre)" bindings={numberParams} error={errorAt(['rotate'])} path={pathOf(['rotate'])} onchange={(v) => set(['rotate'], v)} />
     </section>
 
-    <section>
-      <h3>Appearance</h3>
+    <section class:folded={folds.shut('appearance')}>
+      {@render head('appearance', 'Appearance')}
       {#if type === 'text'}
         <Field label="text" kind="template" value={ownVal(['text']) ?? effVal(['text'])} bindings={textParams} error={errorAt(['text'])} path={pathOf(['text'])} onchange={(v) => set(['text'], v)} />
         {@const fontNow = String(effVal(['font']) ?? 'default')}
@@ -1533,6 +1604,21 @@ let newFunction = $state("");
         </div>
         <Field label="fit" kind="enum" optional value={ownVal(['fit'])} fallback={String(effVal(['fit']) ?? 'fill')} options={['fill', 'contain', 'cover']} onchange={(v) => set(['fit'], v)} />
         <Field label="smoothing" kind="enum" optional value={ownVal(['smoothing'])} fallback={String(effVal(['smoothing']) ?? 'bilinear')} options={['bilinear', 'nearest']} onchange={(v) => set(['smoothing'], v)} />
+        <Field label="flip" kind="enum" optional value={ownVal(['flip'])} fallback={String(effVal(['flip']) ?? 'none')} options={['none', 'x', 'y', 'both']} title="Mirror the picture: x left to right, y top to bottom" onchange={(v) => set(['flip'], v)} />
+        {#if isObj(eff.source)}
+          {#each ['x', 'y', 'w', 'h'] as part}
+            <Field label="source.{part}" kind="number" value={ownVal(['source', part]) ?? effVal(['source', part])} inherited={ownVal(['source', part]) === undefined && effVal(['source', part]) !== undefined} bindings={numberParams} error={errorAt(['source', part])} path={pathOf(['source', part])} title="The part of the picture drawn, in the picture's own pixels (an SVG's width and height units): a cell of a sprite sheet" onchange={(v) => setSource(part as "x" | "y" | "w" | "h", v)} />
+          {/each}
+          <div class="field-like">
+            <span class="lbl"></span>
+            <button class="link-btn" data-testid="image-source-remove" title="Draw the whole picture again" onclick={() => set(['source'], undefined)}>Whole picture</button>
+          </div>
+        {:else}
+          <div class="field-like">
+            <span class="lbl">source</span>
+            <button class="link-btn" data-testid="image-source-add" title="Draw only a rectangle of the picture, in its own pixels: one cell of a sprite sheet" onclick={() => setSource('x', 0)}>Part of the picture…</button>
+          </div>
+        {/if}
         <Field label="tint" kind="color" optional value={ownVal(['tint'])} fallback={effVal(['tint'])} placeholder="none" bindings={colorParams} error={errorAt(['tint'])} path={pathOf(['tint'])} title="Recolours the picture: every pixel takes this color and keeps its alpha; an SVG that uses currentColor gets it there instead" onchange={(v) => set(['tint'], v)} />
         {#if effVal(['tint']) !== undefined}
           <Field label="tint_strength" kind="number" min={0} max={1} optional value={ownVal(['tint_strength'])} fallback={effVal(['tint_strength']) ?? 1} bindings={numberParams} error={errorAt(['tint_strength'])} path={pathOf(['tint_strength'])} title="0 to 1: how much of the tint (not for currentColor SVGs)" onchange={(v) => set(['tint_strength'], v)} />
@@ -1605,16 +1691,20 @@ let newFunction = $state("");
     {@render effectsSection()}
   {:else if !ids.length}
     {#if component}
-    <section>
-      <h3>Component</h3>
+    <section class:folded={folds.shut('component')}>
+      {@render head('component', 'Component', true)}
       <Field label="name" kind="text" value={doc.name} error={errorAt(['name'])} onchange={(v) => setDoc(['name'], v ?? '')} />
       <Field label="note" kind="text" optional value={doc.note} onchange={(v) => setDoc(['note'], v)} />
-      <p class="hint">A component has no canvas of its own: it is drawn where a group includes it. The size of the preview is set in the Card data tab. Params are edited in the Params tab.</p>
+      {#if host}
+        <p class="hint">A component has no canvas of its own: it is drawn where a group includes it, here in <b>{host}</b>, which gives the names listed at the top left. Changes go to the component file and show in every design that includes it. Params are edited in the Params tab.</p>
+      {:else}
+        <p class="hint">A component has no canvas of its own: it is drawn where a group includes it. The size of the preview is set in the Card data tab. Params are edited in the Params tab.</p>
+      {/if}
       {@render problemChip()}
     </section>
     {:else}
-    <section>
-      <h3>Design</h3>
+    <section class:folded={folds.shut('design')}>
+      {@render head('design', 'Design', true)}
       <Field label="name" kind="text" value={doc.name} error={errorAt(['name'])} onchange={(v) => setDoc(['name'], v ?? '')} />
       <Field label="width" kind="number" value={getPath(doc, ['canvas', 'width'])} bindings={numberParams} error={errorAt(['canvas', 'width'])} path={pathOf(['canvas', 'width'])} onchange={(v) => setDoc(['canvas', 'width'], v)} />
       <Field label="height" kind="number" value={getPath(doc, ['canvas', 'height'])} bindings={numberParams} error={errorAt(['canvas', 'height'])} path={pathOf(['canvas', 'height'])} onchange={(v) => setDoc(['canvas', 'height'], v)} />
@@ -1624,8 +1714,8 @@ let newFunction = $state("");
       <Field label="note" kind="text" optional value={doc.note} onchange={(v) => setDoc(['note'], v)} />
       {@render problemChip()}
     </section>
-    <section>
-      <h3>Constants</h3>
+    <section class:folded={folds.shut('constants')}>
+      {@render head('constants', 'Constants')}
       {#each consts as [name, v] (name)}
         {@const shape = constShape(v)}
         <div class="const" data-goto="const:{name}">
@@ -1670,8 +1760,8 @@ let newFunction = $state("");
       <p class="hint">A value every layer can use by name, such as a tile size. An expression can use params and the constants above it; a typed constant (number, text, bool, color or a list of them) holds a value as it is.</p>
     </section>
     {/if}
-    <section>
-      <h3>Functions</h3>
+    <section class:folded={folds.shut('functions')}>
+      {@render head('functions', 'Functions')}
       {#each functions as [name, fn]}
         <div class="effect" data-goto="function:{name}">
           <div class="effect-head">
@@ -1701,9 +1791,9 @@ let newFunction = $state("");
       </div>
       <p class="hint">A formula with arguments, such as <code>tile_x(i)</code>, that layers call instead of repeating it. Argument types: number, text, bool, color.</p>
     </section>
-    <section>
+    <section class:folded={folds.shut('fonts')}>
       <div class="section-head">
-        <h3>Fonts</h3>
+        {@render head('fonts', 'Fonts')}
         <span class="spacer"></span>
         <label class="toggle" title="Show a note field on every font, for example to tell 50 fonts apart"><input type="checkbox" checked={fontNotes} onchange={toggleFontNotes} /> Notes</label>
       </div>
@@ -1803,6 +1893,41 @@ let newFunction = $state("");
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--muted);
+  }
+  /* A heading folds its section. The button lies over the whole heading. */
+  .hd {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: -4px;
+  }
+  .hdb {
+    all: unset;
+    display: inline-flex;
+    cursor: pointer;
+  }
+  .hdb::after {
+    content: '';
+    position: absolute;
+    inset: -8px 0 -4px;
+  }
+  .hall {
+    position: relative;
+    z-index: 1;
+    margin: -4px 0 -4px auto;
+  }
+  .hd:hover {
+    color: var(--fg);
+  }
+  .hd.shut {
+    margin-bottom: 0;
+  }
+  /* A class, not `:has(.shut)`: with that the browser looked at the whole
+     inspector again for every element added to it or removed. */
+  section.folded > :global(:not(.hd, .section-head)),
+  section.folded > .section-head > :global(:not(.hd)) {
+    display: none;
   }
   .field-like {
     display: grid;
@@ -2080,7 +2205,7 @@ let newFunction = $state("");
     opacity: 0.4;
   }
   .sub.bad {
-    color: var(--danger, #c0392b);
+    color: var(--err);
   }
   .sub .hint {
     opacity: 0.75;
@@ -2124,5 +2249,10 @@ let newFunction = $state("");
   }
   .component-note code {
     word-break: break-all;
+  }
+  .link-btn {
+    height: 22px;
+    padding: 0 8px;
+    font-size: 12px;
   }
 </style>

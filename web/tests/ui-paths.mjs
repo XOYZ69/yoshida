@@ -39,7 +39,7 @@ const rendered = () =>
 	);
 const row = (id) => p.locator(`.tree .row:has(.name:text-is("${id}"))`).first();
 const paths = () =>
-	p.$$eval("aside.right [data-path]", (els) =>
+	p.$$eval("[data-testid=inspector-panel] [data-path]", (els) =>
 		els.map((el) => el.getAttribute("data-path")),
 	);
 
@@ -64,13 +64,13 @@ ok(
 ok(
 	"the fill of the first layer is /layers/0/fill",
 	(await p
-		.locator('aside.right .field[data-path="/layers/0/fill"]')
+		.locator('[data-testid=inspector-panel] .field[data-path="/layers/0/fill"]')
 		.count()) === 1,
 );
 await p.screenshot({ path: `${shots}/paths-layer.png` });
 
 // Back to the design settings: the paths start at the document root.
-await p.click("aside.right button.back");
+await p.click("[data-testid=inspector-panel] button.back");
 await rendered();
 const design = await paths();
 ok("design fields point at /canvas/width", design.includes("/canvas/width"));

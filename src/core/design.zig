@@ -58,6 +58,9 @@ pub const Param = struct {
     note: ?[]const u8 = null,
     /// Editor section the param is shown in; no effect on rendering.
     group: ?[]const u8 = null,
+    /// A text param whose values are translated (`translate`, default
+    /// true; false for ids, URLs and codes).
+    translate: bool = true,
     pos: u32,
 };
 
@@ -113,6 +116,9 @@ pub const PathFit = enum { contain, fill, cover, none };
 /// How a path layer decides what is inside its outlines.
 pub const FillRule = enum { nonzero, evenodd };
 pub const Smoothing = enum { nearest, bilinear };
+/// How an image layer mirrors its picture: `x` left to right, `y` top to
+/// bottom, `both` (turned half a turn).
+pub const Flip = enum { none, x, y, both };
 /// Error correction level of a QR code layer.
 pub const QrLevel = enum { low, medium, quartile, high };
 /// What a barcode layer draws; see `symbol.Format`.
@@ -476,6 +482,11 @@ pub const Layer = struct {
     fit_expr: ?Prop = null,
     smoothing: Smoothing = .bilinear,
     smoothing_expr: ?Prop = null,
+    /// The part of the picture drawn (`source`): x, y, w, h in the
+    /// picture's own pixels; null for the whole picture.
+    source: ?[4]Prop = null,
+    flip: Flip = .none,
+    flip_expr: ?Prop = null,
     /// A missing file hides the layer instead of being an error.
     optional: bool = false,
     /// Image: replaces the colours of the picture (an SVG's `currentColor`
@@ -1008,7 +1019,7 @@ const Loader = struct {
 };
 
 const top_fields = [_][]const u8{ "$schema", "format", "name", "note", "canvas", "fonts", "icons", "import", "params", "consts", "functions", "layers" };
-const param_fields = [_][]const u8{ "type", "default", "required", "label", "note", "min", "max", "max_length", "options", "item", "group" };
+const param_fields = [_][]const u8{ "type", "default", "required", "label", "note", "min", "max", "max_length", "options", "item", "group", "translate" };
 const common_fields = [_][]const u8{ "id", "type", "note", "tag", "visible", "opacity", "rotate", "anchor", "repeat", "extends", "effects", "clip_to" };
 
 fn kindFields(kind: LayerKind) []const []const u8 {
@@ -1017,7 +1028,7 @@ fn kindFields(kind: LayerKind) []const []const u8 {
         .ellipse => &.{ "box", "fill", "stroke", "arc", "gradient" },
         .polygon => &.{ "points", "closed", "fill", "stroke", "shape", "box", "gradient" },
         .text => &.{ "text", "at", "font", "size", "color", "align", "wrap", "line_spacing", "max_lines", "max_width", "max_height", "min_size", "min_squeeze", "tracking", "stroke", "gradient", "shrink_group", "markup", "bold", "italic", "font_bold", "font_italic", "font_bold_italic", "icon_scale" },
-        .image => &.{ "src", "box", "fit", "smoothing", "optional", "radius", "clip", "tint", "tint_strength" },
+        .image => &.{ "src", "box", "fit", "smoothing", "optional", "radius", "clip", "tint", "tint_strength", "source", "flip" },
         .qr => &.{ "text", "box", "color", "fill", "margin", "level", "mode", "style", "eye", "eye_color", "logo", "logo_src" },
         .barcode => &.{ "format", "text", "box", "color", "fill", "margin", "check", "label", "label_text", "label_color", "label_gap", "font", "size", "align", "level", "mode", "ecc", "style", "eye", "eye_color", "logo", "logo_src" },
         .group => &.{"layers"},
@@ -1500,14 +1511,15 @@ fn loadImports(l: *Loader, params: *std.ArrayList(json.Node.Field), consts: *std
 
 /// `"consts": { "tile": 170, "gap": "tile / 10" }`: each sees params, the
 /// canvas size and the constants before it. A constant that reads a layer
-/// (`@panel.bounds.right`), and every constant after it, is compiled once the
-/// layers are known (`loadLateConsts`).
+/// (`@panel.bounds.right`), or one that uses such a constant, is compiled
+/// once the layers are known (`loadLateConsts`); the others stay usable by
+/// functions and the canvas wherever they are in the list.
 fn loadConsts(l: *Loader, d: *Design, fields: []const json.Node.Field) Allocator.Error!void {
     if (d.root.get("consts")) |cn| if (!try l.expectObject(cn, "consts")) return;
     var early: std.ArrayList(json.Node.Field) = .empty;
     var late: std.ArrayList(json.Node.Field) = .empty;
     for (fields) |f| {
-        if (late.items.len > 0 or try readsLayer(l, &f.value)) try late.append(l.arena, f) else try early.append(l.arena, f);
+        if (try readsLayer(l, &f.value) or try usesConst(l, &f.value, late.items)) try late.append(l.arena, f) else try early.append(l.arena, f);
     }
     l.late_consts = late.items;
     var consts: std.ArrayList(Const) = .empty;
@@ -1540,6 +1552,25 @@ fn readsLayer(l: *Loader, n: *const Node) Allocator.Error!bool {
     var problem: ?expr.Problem = null;
     const node = expr.parse(l.arena, src, 0, &problem) catch return false;
     return hasLayerRef(l.arena, node);
+}
+
+/// True when a constant's expression names one of `consts` (conservative:
+/// a loop name that hides one counts too).
+fn usesConst(l: *Loader, n: *const Node, consts: []const json.Node.Field) Allocator.Error!bool {
+    if (consts.len == 0) return false;
+    const src = switch (n.data) {
+        .string => |s| s,
+        else => return false,
+    };
+    var problem: ?expr.Problem = null;
+    const node = expr.parse(l.arena, src, 0, &problem) catch return false;
+    return hasName(l.arena, node, consts);
+}
+
+fn hasName(arena: Allocator, n: *const expr.Node, consts: []const json.Node.Field) Allocator.Error!bool {
+    if (n.data == .name) for (consts) |f| if (std.mem.eql(u8, f.key, n.data.name.text)) return true;
+    for (try expr.children(arena, n)) |c| if (try hasName(arena, c, consts)) return true;
+    return false;
 }
 
 fn hasLayerRef(arena: Allocator, n: *const expr.Node) Allocator.Error!bool {
@@ -1898,13 +1929,17 @@ fn itemDef(l: *Loader, in: *const Node) Allocator.Error!*const value.ItemDef {
     var options: std.ArrayList([]const []const u8) = .empty;
     var defaults: std.ArrayList(?Value) = .empty;
     var default_nodes: std.ArrayList(?*const Node) = .empty;
+    var translate: std.ArrayList(bool) = .empty;
+    var any_kept = false;
     for (in.data.object) |*itf| {
         // "kind": "text", or "kind": { "type": "enum", "options": [...], "default": "plain" }.
         var type_node: *const Node = &itf.value;
         var opts: std.ArrayList([]const u8) = .empty;
         var default_node: ?*const Node = null;
+        var translate_node: ?*const Node = null;
         if (itf.value.data == .object) {
-            try l.checkFields(&itf.value, &.{ "type", "options", "default" }, "an item field");
+            try l.checkFields(&itf.value, &.{ "type", "options", "default", "translate" }, "an item field");
+            translate_node = itf.value.get("translate");
             type_node = itf.value.get("type") orelse {
                 try l.err(1102, itf.value.pos, "item field '{s}' needs a \"type\"", .{itf.key});
                 continue;
@@ -1927,13 +1962,23 @@ fn itemDef(l: *Loader, in: *const Node) Allocator.Error!*const value.ItemDef {
             continue;
         }
         if (!is_enum and opts.items.len > 0) try l.err(1101, itf.value.pos, "'options' only applies to enum item fields", .{});
+        var tr = true;
+        if (translate_node) |tn| {
+            if (sc != .text or is_enum) {
+                try l.err(1101, tn.pos, "'translate' only applies to text item fields", .{});
+            } else if (tn.data != .bool) {
+                try l.err(1103, tn.pos, "translate must be true or false", .{});
+            } else tr = tn.data.bool;
+        }
+        if (!tr) any_kept = true;
+        try translate.append(arena, tr);
         try names.append(arena, itf.key);
         try types.append(arena, sc);
         try options.append(arena, if (is_enum) opts.items else &.{});
         try defaults.append(arena, null);
         try default_nodes.append(arena, default_node);
     }
-    def.* = .{ .names = names.items, .types = types.items, .options = options.items, .defaults = defaults.items };
+    def.* = .{ .names = names.items, .types = types.items, .options = options.items, .defaults = defaults.items, .translate = if (any_kept) translate.items else &.{} };
     for (default_nodes.items, 0..) |dn, j| if (dn) |n2| {
         if (try itemFieldValue(arena, def, j, n2)) |v| {
             defaults.items[j] = v;
@@ -1983,6 +2028,9 @@ fn loadParam(l: *Loader, f: *const Node.Field, component: bool) Allocator.Error!
             try l.err(1103, v.pos, "'{s}' must be a number", .{key});
         } else if (key[1] == 'i') p.min = v.data.number else p.max = v.data.number;
     };
+    if (n.get("translate")) |v| {
+        if (kind != .text) try l.err(1101, v.pos, "'translate' only applies to text params", .{}) else if (v.data != .bool) try l.err(1103, v.pos, "translate must be true or false", .{}) else p.translate = v.data.bool;
+    }
     if (n.get("max_length")) |v| {
         if (kind != .text) try l.err(1101, v.pos, "'max_length' only applies to text params", .{}) else if (v.data != .number or v.data.number < 0) try l.err(1103, v.pos, "'max_length' must be a positive number", .{}) else p.max_length = @intFromFloat(v.data.number);
     }
@@ -3030,6 +3078,21 @@ fn compileLayer(l: *Loader, d: *Design, lsyms: []const expr.LayerSymbol, m: *con
                 layer.smoothing = got.lit orelse .bilinear;
                 layer.smoothing_expr = got.expr;
             }
+            if (m.get("flip")) |v| {
+                const got = try l.enumOrExpr(Flip, v, "flip", scope);
+                layer.flip = got.lit orelse .none;
+                layer.flip_expr = got.expr;
+            }
+            if (m.get("source")) |sn| if (try l.expectObject(sn, "source")) {
+                try l.checkFields(sn, &.{ "x", "y", "w", "h" }, "source");
+                var parts: [4]?Prop = .{ null, null, null, null };
+                for ([_][]const u8{ "x", "y", "w", "h" }, &parts) |key, *out| {
+                    if (sn.get(key)) |v| {
+                        out.* = try l.prop(v, .number, scope);
+                    } else try l.err(1102, sn.pos, "source needs \"{s}\"", .{key});
+                }
+                if (parts[0] != null and parts[1] != null and parts[2] != null and parts[3] != null) layer.source = .{ parts[0].?, parts[1].?, parts[2].?, parts[3].? };
+            };
             if (m.get("optional")) |v| {
                 if (v.data == .bool) layer.optional = v.data.bool else try l.err(1103, v.pos, "optional must be true or false", .{});
             }
@@ -3472,6 +3535,76 @@ test "a design function may wrap the built-in it hides" {
     try std.testing.expectEqual(@as(usize, 1), diags.items.items.len);
     try std.testing.expectEqual(@as(u16, 1113), diags.items.items[0].code);
     try std.testing.expectEqual(@as(usize, 1), d.functions.len);
+}
+
+test "functions see constants after one that reads a layer, unless they use it" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var diags = diag.List.init(a);
+    const src =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 100, "height": 50 },
+        \\  "consts": { "gap": 4, "edge": "@r.bounds.right", "tile": "gap * 10", "past": "edge + tile", "list": [1, 2] },
+        \\  "functions": { "at": { "args": ["i"], "expr": "i * tile + gap + len(list)" } },
+        \\  "layers": [
+        \\    { "id": "r", "type": "rect", "box": { "x": "at(1)", "y": 0, "w": 10, "h": 10 } },
+        \\    { "id": "s", "type": "rect", "box": { "x": "past", "y": 0, "w": 10, "h": 10 } }
+        \\  ]
+        \\}
+    ;
+    const d = try load(a, &diags, "t.design.json", src);
+    try std.testing.expectEqual(@as(usize, 0), diags.items.items.len);
+    try std.testing.expectEqual(@as(usize, 5), d.consts.len);
+    try std.testing.expectEqualStrings("tile", d.consts[1].name);
+    try std.testing.expect(!d.consts[2].reads_layers);
+    try std.testing.expect(d.consts[3].reads_layers);
+    try std.testing.expect(d.consts[4].reads_layers);
+    try std.testing.expectEqual(@as(usize, 1), d.functions.len);
+
+    // A function cannot use a constant that reads a layer.
+    var diags2 = diag.List.init(a);
+    const bad =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 100, "height": 50 },
+        \\  "consts": { "edge": "@r.bounds.right", "past": "edge + 1" },
+        \\  "functions": { "at": { "args": ["i"], "expr": "i * past" } },
+        \\  "layers": [{ "id": "r", "type": "rect", "box": { "x": 0, "y": 0, "w": 10, "h": 10 } }]
+        \\}
+    ;
+    _ = try load(a, &diags2, "t.design.json", bad);
+    try std.testing.expectEqual(@as(usize, 1), diags2.errorCount());
+}
+
+test "translate: false only on text params and text item fields" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var diags = diag.List.init(a);
+    const src =
+        \\{
+        \\  "format": 1,
+        \\  "name": "t",
+        \\  "canvas": { "width": 100, "height": 50 },
+        \\  "params": {
+        \\    "code": { "type": "text", "default": "", "translate": false },
+        \\    "n": { "type": "number", "default": 1, "translate": false },
+        \\    "rows": { "type": "list", "default": [], "item": { "a": { "type": "text", "translate": false }, "b": "text", "c": { "type": "number", "translate": true } } }
+        \\  },
+        \\  "layers": []
+        \\}
+    ;
+    const d = try load(a, &diags, "t.design.json", src);
+    try std.testing.expectEqual(@as(usize, 2), diags.errorCount());
+    try std.testing.expect(!d.params[0].translate);
+    const def = d.params[2].item.?;
+    try std.testing.expect(!def.translated(0));
+    try std.testing.expect(def.translated(1));
+    try std.testing.expect(!def.translated(2));
 }
 
 test "enum fields: names, expressions and misspelt names" {

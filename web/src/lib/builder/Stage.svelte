@@ -48,6 +48,7 @@ let {
 	pinning = false,
 	onpin = undefined,
 	onpinselect = undefined,
+	focus = null,
 }: {
 	image: ImageData | null;
 	/** Canvas size; the image may be a smaller proxy render of it. */
@@ -77,6 +78,11 @@ let {
 	pinning?: boolean;
 	onpin?: (x: number, y: number) => void;
 	onpinselect?: (id: string) => void;
+	/**
+	 * A component shown inside its host design: the box of its layers. The
+	 * rest of the card is dimmed (only on screen, never in a render).
+	 */
+	focus?: Bounds | null;
 } = $props();
 
 let wrap: HTMLDivElement | undefined = $state();
@@ -884,6 +890,15 @@ function cursorFor(h: string, rot: number) {
         onpointerleave={() => (hover = null)}
         ondblclick={dblclick}
         oncontextmenu={contextmenu}>
+        {#if focus}
+          {@const m = 4 * px}
+          <path
+            class="host-dim"
+            data-testid="host-dim"
+            fill-rule="evenodd"
+            d="M0 0H{W}V{H}H0Z M{focus.x - m} {focus.y - m}v{focus.h + 2 * m}h{focus.w + 2 * m}v{-(focus.h + 2 * m)}Z" />
+          <rect class="host-focus" x={focus.x - m} y={focus.y - m} width={focus.w + 2 * m} height={focus.h + 2 * m} />
+        {/if}
         {#if interactive}
           {#each layout as b}
             {#if b.id === hover && !selSet.has(b.id)}
@@ -951,8 +966,8 @@ function cursorFor(h: string, rot: number) {
           style:left="{p.x * scale}px"
           style:top="{p.y * scale}px"
           onclick={() => onpinselect?.(p.id)}
-          title="Comment {p.n}"
-          aria-label="Comment {p.n}">{p.n}</button>
+          title="Comment {p.n}{p.resolved ? ' (resolved)' : ''}"
+          aria-label="Comment {p.n}{p.resolved ? ' (resolved)' : ''}">{p.n}</button>
       {/each}
       {#if stale && staleNote}<div class="stale-note" role="status">{staleNote}</div>{/if}
     </div>
@@ -966,6 +981,19 @@ function cursorFor(h: string, rot: number) {
 </div>
 
 <style>
+  .host-dim {
+    fill: var(--bg);
+    opacity: 0.55;
+    pointer-events: none;
+  }
+  .host-focus {
+    fill: none;
+    stroke: var(--component);
+    stroke-width: 1px;
+    stroke-dasharray: 4 3;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
   .stage-wrap {
     position: relative;
     flex: 1;
@@ -1115,7 +1143,7 @@ function cursorFor(h: string, rot: number) {
     border-radius: 50%;
     border: 2px solid #fff;
     background: var(--err);
-    color: #fff;
+    color: var(--on-status);
     font-size: 11px;
     font-weight: 600;
     line-height: 1;
@@ -1124,7 +1152,9 @@ function cursorFor(h: string, rot: number) {
   }
   .pin.resolved {
     background: #6b7280;
+    color: #fff;
     opacity: 0.7;
+    text-decoration: line-through;
   }
   .pin.active {
     outline: 2px solid var(--err);

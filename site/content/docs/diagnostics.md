@@ -11,7 +11,7 @@ Every problem yoshida finds is a **diagnostic** with a severity, a stable numeri
 | `warning` | Rendering works but something is probably wrong (a text was cut, a font is missing) |
 | `hint` | Information only |
 
-Codes are stable and never reused. The first digit groups them: 1xxx file and format, 2xxx card data, 3xxx expressions and layout, 4xxx assets, 5xxx limits.
+Codes are stable and never reused. The first digit groups them: 1xxx file and format, 2xxx card data, 3xxx expressions and layout, 4xxx assets, 5xxx limits, 6xxx card review.
 
 ## Reading a message
 
@@ -105,6 +105,10 @@ The [Problems panel](@/docs/builder-problems.md) collects them, groups identical
 | 1119 | error | Two shared files (definitions files or components) define a function or font of the same name differently; names both files |
 | 1120 | error | A path layer's `d` (without `{…}` placeholders) is not valid SVG path data; the message gives the byte where reading stopped |
 | 1121 | error | A set's `back` or `sheet.last` in yoshida.json names a set or card that does not exist (or a back set without cards), `last: "back"` with no `back`, or a reserved `last` on a 1x1 sheet |
+| 1122 | error | A language code in `languages` or a strings file is not valid or is listed twice, a strings file's `lang` does not match its name, or `--lang` names a language the project does not have (or the project has no `languages`); see [Translation](@/docs/translation.md) |
+| 1123 | warning | A string in a strings file matches no text of the project (unknown card file, card or layer, or a field that is not translated), or a target language has no strings file |
+| 1124 | hint | `check --lang`: a text has no string in that language, so it is drawn in the source language. `check` without `--lang`: how many such texts a language has |
+| 1125 | warning | `output_name` in yoshida.json gives two cards the same file name, so they cannot be exported together; add `{id}`, `{n}` or `{set}`. See [File names](@/docs/project-layout-and-manifest.md#file-names) |
 | 1201 | error | File not found |
 | 1202 | error | CSV syntax error (also a missing header row, or a row with the wrong number of fields) |
 | 1203 | error | Path escapes the project root |
@@ -114,7 +118,7 @@ The [Problems panel](@/docs/builder-problems.md) collects them, groups identical
 | Code | Severity | Meaning |
 | --- | --- | --- |
 | 2001 | warning | Card sets an unknown param |
-| 2002 | error | Value outside `min` / `max` / `max_length` |
+| 2002 | error | Value outside `min` / `max` / `max_length`. A warning for a string in a strings file that is longer than `max_length`: it is still drawn |
 | 2003 | error | Required param missing |
 | 2004 | error | Duplicate card id |
 | 2005 | error | Card id not safe as a file name |
@@ -138,7 +142,7 @@ The [Problems panel](@/docs/builder-problems.md) collects them, groups identical
 | 3106 | error | Text result over 10 000 bytes (at render time) |
 | 3107 | error | Argument out of range: `roman` outside 1 to 3999, an empty `part` separator, `rand_int` with `lo` greater than `hi` (at render time) |
 | 3108 | error | QR code text too long for its error correction level (at render time) |
-| 3109 | error | An `anchor`, `align` or `fit` expression gives a word that is not one of the options, or a baseline anchor on a layer that is not text (at render time) |
+| 3109 | error | An `anchor`, `align`, `fit` or `flip` expression gives a word that is not one of the options, or a baseline anchor on a layer that is not text (at render time) |
 | 3110 | error | A polygon whose points come from point runs has fewer than 3 points (2 for an open polygon) (at render time) |
 | 3111 | error | A `barcode` layer's text cannot be encoded: characters the format does not hold, text too long for the symbol (at render time) |
 | 3112 | error | An EAN, UPC or ITF-14 text has the wrong number of digits, or a wrong check digit (at render time) |
@@ -156,6 +160,8 @@ The [Problems panel](@/docs/builder-problems.md) collects them, groups identical
 | 3213 | hint | A `barcode` text was changed to fit its format: a leading 0 added to ITF digits, start and stop added to Codabar |
 | 3214 | warning | A 1D code's label is wider than its bars, or the box is too short for bars and label (the label is left out) |
 | 3215 | warning | A repeat grid has more iterations than `columns` x `rows` cells; the rest are left out |
+| 3216 | warning | An image layer's `source` rectangle has nothing of the picture in it; nothing is drawn |
+| 3217 | warning | A text is drawn below 80 % of its size in the source language, because auto-shrink had to make a longer string fit (`check`, and the editor's [language check](@/docs/translation.md#language-check)) |
 
 ### 4xxx: assets
 
@@ -172,6 +178,16 @@ The [Problems panel](@/docs/builder-problems.md) collects them, groups identical
 | Code | Severity | Meaning |
 | --- | --- | --- |
 | 5001 | error | A limit was exceeded: canvas size, layers after repeat (the message names the layers that use most of it), repeat iterations, group nesting, cards per set, image size. Most can be [raised](@/docs/limits-and-versioning.md#raising-a-limit). See [Limits and Versioning](@/docs/limits-and-versioning.md) |
+
+### 6xxx: card review
+
+Only from `yoshida check`, in a project with a [`qa.json`](@/docs/qa-review.md#on-the-command-line).
+
+| Code | Severity | Meaning |
+| --- | --- | --- |
+| 6001 | error | A card is marked as needing changes in `qa.json`, or has an open comment |
+| 6002 | warning | The card or its design changed since it was approved; more than 5 such cards are one message with the count per set |
+| 6003 | warning | The card is not reviewed; more than 5 such cards are one message with the count per set |
 
 ## Common fixes
 

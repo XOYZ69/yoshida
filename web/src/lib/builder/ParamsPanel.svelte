@@ -10,6 +10,7 @@ let handled = 0;
 // shown A to Z or by type. Dragging a param reorders the file (that order
 // is the card form's order) and can move it to another group.
 
+import FoldAll from "../ui/FoldAll.svelte";
 import { tick, untrack } from "svelte";
 import {
 	eachItem,
@@ -158,6 +159,12 @@ const sections = $derived.by(
 		// Keep empty-by-search groups out; the ungrouped section only has a title when groups exist.
 		return out.filter((x) => x.params.length);
 	},
+);
+/** The sections with a heading: those that fold. */
+const titled = $derived(
+	sections
+		.filter((x) => x.title || (view === "groups" && sections.length > 1))
+		.map((x) => x.key),
 );
 const canDrag = $derived(view === "groups" && !query.trim());
 
@@ -438,7 +445,7 @@ function withDefault(ft: Json, v: Json | undefined): Json {
 </script>
 
 <div class="params" bind:this={list}>
-  {#if params.length > 3}
+  {#if params.length > 3 || titled.length}
     <div class="bar">
       <input class="search" type="search" placeholder="Filter params…" bind:value={query} aria-label="Filter params" />
       <Select
@@ -450,6 +457,7 @@ function withDefault(ft: Json, v: Json | undefined): Json {
           { value: 'type', label: 'By type' },
         ]}
         onchange={(v) => setView(v as View)} />
+      {#if titled.length}<FoldAll what="groups" total={titled.length} shut={titled.filter((k) => folded.has(k)).length} oncollapse={() => (folded = new Set(titled))} onexpand={() => (folded = new Set())} />{/if}
     </div>
   {/if}
   {#each sections as sec (sec.key)}
@@ -518,7 +526,7 @@ function withDefault(ft: Json, v: Json | undefined): Json {
             {#if p.label}<span class="label">{p.label}</span>{/if}
             <span class="type">{t}{p.required ? ', required' : ''}</span>
             {#if p.note}<span class="has-note" title={String(p.note)}><Icon name="info" /></span>{/if}
-            {#if probs.length}<span class="dot"></span>{/if}
+            {#if probs.length}{@const worst = (['error', 'warning', 'hint'] as const).find((s) => probs.some((d) => d.severity === s))}<span class="sev-dot {worst}" role="img" aria-label="Has {worst}s" title="Has {worst}s"></span>{/if}
           </button>
           {#if open === name}
             <div class="body">
@@ -688,6 +696,7 @@ function withDefault(ft: Json, v: Json | undefined): Json {
   }
   .bar {
     display: flex;
+    align-items: center;
     gap: 4px;
     padding: 8px 12px;
     border-bottom: 1px solid var(--line);
@@ -784,12 +793,6 @@ function withDefault(ft: Json, v: Json | undefined): Json {
   .type {
     color: var(--muted);
     font-size: 12px;
-  }
-  .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--err);
   }
   .body {
     padding: 8px 12px;

@@ -8,6 +8,7 @@ The `yoshida` tool checks projects, renders cards and formats files. It never us
 ```txt
 yoshida check  <project>...  [--set NAME] [--card ID] [--format text|json]
                           [--now YYYY-MM-DDTHH:MM:SSZ] [--utc-offset HOURS]
+                          [--lang CODE] [--jobs N]
 yoshida render <project>  [--set NAME] [--card ID] [--out DIR]
                           [--date YYYY-MM-DD] [--now YYYY-MM-DDTHH:MM:SSZ]
                           [--utc-offset HOURS] [--16bit] [--preview]
@@ -17,7 +18,8 @@ yoshida render <project>  [--set NAME] [--card ID] [--out DIR]
                           [--sheet COLSxROWS|auto] [--sheet-last none|blank|back|card:ID]
                           [--page a4|letter|...|WxH] [--gap MM] [--margin MM]
                           [--back SET[:ID]] [--duplex long|short]
-                          [--manifest FILE] [--format text|json]
+                          [--name TEMPLATE] [--manifest FILE] [--format text|json]
+                          [--jobs N]
 yoshida fmt    <project or file>...  [--check]
 yoshida version
 ```
@@ -26,12 +28,14 @@ yoshida version
 
 ## `yoshida check`
 
-Loads the manifest, every design and every card file, and reports every problem. When loading found no errors, it then **evaluates every card without drawing it**, which finds the problems that depend on card data: the [layer limit](@/docs/repeat.md#the-layer-limit), a missing image file, an index or key that does not exist, a division by zero. `https://` images are not downloaded by `check`. `--set` and `--card` limit which cards are evaluated. `check` takes `--now` and `--utc-offset` as `render` does, so the expressions see the same `render.date` and `render.time`. It has no `--date`. For each set it prints the design, the card file and the number of cards, then a summary:
+Loads the manifest, every design and every card file, and reports every problem. When loading found no errors, it then **evaluates every card without drawing it**, which finds the problems that depend on card data: the [layer limit](@/docs/repeat.md#the-layer-limit), a missing image file, an index or key that does not exist, a division by zero. `https://` images are not downloaded by `check`. `--set` and `--card` limit which cards are evaluated. `check` takes `--now` and `--utc-offset` as `render` does, so the expressions see the same `render.date` and `render.time`. It has no `--date`. In a project with [languages](@/docs/translation.md), `check` also reads every strings file and evaluates the cards in each of those languages too (their problems start with `in 'en':`), and says how many texts have no string; `check --lang CODE` checks the cards in that language and gives a hint for every text without a string. Both warn about text drawn below 80 % of its size in the source language [3217]. For each set it prints the design, the card file and the number of cards, then a summary:
 
 ```txt
 set tour: designs/tour.design.json, 2 card(s)
 0 error(s), 0 warning(s), 0 hint(s), 2 card(s) checked
 ```
+
+When the project has a [`qa.json`](@/docs/qa-review.md#on-the-command-line), `check` also reports the card review: a card that needs changes is an error, a card changed since its approval or never reviewed a warning. `render` ignores the review, so a project with open points can always be built.
 
 With several projects, `check` goes through them in the order given, and the text output has a `== <project> ==` line before each one. With `--format json` it writes one JSON object per project, one per line, each with a `"project"` field first. Every project is checked even when an earlier one has errors, and the exit status is the highest of them (1 if any project has errors, 2 for a usage error). A folder that cannot be opened counts as an error for that project and the others are still checked.
 
@@ -48,6 +52,8 @@ Renders cards to PNG files at `<out>/<set>/<card id>.png`, or to [JPEG or WebP f
 | `--set NAME`        | Render only this set. An unknown name lists the available sets and exits with status 2                                                                                                |
 | `--card ID`         | Render only the card with this id (the card's `id` in the card data, such as `road-trip`, not its title or index). Combine it with `--set` when several sets have a card with that id |
 | `--out DIR`         | Output folder. Default: `<project>/out`                                                                                                                                               |
+| `--name TEMPLATE`   | Names the files, without the extension, for example `"{set}_{id}_{lang}"`; `/` makes folders. Replaces every `output_name` in `yoshida.json`. A wrong template exits with status 2, two files of one name with status 1, both before anything is written. See [File names](@/docs/project-layout-and-manifest.md#file-names) |
+| `--lang CODE`       | Draw the cards in this language of the project's [`languages`](@/docs/translation.md): the strings of `lang/CODE.strings.json` replace the source texts, and the files go into `<out>/CODE/` |
 | `--date YYYY-MM-DD` | Pins the date when `--now` is not given: `render.date` is this date, `render.time` is `00:00:00`, and `render.now` is that date at `00:00:00Z`. The utc offset is not applied. Ignored when `--now` is given. Pass it to make a render reproducible |
 | `--now YYYY-MM-DDTHH:MM:SSZ` | The UTC instant of the render. `render.now` is this instant, and `render.date` and `render.time` are it shifted by the offset. Overrides `--date`. Default: the clock when the command starts. Pass it to make a render reproducible |
 | `--utc-offset HOURS` | Offset from UTC for `render.date` and `render.time`: a number from -14 to 14, fractions allowed (`5.5`). Replaces `utc_offset` in `yoshida.json` for this run. Outside that range is a usage error (exit status 2). No effect with `--date` alone. See [Time zone](@/docs/project-layout-and-manifest.md#time-zone) |
@@ -71,9 +77,12 @@ Renders cards to PNG files at `<out>/<set>/<card id>.png`, or to [JPEG or WebP f
 | `--back SET[:ID]`   | With `--page`: a page of backs after each page of fronts, showing the first card of `SET` (or card `ID`) behind every card. With `--sheet`: the card in the last cell of `--sheet-last back`. Replaces the sets' own `back` in `yoshida.json` |
 | `--duplex EDGE`     | With `--back`: the edge your duplex printer flips the sheet on, `long` (default) or `short` |
 | `--manifest FILE`   | Also write a JSON list of every file written, with its set, cards, size and SHA-256. See [Manifest](#manifest) |
+| `--jobs N`          | How many cards to work on at a time, 1 to 256. Default: one per CPU. Also for `check`. See [Speed and memory](#speed-and-memory) |
 | `--format json`     | Print one JSON document (diagnostics, sets, written files, files with errors) instead of text                                                                                         |
 
 ### Where the files go
+
+The names below are the defaults; [`output_name` or `--name`](@/docs/project-layout-and-manifest.md#file-names) replaces them.
 
 The output folder is named after the **set**. For a JSON card file that is not listed in `yoshida.json`, the set name is the card file's name up to the first dot (`cards/boards.cards.json` is set `boards`; `deck.v2.cards.json` is set `deck`). The `name` field inside the card file does not change it. A set listed in the manifest uses its `name` there. See [Project Layout and Manifest](@/docs/project-layout-and-manifest.md#sets).
 
@@ -94,6 +103,10 @@ wrote out/deck/bigshown.png (400 x 300) with 1 error(s): parts of the card are m
 ```
 
 The exit status is 1. With `--format json`, the files are listed in `written` and again in `with_errors`, and the `card` field of each diagnostic names the card.
+
+### Speed and memory
+
+Cards are rendered on all CPUs. `--jobs N` limits that to N cards at a time. The files, their order and every message are the same for any N. Cards that wait to be written and decoded images are limited to a share of the computer's memory (a quarter of it, at most 4 GB), however many cards the project has; each job can go over it by the card it is drawing, so a lower `--jobs` helps when memory is short. That goes for the pages of a `--vector` PDF too: what they have in common (glyphs, images, layers that stay pixels) is stored once. How much memory such a page needs shows when it is drawn, so the first one is made alone and later ones only as many at a time as fit. A PNG `--sheet` is compressed on all of the jobs.
 
 ### PDF
 

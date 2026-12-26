@@ -10,11 +10,35 @@
     "format": { "const": 1 },
     "name": { "type": "string" },
     "note": { "type": "string" },
+    "languages": {
+      "description": "The languages the cards are made in. Each target has its texts in lang/<code>.strings.json. See https://yoshida.xoyz.dev/docs/translation/",
+      "type": "object",
+      "required": ["source"],
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "description": "The language the designs and card data are written in",
+          "$ref": "#/$defs/lang_code"
+        },
+        "targets": {
+          "description": "The languages the project is translated into, each once and not the source",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/lang_code" }
+        },
+        "note": { "type": "string" }
+      }
+    },
     "utc_offset": {
       "type": "number",
       "minimum": -14,
       "maximum": 14,
       "description": "Hours from UTC for render.date and render.time (default 0)."
+    },
+    "output_name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The names of the written files, without the extension, as a template like \"{set}_{id}_{lang}\"; / makes folders. {project}, {set}, {set_title}, {design}, {id}, {n} (the card's number), {lang} and text, number, bool and enum params of the design. Default: {set}/{id}."
     },
     "discover": {
       "type": "boolean",
@@ -28,6 +52,10 @@
         "additionalProperties": false,
         "properties": {
           "name": { "type": "string" },
+          "title": {
+            "type": "string",
+            "description": "A name for people, shown in the editor's set lists. name stays the identifier."
+          },
           "design": { "type": "string" },
           "cards": { "type": "string" },
           "canvas": {
@@ -46,6 +74,11 @@
             "type": "object",
             "description": "Replaces the default of a param of the design for this set: param name to value.",
             "additionalProperties": true
+          },
+          "output_name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Names the files of this set instead of the project's output_name."
           },
           "group": {
             "type": "string",
@@ -74,6 +107,13 @@
           }
         }
       }
+    }
+  },
+  "$defs": {
+    "lang_code": {
+      "type": "string",
+      "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{1,8})*$",
+      "description": "A language code like \"en\", \"de\" or \"pt-BR\""
     }
   }
 }

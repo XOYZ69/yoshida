@@ -7,8 +7,8 @@
 // Everything that is sent is also written to a local log you can read in the
 // settings panel and download.
 
-import { download } from "../project";
-import { hostWord } from "../desktop.ts";
+import { keptWhere } from "../desktop.ts";
+import { saver } from "../saveto/saver.svelte";
 import {
 	effectiveLevel,
 	eventsBody,
@@ -24,8 +24,8 @@ import {
 	parseLog,
 	parsePrefs,
 	pingBody,
-	sendLevel,
 	type ServerTelemetry,
+	sendLevel,
 	suggestedLevel,
 	trimLog,
 	validEvent,
@@ -165,7 +165,9 @@ function startSession() {
 
 function settle(entries: LogEntry[], ok: boolean) {
 	for (const e of entries) {
-		const live = telemetry.log.find((x) => x.t === e.t && x.name === e.name && x.kind === e.kind);
+		const live = telemetry.log.find(
+			(x) => x.t === e.t && x.name === e.name && x.kind === e.kind,
+		);
 		if (live) live.status = ok ? "sent" : "failed";
 	}
 	saveLogSoon();
@@ -207,7 +209,13 @@ export function flush(beacon = false) {
 	queue = [];
 	const body = eventsBody(batch);
 	if (beacon && typeof navigator.sendBeacon === "function") {
-		settle(batch, navigator.sendBeacon(url("events"), new Blob([body], { type: "text/plain" })));
+		settle(
+			batch,
+			navigator.sendBeacon(
+				url("events"),
+				new Blob([body], { type: "text/plain" }),
+			),
+		);
 		return;
 	}
 	fetch(url("events"), {
@@ -250,10 +258,9 @@ export function closeSettings() {
 }
 
 /** Saves the local log and the settings as one JSON file. Nothing is requested from the server. */
-export function downloadData() {
+export async function downloadData() {
 	const data = {
-		about:
-			`Everything this editor sent (or queued) to the server that hosts it, as logged in ${hostWord()}. Times exist only here; the server receives no timestamps and no ID.`,
+		about: `Everything this editor sent (or queued) to the server that hosts it, as logged ${keptWhere()}. Times exist only here; the server receives no timestamps and no ID.`,
 		generated: new Date().toISOString(),
 		settings: {
 			server_collects: available(),
@@ -266,9 +273,16 @@ export function downloadData() {
 		},
 		events: telemetry.log,
 	};
-	download(
-		"yoshida-telemetry-log.json",
-		new TextEncoder().encode(JSON.stringify(data, null, "\t")),
-		"application/json",
-	);
+	const name = "yoshida-telemetry-log.json";
+	const dest = await saver.open(name, "file", false);
+	if (!dest) return;
+	try {
+		await dest.save(
+			name,
+			new TextEncoder().encode(JSON.stringify(data, null, "\t")),
+			"application/json",
+		);
+	} finally {
+		await dest.close();
+	}
 }

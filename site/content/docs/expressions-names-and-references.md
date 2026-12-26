@@ -11,6 +11,7 @@ description = "Params, layer fields, canvas and card names, and reserved words."
 | a component param | the param's type | Inside an included component: the value the group's [`args`](@/docs/layer-group.md#params-and-args-args) give, or the param's default |
 | `canvas.w`, `canvas.h` | number | Canvas size in pixels |
 | `pi` | number | The circle constant, 3.14159…. A param or constant named `pi` takes its place |
+| `lang` | text | The language the card is drawn in (`render --lang`, see [Translation](@/docs/translation.md)): the source language without `--lang`, `""` in a project without `languages`. A param or constant named `lang` takes its place |
 | `card.id` | text | The card's id |
 | `render.index` | number | 0-based position of the card in its set |
 | `render.date` | text | ISO date `YYYY-MM-DD` in the project's time zone (`utc_offset`), chosen once by whoever starts the render (`--date` or `--now` on the CLI) |

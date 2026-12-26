@@ -1,6 +1,6 @@
 // End-to-end checks for sets in the editor: a new project starts with a
 // manifest that lists its set, the project menu's "Add set…" adds a card
-// file and a manifest entry, and the Design picker shows the sets.
+// file and a manifest entry, and the set picker shows the sets.
 //
 //   node tests/ui-sets.mjs [http://localhost:4173/]
 import { mkdir } from "node:fs/promises";
@@ -31,8 +31,8 @@ const rendered = () =>
 
 async function fileText(path) {
 	await p.click('button[role=tab]:has-text("Advanced")');
-	await p.click('aside.files .tabs button:has-text("Files")');
-	await p.click(`aside.files li[data-path="${path}"] .row`);
+	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
+	await p.click(`[data-testid=side-panel] li[data-path="${path}"] .row`);
 	await p.waitForSelector(".cm-content");
 	const t = await p.evaluate(() => {
 		const el = document.querySelector(".cm-content");
@@ -80,11 +80,11 @@ ok(
 const cardsFile = await fileText("cards/second-set.cards.json");
 ok("Add set creates the card file", cardsFile.includes('"cards"'));
 
-// Both sets are in the Design picker.
-await p.click('.toolbar button[aria-label="Design file"]');
-const rows = await p.locator("[role=option]:not(.action)").count();
+// Both sets are in the set picker.
+await p.click("[data-testid=design-toolbar] [data-testid=set-picker]");
+const rows = await p.locator(".pop [role=option]").count();
 await p.keyboard.press("Escape");
-ok("the Design picker lists both sets", rows === 2, String(rows));
+ok("the set picker lists both sets", rows === 2, String(rows));
 await p.screenshot({ path: `${shots}/sets.png` });
 
 ok("no page errors", logs.length === 0, logs.join(" | "));

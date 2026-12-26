@@ -56,6 +56,7 @@ Params and layers live in separate namespaces, because layer references always s
 | `group` | all | Free text naming the editor section the param belongs to, such as `"Monster stats"`. Params with the same group are shown together in the editor's params list and card form, in order of first appearance; params without one come first. No effect on rendering |
 | `min`, `max` | number, integer | Inclusive range (error 2002 when a card is outside it) |
 | `max_length` | text | Maximum characters (error 2002) |
+| `translate` | text | `false`: the text is the same in every language (ids, URLs, codes); default `true`. See [Translation](@/docs/translation.md) |
 | `options` | enum | Non-empty array of strings |
 | `item` | list | Object of field name to field type: `number`, `integer`, `text`, `bool`, `color`, or `{ "type": ..., "options": [...], "default": ... }` for enum fields and defaults. `image` and `list` fields are error 1103. See [lists](#lists) |
 
@@ -100,6 +101,7 @@ A field is a type name, or an object with `type`, `options` (enum fields only) a
 - An **enum field** must have one of its `options` in every item: `"kind": "shortcuts"` in card data is error 2006 (`item 1 field 'kind': 'shortcuts' is not one of plain, safe, skip`), not a plain tile. In expressions it reads as text: `t.kind == 'safe'`. A typo in the expression itself (`t.kind == 'saef'`) is not found.
 - A field an item leaves out takes the field's `default`; without one, the zero value of its type (`0`, `""`, `false`, `#00000000`), and an enum field its first option.
 - Item fields have no `min`, `max` or `max_length`.
+- A text field in the object form can say `"translate": false` to keep it the same in every [language](@/docs/translation.md).
 
 ### Changing single items of the default
 

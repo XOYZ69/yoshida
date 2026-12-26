@@ -10,6 +10,7 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { zipSync } from "fflate";
 import { chromium } from "playwright";
+import "./downloads.mjs";
 
 const base =
 	process.argv[2] ?? process.env.BASE_URL ?? "http://localhost:4173/";
@@ -62,7 +63,7 @@ const rendered = () =>
 	);
 const settle = () => p.waitForTimeout(700);
 const sum = () => p.evaluate(() => window.__pictureSum());
-const insp = "aside.right";
+const insp = "[data-testid=inspector-panel]";
 const field = (label) =>
 	p.locator(`${insp} .cm-content[aria-label="${label}"]`).first();
 const row = (id) => p.locator(`.tree li[data-id="${id}"] > .row`).first();
@@ -361,11 +362,11 @@ await p.locator(`${dialog} input[aria-label^="Sheet columns"]`).fill("3");
 await p.locator(`${dialog} input[aria-label="Sheet rows"]`).fill("2");
 await p.locator(`${dialog} input[aria-label="Sheet rows"]`).press("Tab");
 await pickIn(dialog, "Last cell", "The back");
-await pickIn(dialog, "Sheet back", "Card back");
+await pickIn(dialog, "Sheet back", "back");
 const sheetSum = () => p.locator(`${dialog} .sheet-sum`).innerText();
 ok(
 	"the back is picked: another design",
-	/^5 cards a sheet, the back \(Card back\) in the last cell/.test(await sheetSum()),
+	/^5 cards a sheet, the back \(back\) in the last cell/.test(await sheetSum()),
 	await sheetSum(),
 );
 ok("one card is one sheet file", /1 file: poker-numbers\.png/.test(await p.locator(dialog).innerText()));

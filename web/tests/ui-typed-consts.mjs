@@ -24,6 +24,25 @@ await ctx.route("**/api/capabilities", (r) =>
 	r.fulfill({ status: 404, body: "" }),
 );
 const p = await ctx.newPage();
+
+// The builder keeps a Files or Card tab picked in the Advanced view; these
+// checks peek at files there and go back to the builder tab they came from.
+let navBack = -1;
+async function toAdvanced() {
+	const i = await p
+		.locator("[data-testid=nav-panel] .tabs button")
+		.evaluateAll((bs) => bs.findIndex((b) => b.classList.contains("active")));
+	if (i >= 0) navBack = i;
+	await p.click('button[role=tab]:has-text("Advanced")');
+}
+async function toBuilder() {
+	await p.click('button[role=tab]:has-text("Builder")');
+	if (navBack >= 0)
+		await p
+			.locator("[data-testid=nav-panel] .tabs button")
+			.nth(navBack)
+			.click();
+}
 // A checksum of the picture on the stage, computed in the page.
 await p.addInitScript(() => {
 	window.__pictureSum = () => {
@@ -61,7 +80,7 @@ const rendered = () =>
 	);
 const settle = () => p.waitForTimeout(700);
 const sum = () => p.evaluate(() => window.__pictureSum());
-const insp = "aside.right";
+const insp = "[data-testid=inspector-panel]";
 const field = (label) =>
 	p.locator(`${insp} .cm-content[aria-label="${label}"]`).first();
 const row = (id) => p.locator(`.tree li[data-id="${id}"] > .row`).first();
@@ -72,13 +91,18 @@ async function setField(label, text) {
 	await p.keyboard.press("ControlOrMeta+a");
 	await p.keyboard.type(text, { delay: 5 });
 	await p.keyboard.press("ControlOrMeta+Enter");
-	await rendered().catch(async () => console.log(`(no render after ${label}: ${await status()})`));
+	await rendered().catch(async () =>
+		console.log(`(no render after ${label}: ${await status()})`),
+	);
 	await settle();
 }
 /** Picks the option `text` in the inspector dropdown `label`. */
 async function pick(label, text) {
 	await p.click(`${insp} button[aria-label="${label}"]`);
-	await p.locator(`[role=listbox] [role=option]:has-text("${text}")`).first().click();
+	await p
+		.locator(`[role=listbox] [role=option]:has-text("${text}")`)
+		.first()
+		.click();
 	await rendered().catch(() => {});
 	await settle();
 }
@@ -87,7 +111,11 @@ async function select(id) {
 	await settle();
 }
 async function deselect() {
-	await p.locator(".stage").first().click({ position: { x: 5, y: 5 } }).catch(() => {});
+	await p
+		.locator(".stage")
+		.first()
+		.click({ position: { x: 5, y: 5 } })
+		.catch(() => {});
 	await p.keyboard.press("Escape");
 	await settle();
 }
@@ -109,9 +137,9 @@ async function completionFor(label, text) {
 const designPath = "designs/t.design.json";
 /** The design file as saved, from the Advanced view. */
 async function saved() {
-	await p.click('button[role=tab]:has-text("Advanced")');
-	await p.click('aside.files .tabs button:has-text("Files")');
-	await p.click(`aside.files li[data-path="${designPath}"] .row`);
+	await toAdvanced();
+	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
+	await p.click(`[data-testid=side-panel] li[data-path="${designPath}"] .row`);
 	await p.waitForSelector(".cm-content");
 	await p.waitForTimeout(300);
 	const t = await p.evaluate(() => {
@@ -119,7 +147,7 @@ async function saved() {
 		const v = el.cmView?.view ?? el.cmTile?.view;
 		return v ? v.state.doc.toString() : el.innerText;
 	});
-	await p.click('button[role=tab]:has-text("Builder")');
+	await toBuilder();
 	await settle();
 	return JSON.parse(t);
 }
@@ -139,8 +167,18 @@ const design = {
 	params: { k: { type: "integer", default: 1 } },
 	consts: { types, accent, gap: "10" },
 	layers: [
-		{ id: "tile", type: "rect", box: { x: 20, y: 20, w: 120, h: 80 }, fill: "types[k]" },
-		{ id: "edge", type: "rect", box: { x: 20, y: 110, w: 120, h: 10 }, fill: "accent" },
+		{
+			id: "tile",
+			type: "rect",
+			box: { x: 20, y: 20, w: 120, h: 80 },
+			fill: "types[k]",
+		},
+		{
+			id: "edge",
+			type: "rect",
+			box: { x: 20, y: 110, w: 120, h: 10 },
+			fill: "accent",
+		},
 		{
 			id: "dots",
 			type: "rect",
@@ -171,7 +209,11 @@ const zip = Buffer.from(
 			sets: [{ name: "t", design: designPath, cards: "cards/t.cards.json" }],
 		}),
 		[`typed/${designPath}`]: enc(design),
-		"typed/cards/t.cards.json": enc({ format: 1, design: designPath, cards: [{ id: "one", k: 2 }] }),
+		"typed/cards/t.cards.json": enc({
+			format: 1,
+			design: designPath,
+			cards: [{ id: "one", k: 2 }],
+		}),
 	}),
 );
 
@@ -180,10 +222,18 @@ await rendered();
 await p.click(".project-btn");
 const chooser = p.waitForEvent("filechooser");
 await p.locator('.menu [role=menuitem]:has-text("Open project file")').click();
-await (await chooser).setFiles({ name: "typed.yoshida", mimeType: "application/zip", buffer: zip });
+await (await chooser).setFiles({
+	name: "typed.yoshida",
+	mimeType: "application/zip",
+	buffer: zip,
+});
 await rendered();
 await settle();
-ok("a design with typed constants renders without errors", !/error/i.test(await status()), await status());
+ok(
+	"a design with typed constants renders without errors",
+	!/error/i.test(await status()),
+	await status(),
+);
 
 // --- The constants panel.
 await deselect();
@@ -194,16 +244,28 @@ ok("the list shows a summary", panel.includes("list of 3 colors"));
 ok("the list shows its note", panel.includes("One colour per kind"));
 ok(
 	"the typed colour is a colour field with its type",
-	(await field("accent").innerText().catch(() => "")).trim() === "#D1495B" &&
-		(await constants.locator('.const[data-goto="const:accent"] .type-tag').innerText()) === "color",
+	(
+		await field("accent")
+			.innerText()
+			.catch(() => "")
+	).trim() === "#D1495B" &&
+		(await constants
+			.locator('.const[data-goto="const:accent"] .type-tag')
+			.innerText()) === "color",
 );
 
-await p.locator(insp).screenshot({ path: `${shots}/ui-typed-consts-panel.png` });
+await p
+	.locator(insp)
+	.screenshot({ path: `${shots}/ui-typed-consts-panel.png` });
 
 // --- Editing another constant keeps the typed ones.
 let before = await sum();
 await setField("gap", "16");
-ok("editing gap moves the dots", (await sum()) !== before && !/error/i.test(await status()), await status());
+ok(
+	"editing gap moves the dots",
+	(await sum()) !== before && !/error/i.test(await status()),
+	await status(),
+);
 let d = await saved();
 ok("gap is saved", d.consts.gap === "16", JSON.stringify(d.consts.gap));
 ok(
@@ -220,7 +282,8 @@ await setField("accent", "#00798C");
 d = await saved();
 ok(
 	"the typed colour's value is set",
-	JSON.stringify(d.consts.accent) === JSON.stringify({ type: "color", value: "#00798C" }) &&
+	JSON.stringify(d.consts.accent) ===
+		JSON.stringify({ type: "color", value: "#00798C" }) &&
 		(await sum()) !== before,
 	JSON.stringify(d.consts.accent),
 );
@@ -230,24 +293,41 @@ await deselect();
 const listRow = constants.locator('.const[data-goto="const:types"]');
 await listRow.locator('button:has-text("Edit as JSON")').click();
 const area = listRow.locator("textarea");
-ok("Edit as JSON opens the list", (await area.inputValue()).includes('"item": "color"'));
+ok(
+	"Edit as JSON opens the list",
+	(await area.inputValue()).includes('"item": "color"'),
+);
 await area.fill('{ "type": "list", ');
 await listRow.locator('button:has-text("Apply")').click();
 await settle();
-ok("bad JSON is refused", (await listRow.locator(".err").count()) === 1 && (await area.count()) === 1);
+ok(
+	"bad JSON is refused",
+	(await listRow.locator(".err").count()) === 1 && (await area.count()) === 1,
+);
 const four = { ...types, value: [...types.value, "#000000"] };
 await area.fill(JSON.stringify(four, null, 2));
 before = await sum();
 await listRow.locator('button:has-text("Apply")').click();
 await rendered().catch(() => {});
 await settle();
-ok("the edited list draws a fourth dot", (await sum()) !== before && !/error/i.test(await status()), await status());
-ok("the summary follows", (await constants.innerText()).includes("list of 4 colors"));
+ok(
+	"the edited list draws a fourth dot",
+	(await sum()) !== before && !/error/i.test(await status()),
+	await status(),
+);
+ok(
+	"the summary follows",
+	(await constants.innerText()).includes("list of 4 colors"),
+);
 await p.keyboard.press("ControlOrMeta+z");
 await rendered().catch(() => {});
 await settle();
 d = await saved();
-ok("one undo takes the edit back", d.consts.types.value.length === 3, JSON.stringify(d.consts.types));
+ok(
+	"one undo takes the edit back",
+	d.consts.types.value.length === 3,
+	JSON.stringify(d.consts.types),
+);
 
 // --- A list constant added from the panel.
 await deselect();
@@ -259,7 +339,8 @@ await settle();
 d = await saved();
 ok(
 	"+ list constant adds an empty list",
-	JSON.stringify(d.consts.sizes) === JSON.stringify({ type: "list", item: "number", value: [] }) &&
+	JSON.stringify(d.consts.sizes) ===
+		JSON.stringify({ type: "list", item: "number", value: [] }) &&
 		!/error/i.test(await status()),
 	`${JSON.stringify(d.consts.sizes)} ${await status()}`,
 );
@@ -267,7 +348,11 @@ ok(
 // --- Completion: an item of a list of colours is a colour, with no fields.
 await select("tile");
 const afterIndex = await completionFor("fill", ".");
-ok("nothing, and no .value, after types[k].", afterIndex.length === 0, afterIndex.join(" "));
+ok(
+	"nothing, and no .value, after types[k].",
+	afterIndex.length === 0,
+	afterIndex.join(" "),
+);
 await settle();
 await select("tile");
 const top = await completionFor("fill", " + 0 * len(ty");
@@ -275,15 +360,27 @@ ok("the list is suggested", top.includes("types"), top.join(" "));
 await settle();
 await select("dots");
 d = await saved();
-ok("the fill was left as it was", layerOf(d, "tile").fill === "types[k]", layerOf(d, "tile").fill);
+ok(
+	"the fill was left as it was",
+	layerOf(d, "tile").fill === "types[k]",
+	layerOf(d, "tile").fill,
+);
 
 // --- fill_rule on a path.
 await select("ring");
 before = await sum();
 await pick("fill_rule", "even-odd");
 d = await saved();
-ok("fill_rule evenodd is saved", layerOf(d, "ring").fill_rule === "evenodd", JSON.stringify(layerOf(d, "ring")));
-ok("even-odd cuts the hole", (await sum()) !== before && !/error/i.test(await status()), await status());
+ok(
+	"fill_rule evenodd is saved",
+	layerOf(d, "ring").fill_rule === "evenodd",
+	JSON.stringify(layerOf(d, "ring")),
+);
+ok(
+	"even-odd cuts the hole",
+	(await sum()) !== before && !/error/i.test(await status()),
+	await status(),
+);
 await select("ring");
 before = await sum();
 await p.click(`${insp} button[aria-label="fill_rule: use an expression"]`);
@@ -292,7 +389,8 @@ await setField("fill_rule", "k > 5 ? 'evenodd' : 'nonzero'");
 d = await saved();
 ok(
 	"fill_rule takes an expression",
-	layerOf(d, "ring").fill_rule === "k > 5 ? 'evenodd' : 'nonzero'" && (await sum()) !== before &&
+	layerOf(d, "ring").fill_rule === "k > 5 ? 'evenodd' : 'nonzero'" &&
+		(await sum()) !== before &&
 		!/error/i.test(await status()),
 	`${JSON.stringify(layerOf(d, "ring").fill_rule)} ${await status()}`,
 );
@@ -302,8 +400,16 @@ await select("line");
 before = await sum();
 await pick("stroke.arrow", "end");
 d = await saved();
-ok("the arrow is saved", layerOf(d, "line").stroke?.arrow === "end", JSON.stringify(layerOf(d, "line").stroke));
-ok("the arrow is drawn", (await sum()) !== before && !/error/i.test(await status()), await status());
+ok(
+	"the arrow is saved",
+	layerOf(d, "line").stroke?.arrow === "end",
+	JSON.stringify(layerOf(d, "line").stroke),
+);
+ok(
+	"the arrow is drawn",
+	(await sum()) !== before && !/error/i.test(await status()),
+	await status(),
+);
 
 await p.screenshot({ path: `${shots}/ui-typed-consts.png` });
 ok("no page errors", logs.length === 0, logs.join("\n"));

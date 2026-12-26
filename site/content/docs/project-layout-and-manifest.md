@@ -57,21 +57,49 @@ Optional. Needed for CSV card data and for naming sets explicitly.
 | `sets` | no | Array of sets, below |
 | `discover` | no | `true` (default) finds sets by file ending, as listed under [Sets](#sets). `false` uses only the sets listed in `sets`: a card file or design that is not listed is not a set |
 | `utc_offset` | no | Hours from UTC for `render.date` and `render.time`: a number from -14 to 14, fractions allowed. Default `0`. See [Time zone](#time-zone) |
+| `output_name` | no | A template for the names of the written files, such as `"{set}_{id}_{lang}"`. Default: `{set}/{id}`. See [File names](#file-names) |
+| `languages` | no | `{ "source": "de", "targets": ["en"] }`: the languages the cards are made in, with the texts of each target in `lang/<code>.strings.json`. See [Translation](@/docs/translation.md) |
 
 | Set field | Required | Meaning |
 | --- | --- | --- |
 | `design` | yes | Path to the design file |
 | `cards` | no | Path to a `.cards.json` or `.cards.csv` file. Without it the set renders one card with defaults |
 | `name` | no | Set name, used for the output folder and `--set`. Default: `set1`, `set2`, ... by position |
+| `title` | no | A name for people, shown in the editor's set lists (for example `"Red monsters"`). `name` stays the identifier: folders, `--set`, `back` and `qa.json` use it. Has no effect on rendering or output |
 | `canvas` | no | Replaces canvas fields of the design for this set only: any of `width`, `height`, `dpi`, `bleed` (plain numbers) and `background` (a color string). See [Set overrides](#set-overrides) |
 | `params` | no | Replaces param defaults of the design for this set only: an object of param name to value. See [Set overrides](#set-overrides) |
-| `group` | no | Heading of the set in the editor's **Design** picker. Default: the design's name, so the sets of one design sit together. Has no effect on rendering or output |
+| `group` | no | Heading of the set in the editor's **Set** picker and set lists. Default: the design's name, so the sets of one design sit together. Has no effect on rendering or output |
+| `output_name` | no | Names this set's files instead of the project's `output_name`. See [File names](#file-names) |
 | `sheet` | no | The set's deck sheets: `{ "cols": 10, "rows": 7, "last": "back" }`. See [Sheets and backs](#sheets-and-backs) |
 | `back` | no | The set's back card: `"SET"` (the first card of that set) or `"SET:ID"`. See [Sheets and backs](#sheets-and-backs) |
 
 With `"discover": false` rules 2 and 4 above are off, so a project with a manifest can keep spare designs and card files that are not rendered. A `discover` that is not `true` or `false` is error 1103.
 
 Unknown manifest fields are error 1101 with a "did you mean" hint. A path that leaves the project is 1203; a missing file is 1201.
+
+## File names
+
+`output_name` names the files a render or an export writes, without the extension. The project's applies to every set; a set's own replaces it, and [`--name`](@/docs/command-line.md#where-the-files-go) replaces both for one run. A `/` makes folders. Without a template a card is `<set>/<card id>` and a PDF or sheet is `<set>`.
+
+```json
+{ "format": 1, "output_name": "{set}_{id}_{lang}" }
+```
+
+| Placeholder | Stands for |
+| --- | --- |
+| `{project}` | The manifest's `name` |
+| `{set}`, `{set_title}` | The set's name; its `title`, or its name without one |
+| `{design}` | The design's name |
+| `{id}` | The card's id |
+| `{n}` | The card's number in the set from 1, padded with zeros to the same length (`01` to `12`) |
+| `{lang}` | The language the cards are drawn in; empty in a project without `languages` |
+| any other name | That param of the design: text, number, bool or enum |
+
+- An empty value takes the `_`, `-`, `.` or space before it along (or the one after it, at the start of a name): `{set}_{id}_{lang}` is `forge_fire` in a project without languages.
+- A PDF or a sheet holds many cards, so `{id}`, `{n}` and params are empty for it. A template without `{set}` or `{set_title}` leaves it the set's name. Sheets add `-1`, `-2` and so on when a set takes several.
+- Characters that file systems refuse (`/ \ : * ? " < > |`) become `-` in a value, a name Windows reserves (`con`, `nul`, `com1`) gets a `_`, and a name longer than 150 bytes is cut. A name never leaves the output folder: `..`, `\` and a leading `/` in the template are error 1103, like an unknown placeholder.
+- Two cards with the same name are an error before anything is written (upper and lower case count as the same); `yoshida check` warns about them [1125].
+- With `--lang`, files go into a folder named after the language, unless the template has `{lang}`.
 
 ## Set overrides
 
@@ -153,17 +181,17 @@ Images and fonts can live anywhere. Reference them by project path, for example 
 
 ## Several designs in one project
 
-Put each design in `designs/`, give each its own card file, and the project has one set per pair. The editor's **New design…** command (in the project menu, or at the end of the **Design** picker in the toolbar) creates a blank design together with its card file. The **Design** picker switches between them.
+Put each design in `designs/`, give each its own card file, and the project has one set per pair. The editor's **New design…** command (in the project menu, or at the foot of the **Set** picker in the toolbar) creates a blank design together with its card file. The **Set** picker switches between them.
 
 The project menu's **Add set…** adds a card file for a design and lists it in `yoshida.json` under its own name. **New project…** starts with a manifest that lists its one set.
 
 ## `.yoshida/`
 
-Reserved for caches. Do not commit it.
+Reserved for caches. Do not commit it. A backup downloaded from the editor keeps what only the browser had (pictures of approved cards, watch pins) in `.yoshida/editor/`; the command line ignores it (see [Search, replace and backups](@/docs/search-and-backup.md#backups)).
 
 ## Card review: `qa.json`
 
-The editor can record a review per card: unreviewed (the default), approved or needs changes, plus any number of comments, each optionally pinned to a spot on the card. The state is kept in `qa.json` at the project root, so commit it with the rest. The command line does not read it; `yoshida check` ignores the file and `yoshida fmt` formats it like any JSON file. The schema is `schema/qa.schema.json`. Format 1 files (one note per card) are read and rewritten as format 2 the next time the editor saves.
+The editor can record a review per card: unreviewed (the default), approved or needs changes, plus any number of comments, each optionally pinned to a spot on the card. The state is kept in `qa.json` at the project root, so commit it with the rest. `yoshida check` [reports it](@/docs/qa-review.md#on-the-command-line), `yoshida render` ignores it and `yoshida fmt` formats it like any JSON file. The schema is `schema/qa.schema.json`. Format 1 files (one note per card) are read and rewritten as format 2 the next time the editor saves.
 
 ```json
 {
@@ -183,4 +211,4 @@ The editor can record a review per card: unreviewed (the default), approved or n
 }
 ```
 
-Reviews are listed by the path of the set's card file and then by card id. An approval stores a hash of what the card's render depends on: the card's values, the design file and the components it includes, and the card id when the design reads `card.id`. If any of them changes, the approval shows as **Changed since review** and the card is listed again under **Needs review** until it is approved again. Images and fonts are not part of the hash. Renamed cards and cards moved to another set keep their review while their content is unchanged. [Card review](@/docs/qa-review.md) explains the workflow.
+Reviews are listed by the path of the set's card file and then by card id. In a project with [languages](@/docs/translation.md), each target language has its own marks, comments and pins under that path followed by `#` and the language (`cards/drinks.cards.json#de`). An approval stores a hash of what the card's render depends on: the card's values, the design file and the components it includes, and the card id when the design reads `card.id`. If any of them changes, the approval shows as **Changed since approval** and the card is listed again under **Needs review** until it is approved again. Images and fonts are not part of the hash. Renamed cards and cards moved to another set keep their review while their content is unchanged. [Card review](@/docs/qa-review.md) explains the workflow.

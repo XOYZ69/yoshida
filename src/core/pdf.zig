@@ -97,8 +97,11 @@ pub const Writer = struct {
     /// Byte offset of every object, by object number - 1.
     offsets: std.ArrayList(usize) = .empty,
     pages: std.ArrayList(u32) = .empty,
-    /// What vector pages share (glyph outlines, images), by object number.
-    shared: pdf_vector.Shared = .{},
+    /// The objects of vector pages, by the hash of their content: pages share
+    /// what is the same (glyph outlines, images).
+    vector_objects: std.AutoHashMapUnmanaged(u64, u32) = .empty,
+    /// For the vector pages made here (`addVector`, `vectorCard`).
+    cache: pdf_vector.Cache = .{},
 
     pub fn init(gpa: Allocator) Allocator.Error!Writer {
         var w: Writer = .{ .gpa = gpa, .out = .init(gpa) };
@@ -113,7 +116,8 @@ pub const Writer = struct {
         w.out.deinit();
         w.offsets.deinit(w.gpa);
         w.pages.deinit(w.gpa);
-        w.shared.deinit(w.gpa);
+        w.vector_objects.deinit(w.gpa);
+        w.cache.deinit(w.gpa);
     }
 
     pub fn begin(w: *Writer) Allocator.Error!u32 {
@@ -126,6 +130,19 @@ pub const Writer = struct {
     fn beginReserved(w: *Writer, n: u32) Allocator.Error!void {
         w.offsets.items[n - 1] = w.out.written().len;
         w.out.writer.print("{d} 0 obj\n", .{n}) catch return error.OutOfMemory;
+    }
+
+    /// Adds an object from what follows its number line; its number.
+    pub fn object(w: *Writer, body: []const u8) Allocator.Error!u32 {
+        const n = try w.begin();
+        w.out.writer.writeAll(body) catch return error.OutOfMemory;
+        return n;
+    }
+
+    /// The file from the content of object `n` on.
+    pub fn objectAt(w: *Writer, n: u32) []const u8 {
+        const from = w.out.written()[w.offsets.items[n - 1]..];
+        return from[std.mem.indexOfScalar(u8, from, '\n').? + 1 ..];
     }
 
     pub fn stream(w: *Writer, dict: []const u8, data: []const u8) Allocator.Error!void {
@@ -188,20 +205,42 @@ pub const Writer = struct {
     pub fn imageCard(w: *Writer, b: *const raster.Bitmap) !Card {
         var pg = try Page.init(w.gpa, b);
         defer pg.deinit(w.gpa);
-        const id = try w.imageObject(&pg);
+        return w.preparedCard(&pg);
+    }
+
+    /// `imageCard` for a page prepared (perhaps on another thread) with
+    /// `Page.init`.
+    pub fn preparedCard(w: *Writer, pg: *const Page) !Card {
+        const id = try w.imageObject(pg);
         const k = pg.pointsPerPixel();
         return .{ .id = id, .image = true, .w = @as(f64, @floatFromInt(pg.w)) * k, .h = @as(f64, @floatFromInt(pg.h)) * k, .bleed = pg.bleed * k };
     }
 
     /// A vector scene as a form to place on print layout pages.
     pub fn vectorCard(w: *Writer, scene: *const vector.Scene) !Card {
-        return pdf_vector.cardForm(w, scene);
+        var p = try pdf_vector.prepareCard(w.gpa, &w.cache, scene);
+        defer p.deinit(w.gpa);
+        return w.preparedVectorCard(&p);
+    }
+
+    /// `vectorCard` for a form prepared (perhaps on another thread) with
+    /// `pdf_vector.prepareCard`.
+    pub fn preparedVectorCard(w: *Writer, p: *const pdf_vector.Prepared) !Card {
+        return .{ .id = try pdf_vector.addObjects(w, p), .image = false, .w = p.w, .h = p.h, .bleed = p.bleed };
     }
 
     /// Adds one page drawn from a vector scene, with crop marks in a margin
     /// when asked. The page is the size of the image page for the same card.
     pub fn addVector(w: *Writer, scene: *const vector.Scene, crop_marks: bool) !void {
-        try pdf_vector.addPage(w, scene, crop_marks);
+        var p = try pdf_vector.preparePage(w.gpa, &w.cache, scene, crop_marks);
+        defer p.deinit(w.gpa);
+        try w.addPreparedVector(&p);
+    }
+
+    /// Adds a page prepared (perhaps on another thread) with
+    /// `pdf_vector.preparePage`.
+    pub fn addPreparedVector(w: *Writer, p: *const pdf_vector.Prepared) !void {
+        try w.pages.append(w.gpa, try pdf_vector.addObjects(w, p));
     }
 
     /// The finished file. The writer can be deinitialised afterwards.

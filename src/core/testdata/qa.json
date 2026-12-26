@@ -1,0 +1,462 @@
+{
+	"note": "Written by web/tests/qa-core.mjs --write; read by src/core/qa.zig.",
+	"cases": [
+		{
+			"name": "values of every type",
+			"files": {
+				"d.design.json": "{\n \"format\": 1,\n \"name\": \"D\",\n \"canvas\": {\n  \"width\": 100,\n  \"height\": 40\n },\n \"layers\": [],\n \"params\": {\n  \"title\": {\n   \"type\": \"text\",\n   \"default\": \"\"\n  },\n  \"n\": {\n   \"type\": \"number\",\n   \"default\": 0\n  },\n  \"on\": {\n   \"type\": \"bool\",\n   \"default\": false\n  },\n  \"tint\": {\n   \"type\": \"color\",\n   \"default\": \"#FFFFFF\"\n  },\n  \"stats\": {\n   \"type\": \"list\",\n   \"item\": {\n    \"name\": \"text\",\n    \"value\": \"number\"\n   },\n   \"default\": []\n  }\n }\n}",
+				"c.cards.json": "{\n \"format\": 1,\n \"design\": \"d.design.json\",\n \"cards\": [\n  {\n   \"id\": \"empty\"\n  },\n  {\n   \"id\": \"all\",\n   \"title\": \"Fire \\\"ball\\\" \\\\ é 漢 😀\\n\\ttab \\u0001  \",\n   \"n\": 2.5,\n   \"on\": true,\n   \"tint\": \"#12abEF80\",\n   \"stats\": [\n    {\n     \"value\": 3,\n     \"name\": \"Str\"\n    },\n    {\n     \"name\": \"Dex\",\n     \"value\": -0.25\n    }\n   ]\n  },\n  {\n   \"id\": \"n0\",\n   \"n\": 0.1\n  },\n  {\n   \"id\": \"n1\",\n   \"n\": 1e-7\n  },\n  {\n   \"id\": \"n2\",\n   \"n\": 1.5e-9\n  },\n  {\n   \"id\": \"n3\",\n   \"n\": 123456789012345680000\n  },\n  {\n   \"id\": \"n4\",\n   \"n\": 1e+21\n  },\n  {\n   \"id\": \"n5\",\n   \"n\": 1.7976931348623157e+308\n  },\n  {\n   \"id\": \"n6\",\n   \"n\": 0.30000000000000004\n  },\n  {\n   \"id\": \"n7\",\n   \"n\": 0\n  },\n  {\n   \"id\": \"n8\",\n   \"n\": 1000000000000000\n  },\n  {\n   \"id\": \"n9\",\n   \"n\": 100\n  },\n  {\n   \"id\": \"n10\",\n   \"n\": 5e-324\n  },\n  {\n   \"id\": \"n11\",\n   \"n\": 0.000001234\n  },\n  {\n   \"id\": \"keys\",\n   \"stats\": [\n    {\n     \"name\": \"\",\n     \"value\": 0\n    }\n   ],\n   \"title\": \"<b></b> �\"\n  }\n ]\n}",
+				"qa.json": "{\n \"format\": 2,\n \"cards\": {\n  \"c.cards.json\": {\n   \"empty\": {\n    \"status\": \"approved\",\n    \"hash\": \"0b7de4a4877fa9\"\n   },\n   \"all\": {\n    \"status\": \"approved\",\n    \"hash\": \"15477db77e9050\"\n   },\n   \"n0\": {\n    \"status\": \"approved\",\n    \"hash\": \"00000000000000\"\n   },\n   \"n1\": {\n    \"status\": \"needs-changes\",\n    \"hash\": \"x\"\n   },\n   \"n2\": {\n    \"status\": \"approved\",\n    \"hash\": \"18190cc239ec93\",\n    \"comments\": [\n     {\n      \"id\": \"c1\",\n      \"text\": \"open\"\n     }\n    ]\n   },\n   \"n3\": {\n    \"status\": \"approved\",\n    \"hash\": \"17ecc020645425\",\n    \"comments\": [\n     {\n      \"id\": \"c1\",\n      \"text\": \"done\",\n      \"resolved\": true\n     }\n    ]\n   },\n   \"n4\": {\n    \"hash\": \"x\",\n    \"comments\": [\n     {\n      \"id\": \"c1\",\n      \"text\": \"done\",\n      \"resolved\": true\n     }\n    ]\n   },\n   \"n5\": {\n    \"hash\": \"x\",\n    \"comments\": [\n     {\n      \"id\": \"c1\",\n      \"text\": \"open\"\n     }\n    ]\n   },\n   \"n6\": {\n    \"status\": \"approved\",\n    \"hash\": \"1a323e9ea40b5f\",\n    \"comments\": [\n     {\n      \"id\": \"c1\",\n      \"text\": \"done\",\n      \"resolved\": true\n     },\n     {\n      \"id\": \"c1\",\n      \"text\": \"again\"\n     },\n     {\n      \"id\": \"c2\",\n      \"text\": \"\"\n     }\n    ]\n   },\n   \"n7\": {\n    \"status\": \"maybe\",\n    \"hash\": \"x\"\n   },\n   \"n8\": {\n    \"status\": \"approved\",\n    \"hash\": \"1497c065845c9f\",\n    \"look\": \"0123456789abcdef\"\n   },\n   \"gone\": {\n    \"status\": \"approved\",\n    \"hash\": \"y\"\n   }\n  }\n }\n}"
+			},
+			"sets": [
+				{
+					"key": "c.cards.json",
+					"cards": [
+						{
+							"id": "empty",
+							"hash": "0b7de4a4877fa9",
+							"content": "0b7de4a4877fa9",
+							"status": "approved"
+						},
+						{
+							"id": "all",
+							"hash": "15477db77e9050",
+							"content": "15477db77e9050",
+							"status": "approved"
+						},
+						{
+							"id": "n0",
+							"hash": "0fbebd6411196b",
+							"content": "0fbebd6411196b",
+							"status": "stale"
+						},
+						{
+							"id": "n1",
+							"hash": "03700b0def53db",
+							"content": "03700b0def53db",
+							"status": "needs-changes"
+						},
+						{
+							"id": "n2",
+							"hash": "18190cc239ec93",
+							"content": "18190cc239ec93",
+							"status": "needs-changes"
+						},
+						{
+							"id": "n3",
+							"hash": "17ecc020645425",
+							"content": "17ecc020645425",
+							"status": "approved"
+						},
+						{
+							"id": "n4",
+							"hash": "10235247536c72",
+							"content": "10235247536c72",
+							"status": "unreviewed"
+						},
+						{
+							"id": "n5",
+							"hash": "1e5d091af8177f",
+							"content": "1e5d091af8177f",
+							"status": "needs-changes"
+						},
+						{
+							"id": "n6",
+							"hash": "1a323e9ea40b5f",
+							"content": "1a323e9ea40b5f",
+							"status": "approved"
+						},
+						{
+							"id": "n7",
+							"hash": "144e4bc3ea98fb",
+							"content": "144e4bc3ea98fb",
+							"status": "unreviewed"
+						},
+						{
+							"id": "n8",
+							"hash": "1497c065845c9f",
+							"content": "1497c065845c9f",
+							"status": "approved"
+						},
+						{
+							"id": "n9",
+							"hash": "046f88f9b66d5b",
+							"content": "046f88f9b66d5b",
+							"status": "unreviewed"
+						},
+						{
+							"id": "n10",
+							"hash": "04402b443564a9",
+							"content": "04402b443564a9",
+							"status": "unreviewed"
+						},
+						{
+							"id": "n11",
+							"hash": "1cae761ecf92eb",
+							"content": "1cae761ecf92eb",
+							"status": "unreviewed"
+						},
+						{
+							"id": "keys",
+							"hash": "1af6f06b6ffcc5",
+							"content": "1af6f06b6ffcc5",
+							"status": "unreviewed"
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "components, imports and card.id",
+			"files": {
+				"designs/d.design.json": "{\n \"format\": 1,\n \"name\": \"D\",\n \"canvas\": {\n  \"width\": 100,\n  \"height\": 40\n },\n \"layers\": [\n  {\n   \"id\": \"g\",\n   \"type\": \"group\",\n   \"include\"\n : \t\"components/a.component.json\"\n  },\n  {\n   \"id\": \"h\",\n   \"type\": \"group\",\n   \"include\": \"components/missing.component.json\"\n  }\n ],\n \"import\": [\n  \"shared/f.defs.json\",\n  \"shared/p.defs.json\",\n  \"shared/none.defs.json\"\n ],\n \"params\": {\n  \"z\": {\n   \"type\": \"text\",\n   \"default\": \"\"\n  },\n  \"a\": {\n   \"type\": \"number\",\n   \"default\": 0\n  }\n },\n \"note\": \"𐀀 ￿\"\n}",
+				"components/a.component.json": "{\n \"format\": 1,\n \"name\": \"A\",\n \"layers\": [\n  {\n   \"id\": \"x\",\n   \"type\": \"group\",\n   \"include\": \"components/b.component.json\"\n  }\n ]\n}",
+				"components/b.component.json": "{\n \"format\": 1,\n \"name\": \"B\",\n \"layers\": [\n  {\n   \"id\": \"x\",\n   \"type\": \"text\",\n   \"text\": \"{card.id}\",\n   \"at\": {\n    \"x\": 0,\n    \"y\": 0\n   }\n  },\n  {\n   \"id\": \"y\",\n   \"type\": \"group\",\n   \"include\": \"components/a.component.json\"\n  }\n ]\n}",
+				"shared/f.defs.json": "{\n \"format\": 1,\n \"functions\": {\n  \"h\": {\n   \"params\": {\n    \"a\": \"number\"\n   },\n   \"expr\": \"a * 0.10\"\n  }\n }\n}",
+				"shared/p.defs.json": "{\n \"format\": 1,\n \"params\": {\n  \"p\": {\n   \"type\": \"number\",\n   \"default\": 0\n  }\n }\n}",
+				"cards/c.cards.json": "{\n \"format\": 1,\n \"design\": \"designs/d.design.json\",\n \"cards\": [\n  {\n   \"id\": \"1\",\n   \"z\": \"one\",\n   \"a\": 1\n  },\n  {\n   \"id\": \"two\",\n   \"z\": \"two\"\n  }\n ]\n}",
+				"qa.json": "{\n \"format\": 2,\n \"cards\": {\n  \"cards/c.cards.json\": {\n   \"1\": {\n    \"status\": \"approved\",\n    \"hash\": \"085771834b5c93\",\n    \"content\": \"1aabe136ca5807\"\n   }\n  }\n }\n}"
+			},
+			"sets": [
+				{
+					"key": "cards/c.cards.json",
+					"cards": [
+						{
+							"id": "1",
+							"hash": "085771834b5c93",
+							"content": "1aabe136ca5807",
+							"status": "approved"
+						},
+						{
+							"id": "two",
+							"hash": "195e85733e4829",
+							"content": "0ac58e958c2571",
+							"status": "unreviewed"
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "renamed and moved cards",
+			"files": {
+				"d.design.json": "{\n \"format\": 1,\n \"name\": \"D\",\n \"canvas\": {\n  \"width\": 100,\n  \"height\": 40\n },\n \"layers\": [\n  {\n   \"id\": \"t\",\n   \"type\": \"text\",\n   \"text\": \"{card.id}\",\n   \"at\": {\n    \"x\": 0,\n    \"y\": 0\n   }\n  }\n ],\n \"params\": {\n  \"title\": {\n   \"type\": \"text\",\n   \"default\": \"\"\n  },\n  \"n\": {\n   \"type\": \"number\",\n   \"default\": 0\n  },\n  \"on\": {\n   \"type\": \"bool\",\n   \"default\": false\n  },\n  \"tint\": {\n   \"type\": \"color\",\n   \"default\": \"#FFFFFF\"\n  },\n  \"stats\": {\n   \"type\": \"list\",\n   \"item\": {\n    \"name\": \"text\",\n    \"value\": \"number\"\n   },\n   \"default\": []\n  }\n }\n}",
+				"word.design.json": "{\n \"format\": 1,\n \"name\": \"D\",\n \"canvas\": {\n  \"width\": 100,\n  \"height\": 40\n },\n \"layers\": [],\n \"params\": {\n  \"title\": {\n   \"type\": \"text\",\n   \"default\": \"\"\n  },\n  \"n\": {\n   \"type\": \"number\",\n   \"default\": 0\n  },\n  \"on\": {\n   \"type\": \"bool\",\n   \"default\": false\n  },\n  \"tint\": {\n   \"type\": \"color\",\n   \"default\": \"#FFFFFF\"\n  },\n  \"stats\": {\n   \"type\": \"list\",\n   \"item\": {\n    \"name\": \"text\",\n    \"value\": \"number\"\n   },\n   \"default\": []\n  }\n },\n \"note\": \"discard.id card.ids card.id2 xcard.id\"\n}",
+				"a.cards.json": "{\n \"format\": 1,\n \"design\": \"d.design.json\",\n \"cards\": [\n  {\n   \"id\": \"new\",\n   \"title\": \"same\"\n  },\n  {\n   \"id\": \"b\",\n   \"title\": \"b\"\n  }\n ]\n}",
+				"b.cards.json": "{\n \"format\": 1,\n \"design\": \"word.design.json\",\n \"cards\": [\n  {\n   \"id\": \"moved\",\n   \"title\": \"m\"\n  },\n  {\n   \"id\": \"2\",\n   \"title\": \"twin\"\n  },\n  {\n   \"id\": \"x\",\n   \"title\": \"twin\"\n  },\n  {\n   \"id\": \"y\",\n   \"title\": \"twin\"\n  }\n ]\n}",
+				"qa.json": "{\n \"format\": 2,\n \"cards\": {\n  \"a.cards.json\": {\n   \"old\": {\n    \"status\": \"approved\",\n    \"hash\": \"old\",\n    \"content\": \"13df1781f58bd9\"\n   },\n   \"moved\": {\n    \"status\": \"approved\",\n    \"hash\": \"1ed451b41061bf\"\n   },\n   \"b\": {\n    \"status\": \"approved\",\n    \"hash\": \"09c08957e7e6e3\"\n   }\n  },\n  \"gone.cards.json\": {\n   \"9\": {\n    \"hash\": \"124da1651a9b5f\",\n    \"comments\": [\n     {\n      \"text\": \"open\"\n     }\n    ]\n   },\n   \"10\": {\n    \"status\": \"needs-changes\",\n    \"hash\": \"124da1651a9b5f\"\n   },\n   \"z\": {\n    \"status\": \"approved\",\n    \"hash\": \"124da1651a9b5f\"\n   }\n  }\n }\n}"
+			},
+			"sets": [
+				{
+					"key": "a.cards.json",
+					"cards": [
+						{
+							"id": "new",
+							"hash": "151bfd806b38ab",
+							"content": "13df1781f58bd9",
+							"status": "stale"
+						},
+						{
+							"id": "b",
+							"hash": "09c08957e7e6e3",
+							"content": "0669bdad477d0c",
+							"status": "approved"
+						}
+					]
+				},
+				{
+					"key": "b.cards.json",
+					"cards": [
+						{
+							"id": "moved",
+							"hash": "1ed451b41061bf",
+							"content": "1ed451b41061bf",
+							"status": "approved"
+						},
+						{
+							"id": "2",
+							"hash": "124da1651a9b5f",
+							"content": "124da1651a9b5f",
+							"status": "needs-changes"
+						},
+						{
+							"id": "x",
+							"hash": "124da1651a9b5f",
+							"content": "124da1651a9b5f",
+							"status": "needs-changes"
+						},
+						{
+							"id": "y",
+							"hash": "124da1651a9b5f",
+							"content": "124da1651a9b5f",
+							"status": "approved"
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "languages, a set without cards, two sets with the same cards",
+			"files": {
+				"yoshida.json": "{\n \"format\": 1,\n \"languages\": {\n  \"source\": \"de\",\n  \"targets\": [\n   \"en\",\n   \"fr\"\n  ]\n },\n \"sets\": [\n  {\n   \"name\": \"s\",\n   \"design\": \"d.design.json\",\n   \"cards\": \"c.cards.json\"\n  },\n  {\n   \"name\": \"alone\",\n   \"design\": \"e.design.json\"\n  },\n  {\n   \"name\": \"twice\",\n   \"design\": \"e.design.json\",\n   \"cards\": \"c.cards.json\"\n  }\n ]\n}",
+				"d.design.json": "{\n \"format\": 1,\n \"name\": \"D\",\n \"canvas\": {\n  \"width\": 100,\n  \"height\": 40\n },\n \"layers\": [\n  {\n   \"id\": \"t\",\n   \"type\": \"text\",\n   \"text\": \"HALLO\",\n   \"at\": {\n    \"x\": 0,\n    \"y\": 0\n   }\n  }\n ],\n \"params\": {\n  \"title\": {\n   \"type\": \"text\",\n   \"default\": \"\"\n  },\n  \"n\": {\n   \"type\": \"number\",\n   \"default\": 0\n  },\n  \"on\": {\n   \"type\": \"bool\",\n   \"default\": false\n  },\n  \"tint\": {\n   \"type\": \"color\",\n   \"default\": \"#FFFFFF\"\n  },\n  \"stats\": {\n   \"type\": \"list\",\n   \"item\": {\n    \"name\": \"text\",\n    \"value\": \"number\"\n   },\n   \"default\": []\n  }\n }\n}",
+				"e.design.json": "{\n \"format\": 1,\n \"name\": \"E\",\n \"canvas\": {\n  \"width\": 100,\n  \"height\": 40\n },\n \"layers\": [],\n \"params\": {\n  \"title\": {\n   \"type\": \"text\",\n   \"default\": \"\"\n  },\n  \"n\": {\n   \"type\": \"number\",\n   \"default\": 0\n  },\n  \"on\": {\n   \"type\": \"bool\",\n   \"default\": false\n  },\n  \"tint\": {\n   \"type\": \"color\",\n   \"default\": \"#FFFFFF\"\n  },\n  \"stats\": {\n   \"type\": \"list\",\n   \"item\": {\n    \"name\": \"text\",\n    \"value\": \"number\"\n   },\n   \"default\": []\n  }\n }\n}",
+				"c.cards.json": "{\n \"format\": 1,\n \"design\": \"d.design.json\",\n \"cards\": [\n  {\n   \"id\": \"a\",\n   \"title\": \"Apfel\"\n  },\n  {\n   \"id\": \"b\",\n   \"title\": \"Birne\"\n  }\n ]\n}",
+				"lang/en.strings.json": "{\n \"format\": 1,\n \"lang\": \"en\",\n \"designs\": {\n  \"d.design.json\": {\n   \"t.text\": \"HELLO\"\n  }\n },\n \"cards\": {\n  \"c.cards.json\": {\n   \"a\": {\n    \"title\": \"Apple\",\n    \"￿\": \"sorted\",\n    \"𐀀\": \"as\",\n    \"\": \"UTF-16\",\n    \"é\": \"\"\n   }\n  }\n }\n}",
+				"qa.json": "{\n \"format\": 2,\n \"cards\": {\n  \"c.cards.json\": {\n   \"a\": {\n    \"status\": \"approved\",\n    \"hash\": \"02e4309a68953d\"\n   }\n  },\n  \"c.cards.json#en\": {\n   \"a\": {\n    \"status\": \"approved\",\n    \"hash\": \"14b261fcbdfe75\"\n   },\n   \"b\": {\n    \"status\": \"approved\",\n    \"hash\": \"old\"\n   }\n  },\n  \"c.cards.json#fr\": {\n   \"a\": {\n    \"status\": \"approved\",\n    \"hash\": \"012811071505ed\",\n    \"comments\": [\n     {\n      \"id\": \"c1\",\n      \"text\": \"done\",\n      \"x\": 10,\n      \"y\": 20,\n      \"resolved\": true\n     }\n    ]\n   },\n   \"b\": {\n    \"status\": \"approved\",\n    \"hash\": \"10a3346dafcca8\",\n    \"comments\": [\n     {\n      \"id\": \"c1\",\n      \"text\": \"open\",\n      \"x\": 10,\n      \"y\": 20\n     }\n    ]\n   }\n  },\n  \"alone\": {\n   \"preview\": {\n    \"status\": \"approved\",\n    \"hash\": \"17eb6874ae1d08\"\n   }\n  }\n }\n}"
+			},
+			"sets": [
+				{
+					"key": "c.cards.json",
+					"cards": [
+						{
+							"id": "a",
+							"hash": "02e4309a68953d",
+							"content": "02e4309a68953d",
+							"status": "approved"
+						},
+						{
+							"id": "b",
+							"hash": "00e3cb4a320a5c",
+							"content": "00e3cb4a320a5c",
+							"status": "unreviewed"
+						}
+					]
+				},
+				{
+					"key": "alone",
+					"cards": [
+						{
+							"id": "preview",
+							"hash": "17eb6874ae1d08",
+							"content": "17eb6874ae1d08",
+							"status": "approved"
+						}
+					]
+				},
+				{
+					"key": "c.cards.json",
+					"cards": [
+						{
+							"id": "a",
+							"hash": "18b0e5d263a37a",
+							"content": "18b0e5d263a37a",
+							"status": "stale"
+						},
+						{
+							"id": "b",
+							"hash": "1d4500b563045b",
+							"content": "1d4500b563045b",
+							"status": "unreviewed"
+						}
+					]
+				},
+				{
+					"key": "c.cards.json#en",
+					"cards": [
+						{
+							"id": "a",
+							"hash": "14b261fcbdfe75",
+							"content": "14b261fcbdfe75",
+							"status": "approved"
+						},
+						{
+							"id": "b",
+							"hash": "0ea88e36faa81d",
+							"content": "0ea88e36faa81d",
+							"status": "stale"
+						}
+					]
+				},
+				{
+					"key": "alone#en",
+					"cards": [
+						{
+							"id": "preview",
+							"hash": "0e06651d93a4a7",
+							"content": "0e06651d93a4a7",
+							"status": "unreviewed"
+						}
+					]
+				},
+				{
+					"key": "c.cards.json#en",
+					"cards": [
+						{
+							"id": "a",
+							"hash": "13b8a24f2e16dc",
+							"content": "13b8a24f2e16dc",
+							"status": "stale"
+						},
+						{
+							"id": "b",
+							"hash": "13f0fdf1f2bf36",
+							"content": "13f0fdf1f2bf36",
+							"status": "stale"
+						}
+					]
+				},
+				{
+					"key": "c.cards.json#fr",
+					"cards": [
+						{
+							"id": "a",
+							"hash": "012811071505ed",
+							"content": "012811071505ed",
+							"status": "approved"
+						},
+						{
+							"id": "b",
+							"hash": "10a3346dafcca8",
+							"content": "10a3346dafcca8",
+							"status": "needs-changes"
+						}
+					]
+				},
+				{
+					"key": "alone#fr",
+					"cards": [
+						{
+							"id": "preview",
+							"hash": "0f9aa76dea00a0",
+							"content": "0f9aa76dea00a0",
+							"status": "unreviewed"
+						}
+					]
+				},
+				{
+					"key": "c.cards.json#fr",
+					"cards": [
+						{
+							"id": "a",
+							"hash": "149d95cfaa2efc",
+							"content": "149d95cfaa2efc",
+							"status": "stale"
+						},
+						{
+							"id": "b",
+							"hash": "1443c1a182e0c1",
+							"content": "1443c1a182e0c1",
+							"status": "needs-changes"
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "a format 1 file",
+			"files": {
+				"d.design.json": "{\n \"format\": 1,\n \"name\": \"D\",\n \"canvas\": {\n  \"width\": 100,\n  \"height\": 40\n },\n \"layers\": [\n  {\n   \"id\": \"t\",\n   \"type\": \"text\",\n   \"text\": \"{card.id}\",\n   \"at\": {\n    \"x\": 0,\n    \"y\": 0\n   }\n  }\n ],\n \"params\": {\n  \"title\": {\n   \"type\": \"text\",\n   \"default\": \"\"\n  },\n  \"n\": {\n   \"type\": \"number\",\n   \"default\": 0\n  },\n  \"on\": {\n   \"type\": \"bool\",\n   \"default\": false\n  },\n  \"tint\": {\n   \"type\": \"color\",\n   \"default\": \"#FFFFFF\"\n  },\n  \"stats\": {\n   \"type\": \"list\",\n   \"item\": {\n    \"name\": \"text\",\n    \"value\": \"number\"\n   },\n   \"default\": []\n  }\n }\n}",
+				"word.design.json": "{\n \"format\": 1,\n \"name\": \"D\",\n \"canvas\": {\n  \"width\": 100,\n  \"height\": 40\n },\n \"layers\": [],\n \"params\": {\n  \"title\": {\n   \"type\": \"text\",\n   \"default\": \"\"\n  },\n  \"n\": {\n   \"type\": \"number\",\n   \"default\": 0\n  },\n  \"on\": {\n   \"type\": \"bool\",\n   \"default\": false\n  },\n  \"tint\": {\n   \"type\": \"color\",\n   \"default\": \"#FFFFFF\"\n  },\n  \"stats\": {\n   \"type\": \"list\",\n   \"item\": {\n    \"name\": \"text\",\n    \"value\": \"number\"\n   },\n   \"default\": []\n  }\n },\n \"note\": \"discard.id card.ids card.id2 xcard.id\"\n}",
+				"a.cards.json": "{\n \"format\": 1,\n \"design\": \"d.design.json\",\n \"cards\": [\n  {\n   \"id\": \"new\",\n   \"title\": \"same\"\n  },\n  {\n   \"id\": \"b\",\n   \"title\": \"b\"\n  }\n ]\n}",
+				"b.cards.json": "{\n \"format\": 1,\n \"design\": \"word.design.json\",\n \"cards\": [\n  {\n   \"id\": \"moved\",\n   \"title\": \"m\"\n  },\n  {\n   \"id\": \"2\",\n   \"title\": \"twin\"\n  },\n  {\n   \"id\": \"x\",\n   \"title\": \"twin\"\n  },\n  {\n   \"id\": \"y\",\n   \"title\": \"twin\"\n  }\n ]\n}",
+				"qa.json": "{\n \"format\": 1,\n \"cards\": {\n  \"a.cards.json\": {\n   \"new\": {\n    \"status\": \"approved\",\n    \"hash\": \"a\",\n    \"note\": \"fix it\"\n   },\n   \"b\": {\n    \"status\": \"approved\",\n    \"hash\": \"b\"\n   }\n  },\n  \"b.cards.json\": [\n   1\n  ],\n  \"x\": null\n }\n}"
+			},
+			"sets": [
+				{
+					"key": "a.cards.json",
+					"cards": [
+						{
+							"id": "new",
+							"hash": "151bfd806b38ab",
+							"content": "13df1781f58bd9",
+							"status": "needs-changes"
+						},
+						{
+							"id": "b",
+							"hash": "09c08957e7e6e3",
+							"content": "0669bdad477d0c",
+							"status": "stale"
+						}
+					]
+				},
+				{
+					"key": "b.cards.json",
+					"cards": [
+						{
+							"id": "moved",
+							"hash": "1ed451b41061bf",
+							"content": "1ed451b41061bf",
+							"status": "unreviewed"
+						},
+						{
+							"id": "2",
+							"hash": "124da1651a9b5f",
+							"content": "124da1651a9b5f",
+							"status": "unreviewed"
+						},
+						{
+							"id": "x",
+							"hash": "124da1651a9b5f",
+							"content": "124da1651a9b5f",
+							"status": "unreviewed"
+						},
+						{
+							"id": "y",
+							"hash": "124da1651a9b5f",
+							"content": "124da1651a9b5f",
+							"status": "unreviewed"
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "no review",
+			"files": {
+				"d.design.json": "{\n \"format\": 1,\n \"name\": \"D\",\n \"canvas\": {\n  \"width\": 100,\n  \"height\": 40\n },\n \"layers\": [\n  {\n   \"id\": \"t\",\n   \"type\": \"text\",\n   \"text\": \"{card.id}\",\n   \"at\": {\n    \"x\": 0,\n    \"y\": 0\n   }\n  }\n ],\n \"params\": {\n  \"title\": {\n   \"type\": \"text\",\n   \"default\": \"\"\n  },\n  \"n\": {\n   \"type\": \"number\",\n   \"default\": 0\n  },\n  \"on\": {\n   \"type\": \"bool\",\n   \"default\": false\n  },\n  \"tint\": {\n   \"type\": \"color\",\n   \"default\": \"#FFFFFF\"\n  },\n  \"stats\": {\n   \"type\": \"list\",\n   \"item\": {\n    \"name\": \"text\",\n    \"value\": \"number\"\n   },\n   \"default\": []\n  }\n }\n}",
+				"word.design.json": "{\n \"format\": 1,\n \"name\": \"D\",\n \"canvas\": {\n  \"width\": 100,\n  \"height\": 40\n },\n \"layers\": [],\n \"params\": {\n  \"title\": {\n   \"type\": \"text\",\n   \"default\": \"\"\n  },\n  \"n\": {\n   \"type\": \"number\",\n   \"default\": 0\n  },\n  \"on\": {\n   \"type\": \"bool\",\n   \"default\": false\n  },\n  \"tint\": {\n   \"type\": \"color\",\n   \"default\": \"#FFFFFF\"\n  },\n  \"stats\": {\n   \"type\": \"list\",\n   \"item\": {\n    \"name\": \"text\",\n    \"value\": \"number\"\n   },\n   \"default\": []\n  }\n },\n \"note\": \"discard.id card.ids card.id2 xcard.id\"\n}",
+				"a.cards.json": "{\n \"format\": 1,\n \"design\": \"d.design.json\",\n \"cards\": [\n  {\n   \"id\": \"new\",\n   \"title\": \"same\"\n  },\n  {\n   \"id\": \"b\",\n   \"title\": \"b\"\n  }\n ]\n}",
+				"b.cards.json": "{\n \"format\": 1,\n \"design\": \"word.design.json\",\n \"cards\": [\n  {\n   \"id\": \"moved\",\n   \"title\": \"m\"\n  },\n  {\n   \"id\": \"2\",\n   \"title\": \"twin\"\n  },\n  {\n   \"id\": \"x\",\n   \"title\": \"twin\"\n  },\n  {\n   \"id\": \"y\",\n   \"title\": \"twin\"\n  }\n ]\n}"
+			},
+			"sets": [
+				{
+					"key": "a.cards.json",
+					"cards": [
+						{
+							"id": "new",
+							"hash": "151bfd806b38ab",
+							"content": "13df1781f58bd9",
+							"status": "unreviewed"
+						},
+						{
+							"id": "b",
+							"hash": "09c08957e7e6e3",
+							"content": "0669bdad477d0c",
+							"status": "unreviewed"
+						}
+					]
+				},
+				{
+					"key": "b.cards.json",
+					"cards": [
+						{
+							"id": "moved",
+							"hash": "1ed451b41061bf",
+							"content": "1ed451b41061bf",
+							"status": "unreviewed"
+						},
+						{
+							"id": "2",
+							"hash": "124da1651a9b5f",
+							"content": "124da1651a9b5f",
+							"status": "unreviewed"
+						},
+						{
+							"id": "x",
+							"hash": "124da1651a9b5f",
+							"content": "124da1651a9b5f",
+							"status": "unreviewed"
+						},
+						{
+							"id": "y",
+							"hash": "124da1651a9b5f",
+							"content": "124da1651a9b5f",
+							"status": "unreviewed"
+						}
+					]
+				}
+			]
+		}
+	]
+}

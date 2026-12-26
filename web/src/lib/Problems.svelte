@@ -97,9 +97,9 @@ const short = (f: string) => f.split("/").pop() ?? f;
 /** Messages start with "layer 'x': "; the location already says that. */
 const body = (m: string) => m.replace(/^layer '[^']*': /, "");
 const icon: Record<Severity, IconName> = {
-  error: "close",
-  warning: "alert",
-  hint: "info",
+	error: "close",
+	warning: "alert",
+	hint: "info",
 };
 </script>
 
@@ -218,7 +218,7 @@ const icon: Record<Severity, IconName> = {
   .warning .dot,
   .warning .badge {
     background: var(--warn);
-    color: #000;
+    color: var(--on-warn);
   }
   .hint .dot,
   .hint .badge {
@@ -249,7 +249,7 @@ const icon: Record<Severity, IconName> = {
     margin: 0;
   }
   .ok {
-    color: #2e9e5b;
+    color: var(--ok);
   }
   .ok :global(svg) {
     margin: 0;

@@ -7,7 +7,7 @@ The **Layers** tab lists the design's layers **topmost first**, as a tree.
 
 ## The tree
 
-- **Groups** fold open and closed (▸ / ▾) and show how many layers they hold.
+- **Groups** fold open and closed (▸ / ▾) and show how many layers they hold; the buttons above the tree fold or unfold all of them.
 - **Dividers** (`"type": "divider"`) show as titled lines that organise the list and are never drawn. See [Layer: divider](@/docs/layer-divider.md).
 - **Components** are groups whose layers come from a shared component file. They have their own icon and colour (groups are blue), show the component's name, and fold like groups. The layers inside have a coloured rail: they are shared with every design that includes the component. See [Components](#components).
 - The **eye** sets `visible`. The **lock** stops canvas clicks (editor only).
@@ -21,7 +21,7 @@ The **Layers** tab lists the design's layers **topmost first**, as a tree.
 
 ## Adding
 
-- The toolbar adds a rect, ellipse, text, image, polygon or path (a heart in a box, to replace with your own path data), centred and above the selected layer.
+- The toolbar adds a rect, ellipse, text, image, barcode, polygon or path (a heart in a box, to replace with your own path data), centred and above the selected layer.
 - **Right-click on empty space** (in the list or on the canvas) to add a layer, an empty group, a divider or a component.
 - The **Component** button at the end of the Add bar lists the project's components and includes the one you pick.
 
@@ -66,7 +66,7 @@ Fields of layers inside a component show their live values and their errors, as 
 
 ## Colour tags
 
-The layer menu (right-click a layer) starts with a row of colour dots: one click gives the selected layers one of nine colours, and the empty dot with a stroke removes it. The dot of the current colour has a ring. The colour tints the row's background faintly and adds a stripe on its left edge, so it does not compete with the icon colours. It is saved in the design as the layer's `tag` (for example `"tag": "green"`), travels with the project, and is never drawn on the card.
+The layer menu (right-click a layer) starts with a row of colour dots: one click gives the selected layers one of nine colours, and the empty dot with a stroke removes it. The dot of the current colour has a ring. The colour tints the row's background faintly and adds a stripe on its left edge, so it does not compete with the icon colours. It is saved in the design as the layer's `tag` (for example `"tag": "green"`), travels with the project, and is never drawn on the card. What a colour looks like follows the **Colours** [setting](@/docs/builder-project.md#settings) of whoever looks at it.
 
 ## Copy, cut and paste
 

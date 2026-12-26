@@ -377,7 +377,7 @@ export type ComponentInfo = {
 	fonts: string[];
 };
 
-/** A row of the Components window and the design picker. */
+/** A row of the Components window and the set picker. */
 export type ComponentRow = {
 	path: string;
 	name: string;

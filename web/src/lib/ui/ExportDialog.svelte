@@ -4,58 +4,68 @@
 // that ends in one action, and the export's progress window follows it.
 // A format's settings show only while the format is chosen, so the dialog
 // stays short.
-import ColorPicker from "./ColorPicker.svelte";
+
 import { hostWord, isDesktop } from "../desktop.ts";
-import Icon from "./Icon.svelte";
-import Select from "./Select.svelte";
+import type { NamedFile, NamesResult } from "../engine";
 import {
+	ALL_LANGS,
+	clampScale,
+	cleanGrid,
+	cleanLast,
+	cleanMm,
+	cleanQuality,
 	type DesignOutput,
+	defaultExportSettings,
+	designOutputs,
+	dpiRange,
 	type ExportFormat,
 	type ExportSettings,
-	type SheetFormat,
-	WEBP_MAX_SIDE,
-	sheetFormatLabels,
+	estimateSizes,
+	exportFiles,
+	exportLangs,
+	type FormatSample,
+	fallbackSample,
+	fitScale,
+	followsDpi,
+	formatDpi,
+	formatEstimate,
+	formatLabels,
+	formatMm,
+	formatScale,
+	formatSize,
 	MAX_GAP,
 	MAX_MARGIN,
 	MAX_PAPER,
 	MAX_SCALE,
 	MAX_SHEET_GRID,
-	MIN_PAPER,
-	cleanMm,
-	PAPER_OPTIONS,
-	printSummary,
 	MAX_SIDE,
-	cleanGrid,
-	cleanLast,
-	parseBack,
-	sheetProblem,
+	MIN_PAPER,
 	MIN_SCALE,
+	PAPER_OPTIONS,
+	type PlanLanguages,
 	type PlanSet,
-	type FormatSample,
+	parseBack,
+	planExport,
+	planSummary,
+	printSummary,
 	type SampleRequest,
 	type SampleSet,
 	SCALE_STEP,
-	estimateSizes,
-	fallbackSample,
-	formatEstimate,
-	formatSize,
+	type SheetFormat,
 	sampleScale,
+	sheetFormatLabels,
+	sheetProblem,
 	sizeBreakdown,
+	soleFile,
 	spreadCards,
-	clampScale,
-	cleanQuality,
-	defaultExportSettings,
-	designOutputs,
-	dpiRange,
-	fitScale,
-	followsDpi,
-	formatDpi,
-	formatLabels,
-	formatMm,
-	formatScale,
-	planExport,
-	planSummary,
+	WEBP_MAX_SIDE,
 } from "../exportPlan";
+import { saver } from "../saveto/saver.svelte";
+import { Panel, winH, winW } from "../state/layout.svelte";
+import ColorPicker from "./ColorPicker.svelte";
+import Grip from "./Grip.svelte";
+import Icon from "./Icon.svelte";
+import Select from "./Select.svelte";
 
 let {
 	initial,
@@ -63,12 +73,16 @@ let {
 	sets,
 	current,
 	card,
+	languages,
 	webp,
 	webpLossless,
 	canServer,
 	measuring,
 	sample,
 	useServer = $bindable(false),
+	template,
+	ownNames,
+	names,
 	onexport,
 	onclose,
 }: {
@@ -79,6 +93,8 @@ let {
 	/** The set shown, and the index of the card shown. */
 	current: string;
 	card: number;
+	/** The project's languages; null in a project without. */
+	languages: PlanLanguages;
 	/** Whether this browser can encode WebP; null while checking. */
 	webp: boolean | null;
 	/** Whether this browser writes lossless WebP at quality 100; null while checking. */
@@ -91,7 +107,13 @@ let {
 	sample?: (r: SampleRequest) => Promise<SampleSet>;
 	/** Render on server (whole designs in every format), the same setting as the toolbar switch. */
 	useServer?: boolean;
-	onexport: (s: ExportSettings) => void;
+	/** The project's file name template (`output_name`), "" for the default names. */
+	template: string;
+	/** Sets with a template of their own: the field does not name their files. */
+	ownNames: ReadonlySet<string>;
+	/** The names the core gives the files with a template. */
+	names: (files: NamedFile[], template: string) => Promise<NamesResult>;
+	onexport: (s: ExportSettings, template: string) => void;
 	onclose: () => void;
 } = $props();
 
@@ -112,7 +134,33 @@ if (s.scope !== "all" && !sets.find((x) => x.name === current)?.ok)
 	}
 	if (own?.back) s.sheetBack = own.back;
 }
+/** The chosen languages: codes, or ALL_LANGS. Starts with the source where none is remembered. */
+// svelte-ignore state_referenced_locally
+let langs = $state<string[]>(
+	languages && !exportLangs(initial.langs, languages).length
+		? [languages.source]
+		: [...initial.langs],
+);
+const allLangs = $derived(
+	languages ? [languages.source, ...languages.targets] : [],
+);
+const langOn = (l: string) => langs.includes(ALL_LANGS) || langs.includes(l);
+const langsOn = $derived(allLangs.filter(langOn));
+function toggleLang(l: string, on: boolean) {
+	langs = allLangs.filter((x) => (x === l ? on : langOn(x)));
+}
 let box: HTMLDivElement | undefined = $state();
+// As wide as it was dragged, and as high as its form until dragged.
+const sizeW = new Panel("export.width", {
+	size: null,
+	min: 420,
+	room: () => winW() - 32,
+});
+const sizeH = new Panel("export.height", {
+	size: null,
+	min: 280,
+	room: () => winH() - Math.min(winH() * 0.1, 80) - 16,
+});
 /** The dpi field's text while it is typed in; otherwise it shows the dpi the resolution gives. */
 let dpiText = $state<string | null>(null);
 /** With only vector formats the resolution is one line until it is opened. */
@@ -161,7 +209,9 @@ const unavailable = $derived<Partial<Record<ExportFormat, string>>>(
 const formats = $derived(s.formats.filter((f) => !unavailable[f]));
 const chosen = (f: ExportFormat) => formats.includes(f);
 /** The print layout's back: a set without errors, else none. */
-const backName = $derived(okSets.some((x) => x.name === s.printBack) ? s.printBack : "");
+const backName = $derived(
+	okSets.some((x) => x.name === s.printBack) ? s.printBack : "",
+);
 const backOptions = $derived([
 	{ value: "", label: "None" },
 	...okSets.map((x) => ({ value: x.name, label: x.label })),
@@ -191,7 +241,9 @@ function setLastKind(v: string) {
 /** The back of a "back" last cell: its design and card ("" for its first). */
 const sheetBack = $derived(parseBack(s.sheetBack));
 const backSetOptions = $derived(
-	okSets.filter((x) => x.cards.length).map((x) => ({ value: x.name, label: x.label })),
+	okSets
+		.filter((x) => x.cards.length)
+		.map((x) => ({ value: x.name, label: x.label })),
 );
 const backCardOptions = $derived([
 	{ value: "", label: "First card" },
@@ -211,7 +263,7 @@ const sheetFormatOptions = $derived(
 				: f === "jpeg"
 					? "small, no transparency"
 					: noWebp && webp === false
-						? "not in this browser"
+						? `not in ${hostWord()}`
 						: "small, with transparency",
 	})),
 );
@@ -241,11 +293,13 @@ const plan = $derived(
 			sheetBack: s.sheetBack,
 			pdfLayout: s.pdfLayout,
 			printBack: backName,
+			langs,
 		},
 		project,
 		sets,
 		current,
 		card,
+		languages,
 	),
 );
 /** Vector formats use the resolution only for the parts that stay pixels. */
@@ -278,8 +332,9 @@ const webpTop = $derived(
 
 /** The designs the export writes, and their canvases as far as they are known. */
 const targets = $derived(
-	plan.targets
-		.map((t) => sets.find((x) => x.name === t.set))
+	// A set comes once per language.
+	[...new Set(plan.targets.map((t) => t.set))]
+		.map((name) => sets.find((x) => x.name === name))
 		.filter((x): x is PlanSet => !!x),
 );
 const canvases = $derived(targets.flatMap((x) => (x.canvas ? [x.canvas] : [])));
@@ -486,13 +541,76 @@ const sheetWebpOff = $derived(
 );
 
 /** Why Export is off, said in place of the summary; empty when it is on. */
+// --------------------------------------------------------------- file names
+
+// svelte-ignore state_referenced_locally
+let nameText = $state(template);
+const files = $derived(
+	exportFiles(
+		plan,
+		{
+			sheetCols: cleanGrid(s.sheetCols, defaultExportSettings.sheetCols),
+			sheetRows: cleanGrid(s.sheetRows, defaultExportSettings.sheetRows),
+			sheetFormat: s.sheetFormat,
+			sheetLast: cleanLast(s.sheetLast, "none"),
+		},
+		sets,
+	),
+);
+let named = $state.raw<NamesResult | null>(null);
+$effect(() => {
+	const list = files;
+	const text = nameText.trim();
+	let off = false;
+	const timer = setTimeout(async () => {
+		try {
+			const r = await names(list, text);
+			if (!off) named = r;
+		} catch {
+			// The project does not load: the summary says why.
+			if (!off) named = null;
+		}
+	}, 120);
+	return () => {
+		off = true;
+		clearTimeout(timer);
+	};
+});
+const ownNamed = $derived(
+	sets
+		.filter(
+			(x) => ownNames.has(x.name) && plan.targets.some((t) => t.set === x.name),
+		)
+		.map((x) => x.label),
+);
+const nameProblem = $derived(
+	plan.files && named?.problem
+		? `${named.problem.message}${named.problem.hint ? ` (${named.problem.hint})` : ""}`
+		: "",
+);
+/** The first names the files get. */
+const nameExample = $derived.by(() => {
+	const all = named?.names ?? [];
+	if (!all.length) return "";
+	// A file on its own has no folder around it, and a default name keeps its card's id.
+	if (!plan.zip) return soleName;
+	return `${all.slice(0, 2).join(", ")}${all.length > 2 ? ", …" : ""}`;
+});
+/** The name of the one file, or of the ZIP. */
+const soleName = $derived(
+	!plan.zip && named?.custom[0] && !named.problem
+		? soleFile(named.names[0], plan.langs[0])
+		: plan.fileName,
+);
+
 const blocked = $derived.by(() => {
 	if (!formats.length)
 		return !s.formats.length
 			? "Choose at least one format."
 			: webp === null
 				? `Checking whether ${hostWord()} can write WebP…`
-				: "This browser cannot write WebP: choose another format.";
+				: `${isDesktop() ? "This app" : "This browser"} cannot write WebP: choose another format.`;
+	if (languages && !langsOn.length) return "Choose at least one language.";
 	if (!plan.targets.length)
 		return plan.skipped.length
 			? `Nothing to export: ${listOf(plan.skipped)} ${plan.skipped.length > 1 ? "have" : "has"} errors.`
@@ -509,7 +627,7 @@ const blocked = $derived.by(() => {
 	if (printFit.problem) return `Print layout: ${printFit.problem}.`;
 	return "";
 });
-const canExport = $derived(!blocked && plan.files > 0);
+const canExport = $derived(!blocked && !nameProblem && plan.files > 0);
 
 // ------------------------------------------------------------ size estimate
 // A few cards of the design in view are rendered in each chosen format (half
@@ -566,7 +684,15 @@ const sampleKeys = $derived.by(() => {
 $effect(() => {
 	void version;
 	const out = sampleOut;
-	if (!sample || !out?.size || !refSet || !sampleCards.length || !formats.length || inflight) return;
+	if (
+		!sample ||
+		!out?.size ||
+		!refSet ||
+		!sampleCards.length ||
+		!formats.length ||
+		inflight
+	)
+		return;
 	const keys = sampleKeys;
 	const todo = formats.filter((f) => !samples.has(keys[f]));
 	if (!todo.length) return;
@@ -750,18 +876,23 @@ function submit() {
 	// A typed value that changes when it is committed is shown first.
 	const changed = commitDpi();
 	if (cleanQualities() || changed || !canExport) return;
-	onexport({
-		...s,
-		formats,
-		sheetCols: cleanGrid(s.sheetCols, defaultExportSettings.sheetCols),
-		sheetRows: cleanGrid(s.sheetRows, defaultExportSettings.sheetRows),
-		sheetLast: cleanLast(s.sheetLast, "none"),
-		sheetBack: s.sheetLast === "back" ? s.sheetBack : "",
-		printBack: backName,
-		...cleanPrint(),
-		scale: sliderScale,
-		dpi: byDpi ? clampDpi(s.dpi) : s.dpi,
-	});
+	onexport(
+		{
+			...s,
+			formats,
+			// A project without languages leaves the last choice as it was.
+			langs: languages ? $state.snapshot(langs) : s.langs,
+			sheetCols: cleanGrid(s.sheetCols, defaultExportSettings.sheetCols),
+			sheetRows: cleanGrid(s.sheetRows, defaultExportSettings.sheetRows),
+			sheetLast: cleanLast(s.sheetLast, "none"),
+			sheetBack: s.sheetLast === "back" ? s.sheetBack : "",
+			printBack: backName,
+			...cleanPrint(),
+			scale: sliderScale,
+			dpi: byDpi ? clampDpi(s.dpi) : s.dpi,
+		},
+		nameText.trim(),
+	);
 }
 
 /** A dropdown list or color picker is open; it takes Enter and Escape. */
@@ -812,7 +943,8 @@ function onkeydown(e: KeyboardEvent) {
 
 /** Keys while the focus is outside the dialog (a control it was on went away). */
 function onWindowKey(e: KeyboardEvent) {
-	if (!box || box.contains(document.activeElement)) return;
+	// The choice of a folder is open on top.
+	if (!box || saver.chooser || box.contains(document.activeElement)) return;
 	e.stopPropagation();
 	if (e.key === "Escape") {
 		e.preventDefault();
@@ -836,7 +968,7 @@ $effect(() => {
 
 <div class="backdrop" role="presentation" onpointerdown={(e) => e.target === e.currentTarget && onclose()}>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div bind:this={box} class="dialog" role="dialog" aria-modal="true" aria-labelledby="export-title" tabindex="-1" {onkeydown}>
+  <div bind:this={box} class="dialog" role="dialog" aria-modal="true" aria-labelledby="export-title" tabindex="-1" style:width={sizeW.px === null ? undefined : `${sizeW.px}px`} style:height={sizeH.css()} {onkeydown}>
     <h2 id="export-title">Export</h2>
 
     <!-- The color under a JPEG or WebP: always one for JPEG (white to start
@@ -877,6 +1009,23 @@ $effect(() => {
           <p class="note warn">Skipped because they have errors: {plan.skipped.join(", ")}.</p>
         {/if}
       </div>
+
+      {#if languages}
+        <span class="label" id="export-langs">Languages</span>
+        <div class="body">
+          <div class="langs" role="group" aria-labelledby="export-langs" data-testid="export-langs">
+            {#each allLangs as l (l)}
+              <label class="lang"><input type="checkbox" value={l} checked={langOn(l)} onchange={(e) => toggleLang(l, e.currentTarget.checked)} /> {l}{l === languages.source ? " (source)" : ""}</label>
+            {/each}
+            {#if allLangs.length > 1}
+              <label class="lang all" title="Every language of the project, also those added later"><input type="checkbox" value={ALL_LANGS} checked={langsOn.length === allLangs.length} onchange={(e) => (langs = e.currentTarget.checked ? [ALL_LANGS] : [languages.source])} /> All</label>
+            {/if}
+          </div>
+          {#if plan.langs.length}
+            <p class="note" data-testid="export-langs-note">Texts without a string are drawn in {languages.source}. {plan.zip ? "Each language has its own folder, unless the file names use {lang}." : ""}</p>
+          {/if}
+        </div>
+      {/if}
 
       <span class="label" id="export-formats">Formats</span>
       <div class="body formats" role="group" aria-labelledby="export-formats">
@@ -1127,6 +1276,19 @@ $effect(() => {
         {/if}
       </div>
 
+      <label class="label" for="export-names">File names</label>
+      <div class="body">
+        <input id="export-names" class="names" class:bad={!!nameProblem} type="text" spellcheck="false" autocomplete="off" bind:value={nameText} placeholder={"{set}/{id}"} aria-invalid={!!nameProblem} aria-describedby="export-names-note" title={"Placeholders: {project} {set} {set_title} {design} {id} {n} {lang}, and any text or number param of the design. / makes folders. Kept in yoshida.json."} data-testid="export-names" />
+        <p class="note" class:warn={!!nameProblem} id="export-names-note" aria-live="polite" data-testid="export-names-note">{nameProblem || nameExample}</p>
+        {#if ownNamed.length}<p class="note" data-testid="export-names-own">{listOf(ownNamed)} {ownNamed.length > 1 ? 'have file names of their own' : 'has file names of its own'} (project settings), used instead.</p>{/if}
+      </div>
+
+      <span class="label">Save to</span>
+      <div class="body saveto">
+        <span data-testid="export-saveto">{saver.next.text}</span>
+        {#if saver.next.change}<button type="button" class="link" onclick={saver.change} data-testid="export-saveto-change">{saver.record.place ? "Change…" : "Choose…"}</button>{/if}
+      </div>
+
       {#if canServer && !isDesktop()}
         <span class="label" id="export-where">Rendering</span>
         <div class="body where">
@@ -1142,12 +1304,13 @@ $effect(() => {
 
     <div class="foot">
       <div class="sum">
-        <p class="summary" class:warn={!!blocked} id="export-summary" aria-live="polite">{blocked || planSummary(plan)}</p>
+        <p class="summary" class:warn={!!blocked} id="export-summary" aria-live="polite">{blocked || planSummary({ ...plan, fileName: soleName })}</p>
         {#if totalText}<p class="total" class:wait={estimate.pending} title={totalTitle}>{totalText}</p>{/if}
       </div>
       <button type="button" class="ghost" onclick={onclose}>Cancel</button>
       <button type="button" class="primary" onclick={submit} aria-disabled={!canExport} aria-describedby="export-summary">Export</button>
     </div>
+    <Grip centred size={() => ({ w: box!.offsetWidth, h: box!.offsetHeight })} onresize={(w, h, high) => { sizeW.set(w); if (high) sizeH.set(h); }} onreset={() => { sizeW.reset(); sizeH.reset(); }} ondone={sizeW.save} />
   </div>
 </div>
 
@@ -1166,6 +1329,7 @@ $effect(() => {
     box-sizing: border-box;
   }
   .dialog {
+    position: relative;
     width: min(660px, calc(100vw - 32px));
     max-height: calc(100vh - min(10vh, 80px) - 16px);
     max-height: calc(100dvh - min(10vh, 80px) - 16px);
@@ -1221,6 +1385,46 @@ $effect(() => {
     align-items: center;
     gap: 6px;
     font-size: 13px;
+  }
+  .names {
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 26px;
+    font-family: var(--mono, monospace);
+    font-size: 12px;
+  }
+  .names.bad {
+    border-color: var(--warn);
+  }
+  #export-names-note {
+    overflow-wrap: anywhere;
+  }
+  .saveto {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 13px;
+    line-height: 26px;
+  }
+  .saveto span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .langs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 16px;
+    /* A project with many languages scrolls here, not the whole form. */
+    max-height: 104px;
+    overflow: auto;
+    padding: 0 3px;
+    margin: 0 -3px;
+  }
+  .lang {
+    min-height: 26px;
+  }
+  .lang.all {
+    color: var(--muted);
   }
   .where .switch {
     align-self: flex-start;

@@ -10,6 +10,8 @@ const limits = @import("limits.zig");
 const value = @import("value.zig");
 const design_mod = @import("design.zig");
 const sheetplan = @import("sheetplan.zig");
+const lang = @import("lang.zig");
+const outname = @import("outname.zig");
 const Allocator = std.mem.Allocator;
 const Value = value.Value;
 const Design = design_mod.Design;
@@ -151,6 +153,9 @@ pub const Set = struct {
     ok: bool = false,
     /// The project's `utc_offset` (hours), for `render.date` and `render.time`.
     utc_offset: f64 = 0,
+    /// The set's `title` in the manifest: a name for people, shown by the
+    /// editor. `name` stays the identifier.
+    title: ?[]const u8 = null,
     /// The set's `group` in the manifest; null means "group by design".
     group: ?[]const u8 = null,
     /// The set's `sheet` in the manifest: the grid of its deck sheets and
@@ -158,6 +163,16 @@ pub const Set = struct {
     sheet: ?sheetplan.Spec = null,
     /// The set's `back` in the manifest: the card behind its cards.
     back: ?Back = null,
+    /// The set's `output_name` in the manifest: the template of its file
+    /// names (`outname.zig`); null uses the project's.
+    output_name: ?[]const u8 = null,
+    /// The language the set is drawn in (`lang` in expressions): the
+    /// project's source language, or the one `lang.apply` gave; "" for a
+    /// project without `languages`.
+    lang: []const u8 = "",
+    /// Per layer of the design: the text that replaces a text layer's
+    /// `text` in this language (`lang.apply`); empty when none does.
+    texts: []const ?design_mod.Tmpl = &.{},
 
     /// The index of the card with this id.
     pub fn cardIndex(s: *const Set, id: []const u8) ?usize {
@@ -192,6 +207,11 @@ pub const Project = struct {
     /// Hours added to the render's UTC instant (`utc_offset`, -14 to 14).
     utc_offset: f64 = 0,
     sets: []const Set = &.{},
+    /// `languages` in the manifest; null when the project is in one language.
+    languages: ?lang.Languages = null,
+    /// `output_name` in the manifest: the template of the written files'
+    /// names (`outname.zig`); null for the default names.
+    output_name: ?[]const u8 = null,
 
     pub fn findSet(p: *const Project, name: []const u8) ?*const Set {
         for (p.sets) |*s| if (std.mem.eql(u8, s.name, name)) return s;
@@ -215,6 +235,7 @@ const SetRef = struct {
     cards: ?[]const u8,
     pos: u32,
     src: ?diag.Source,
+    title: ?[]const u8 = null,
     group: ?[]const u8 = null,
     /// The set's object in the manifest, when it has `canvas` or `params` overrides.
     over: ?*const Node = null,
@@ -227,6 +248,8 @@ const SetRef = struct {
     last_pos: u32 = 0,
     /// The set's `sheet` or `back` is wrong [1101, 1103].
     bad: bool = false,
+    /// The value of the set's `output_name`.
+    name_node: ?*const Node = null,
 };
 
 /// Loads the whole project: manifest, every card file and every design.
@@ -235,13 +258,16 @@ pub fn load(arena: Allocator, vfs: Vfs, diags: *diag.List) Allocator.Error!Proje
     var refs: std.ArrayList(SetRef) = .empty;
     const files = try vfs.list(arena);
     var discover = true;
+    // The project's `output_name`, checked when the designs are loaded.
+    var name_node: ?*const Node = null;
+    var name_ref: SetRef = undefined;
 
     if (vfs.read("yoshida.json")) |text| {
         const src: diag.Source = .{ .file = "yoshida.json", .text = text };
         if (try design_mod.parseJson(arena, diags, src)) |root| {
             _ = try design_mod.checkFormat(&root, diags, src);
             for (root.data.object) |f| {
-                const known = [_][]const u8{ "$schema", "format", "name", "note", "sets", "utc_offset", "discover" };
+                const known = [_][]const u8{ "$schema", "format", "name", "note", "sets", "utc_offset", "discover", "languages", "output_name" };
                 var ok = false;
                 for (known) |k| if (std.mem.eql(u8, k, f.key)) {
                     ok = true;
@@ -255,6 +281,13 @@ pub fn load(arena: Allocator, vfs: Vfs, diags: *diag.List) Allocator.Error!Proje
                 if (o.data == .number and o.data.number >= -14 and o.data.number <= 14) {
                     project.utc_offset = o.data.number;
                 } else try diags.at(.err, 1103, src, o.pos, try pointer(arena, &root, o.pos), "utc_offset must be a number of hours from -14 to 14", "e.g. 2 or -5.5");
+            }
+            if (root.get("languages")) |ln| project.languages = try lang.parseLanguages(arena, diags, src, &root, ln);
+            if (root.get("output_name")) |on| {
+                const kept = try arena.create(Node);
+                kept.* = root;
+                name_node = on;
+                name_ref = .{ .name = "", .design = "", .cards = null, .pos = 0, .src = src, .over_root = kept };
             }
             if (root.get("discover")) |dv| {
                 if (dv.data == .bool) {
@@ -284,6 +317,12 @@ pub fn load(arena: Allocator, vfs: Vfs, diags: *diag.List) Allocator.Error!Proje
                             }
                             cp = (try checkPath(arena, diags, src, &root, c)) orelse continue;
                         }
+                        var title: ?[]const u8 = null;
+                        if (s.get("title")) |t| {
+                            if (t.data == .string) {
+                                title = t.data.string;
+                            } else try diags.at(.err, 1103, src, t.pos, try pointer(arena, &root, t.pos), "\"title\" must be text", null);
+                        }
                         var group: ?[]const u8 = null;
                         if (s.get("group")) |g| {
                             if (g.data == .string) {
@@ -301,8 +340,10 @@ pub fn load(arena: Allocator, vfs: Vfs, diags: *diag.List) Allocator.Error!Proje
                             .back_pos = out.back_pos,
                             .last_pos = out.last_pos,
                             .bad = out.bad,
+                            .name_node = s.get("output_name"),
                             .over_root = root_copy,
                             .over = if (has_over) s else null,
+                            .title = title,
                             .group = group,
                             .name = nm orelse try std.fmt.allocPrint(arena, "set{d}", .{i + 1}),
                             .design = dp,
@@ -380,7 +421,7 @@ pub fn load(arena: Allocator, vfs: Vfs, diags: *diag.List) Allocator.Error!Proje
             } else try designs.put(arena, r.design, loaded);
             break :blk loaded;
         };
-        var set: Set = .{ .name = r.name, .design_path = r.design, .cards_path = r.cards, .design = d, .utc_offset = project.utc_offset, .group = r.group, .sheet = r.sheet, .back = r.back };
+        var set: Set = .{ .name = r.name, .design_path = r.design, .cards_path = r.cards, .design = d, .utc_offset = project.utc_offset, .title = r.title, .group = r.group, .sheet = r.sheet, .back = r.back, .lang = if (project.languages) |l| l.source else "" };
         const before = diags.errorCount();
         if (r.cards) |cp| {
             if (vfs.read(cp)) |text| {
@@ -405,8 +446,22 @@ pub fn load(arena: Allocator, vfs: Vfs, diags: *diag.List) Allocator.Error!Proje
         try set_refs.append(arena, r);
     }
     project.sets = sets.items;
-    for (sets.items, set_refs.items) |*set, r| try checkSheetBack(arena, diags, &project, refs.items, set, r);
+    for (sets.items, set_refs.items) |*set, r| {
+        try checkSheetBack(arena, diags, &project, refs.items, set, r);
+        if (r.name_node) |n| set.output_name = try checkName(arena, diags, r, n, set[0..1]);
+    }
+    if (name_node) |n| project.output_name = try checkName(arena, diags, name_ref, n, sets.items);
     return project;
+}
+
+/// An `output_name` of the manifest, null when it is wrong [1103].
+fn checkName(arena: Allocator, diags: *diag.List, r: SetRef, n: *const Node, sets: []const Set) Allocator.Error!?[]const u8 {
+    const p: outname.Problem = if (n.data != .string)
+        .{ .message = "\"output_name\" must be text", .hint = "e.g. \"{set}_{id}\"" }
+    else
+        (try outname.problem(arena, n.data.string, sets)) orelse return n.data.string;
+    try diags.at(.err, 1103, r.src.?, n.pos, try pointer(arena, r.over_root.?, n.pos), p.message, p.hint);
+    return null;
 }
 
 /// A set's `sheet` and `back` as read from the manifest.
@@ -1038,6 +1093,25 @@ test "sets are discovered unless the manifest turns it off" {
         _ = try testProject(a, &mem, &diags);
         try std.testing.expect(diags.errorCount() > 0);
     }
+}
+
+test "a set's title is its manifest title or null, and must be text" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var mem = MemFs.init(std.testing.allocator);
+    defer mem.deinit();
+    try mem.put("designs/a.design.json", test_design);
+    try mem.put("yoshida.json", "{\"format\":1,\"sets\":[{\"name\":\"x\",\"design\":\"designs/a.design.json\",\"title\":\"Red monsters\"},{\"name\":\"y\",\"design\":\"designs/a.design.json\"}]}");
+    var diags = diag.List.init(a);
+    const p = try testProject(a, &mem, &diags);
+    try std.testing.expectEqualStrings("Red monsters", p.sets[0].title.?);
+    try std.testing.expectEqualStrings("x", p.sets[0].name);
+    try std.testing.expect(p.sets[1].title == null);
+    try mem.put("yoshida.json", "{\"format\":1,\"sets\":[{\"design\":\"designs/a.design.json\",\"title\":3}]}");
+    var d2 = diag.List.init(a);
+    _ = try testProject(a, &mem, &d2);
+    try std.testing.expect(d2.errorCount() > 0);
 }
 
 test "a set's group is its manifest group or null" {

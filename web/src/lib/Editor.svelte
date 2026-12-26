@@ -25,7 +25,7 @@ import {
 	setDiagnostics,
 } from "@codemirror/lint";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
-import { EditorState, type Extension } from "@codemirror/state";
+import { EditorState, type Extension, Transaction } from "@codemirror/state";
 import {
 	drawSelection,
 	EditorView,
@@ -42,6 +42,7 @@ import { searchPanel } from "./searchPanel";
 let {
 	text,
 	path,
+	session = 0,
 	diagnostics = [],
 	jump = null,
 	readonly = false,
@@ -49,6 +50,8 @@ let {
 }: {
 	text: string;
 	path: string;
+	/** Changes when another project is shown: its files get a fresh editor. */
+	session?: number | string;
 	diagnostics?: Diagnostic[];
 	jump?: { line: number; col: number; nonce: number } | null;
 	readonly?: boolean;
@@ -83,10 +86,13 @@ const theme = EditorView.theme({
 		borderRight: "1px solid var(--line)",
 	},
 	// Translucent so the selection layer, drawn beneath the text, shows through.
-	".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--hover) 55%, transparent)" },
+	".cm-activeLine": {
+		backgroundColor: "color-mix(in srgb, var(--hover) 55%, transparent)",
+	},
 	".cm-activeLineGutter": { backgroundColor: "var(--hover)" },
 	"&.cm-focused .cm-selectionBackground, .cm-selectionBackground": {
-		backgroundColor: "color-mix(in srgb, var(--accent) 30%, var(--bg-code)) !important",
+		backgroundColor:
+			"color-mix(in srgb, var(--accent) 30%, var(--bg-code)) !important",
 	},
 	".cm-cursor": { borderLeftColor: "var(--fg)" },
 	".cm-tooltip": {
@@ -94,6 +100,28 @@ const theme = EditorView.theme({
 		color: "var(--fg)",
 		border: "1px solid var(--line)",
 	},
+	// Problems: the lint package's own colours are fixed ones.
+	".cm-lintRange-error": {
+		backgroundImage: "none",
+		textDecoration: "underline wavy var(--err)",
+	},
+	".cm-lintRange-warning": {
+		backgroundImage: "none",
+		textDecoration: "underline dashed var(--warn-text)",
+	},
+	".cm-diagnostic-error": { borderLeftColor: "var(--err)" },
+	".cm-diagnostic-warning": { borderLeftColor: "var(--warn)" },
+	".cm-lintPoint-error:after": { borderBottomColor: "var(--err)" },
+	".cm-lintPoint-warning:after": { borderBottomColor: "var(--warn)" },
+	".cm-lint-marker-error, .cm-lint-marker-warning": {
+		content: "normal",
+		textAlign: "center",
+		lineHeight: "1",
+	},
+	".cm-lint-marker-error": { color: "var(--err)" },
+	".cm-lint-marker-warning": { color: "var(--warn-text)" },
+	".cm-lint-marker-error:before": { content: "'●'" },
+	".cm-lint-marker-warning:before": { content: "'▲'" },
 	".cm-panels": { backgroundColor: "var(--bg-bar)", color: "var(--fg)" },
 	// The search panel (Ctrl+F), built in searchPanel.ts.
 	[searchRoot]: {
@@ -105,7 +133,11 @@ const theme = EditorView.theme({
 		backgroundColor: "var(--bg-bar)",
 		color: "var(--fg)",
 	},
-	[`${searchRoot} .ys-row`]: { display: "flex", alignItems: "center", gap: "6px" },
+	[`${searchRoot} .ys-row`]: {
+		display: "flex",
+		alignItems: "center",
+		gap: "6px",
+	},
 	[`${searchRoot} .ys-field`]: {
 		flex: "1",
 		minWidth: "0",
@@ -155,8 +187,14 @@ const theme = EditorView.theme({
 		fontWeight: "600",
 		lineHeight: "1",
 	},
-	[`${searchRoot} .ys-toggle-word`]: { textDecoration: "underline", textUnderlineOffset: "2px" },
-	[`${searchRoot} .ys-toggle:hover`]: { background: "var(--hover)", color: "var(--fg)" },
+	[`${searchRoot} .ys-toggle-word`]: {
+		textDecoration: "underline",
+		textUnderlineOffset: "2px",
+	},
+	[`${searchRoot} .ys-toggle:hover`]: {
+		background: "var(--hover)",
+		color: "var(--fg)",
+	},
 	[`${searchRoot} .ys-toggle[aria-pressed="true"]`]: {
 		background: "color-mix(in srgb, var(--accent) 16%, transparent)",
 		color: "var(--accent)",
@@ -176,7 +214,10 @@ const theme = EditorView.theme({
 		color: "var(--muted)",
 		cursor: "pointer",
 	},
-	[`${searchRoot} .ys-btn:hover`]: { background: "var(--hover)", color: "var(--fg)" },
+	[`${searchRoot} .ys-btn:hover`]: {
+		background: "var(--hover)",
+		color: "var(--fg)",
+	},
 	[`${searchRoot} .ys-count`]: {
 		flex: "none",
 		minWidth: "3.5em",
@@ -222,7 +263,7 @@ function makeState(doc: string) {
 			searchPanel(),
 			language(path),
 			EditorView.updateListener.of((u) => {
-				if (!u.docChanged) return;
+				if (!u.docChanged || outside) return;
 				known = u.state.doc.toString();
 				onchange(known);
 			}),
@@ -236,26 +277,56 @@ onMount(() => {
 	return () => view?.destroy();
 });
 
-// A different file: fresh state (own undo history and language).
-let shownPath = "";
+/** A change from outside is being shown (not typed). */
+let outside = false;
+
+// A different file, or the same path in another project: fresh state (own
+// undo history and language), so Ctrl+Z never brings back another file's text.
+let shown = "";
 $effect(() => {
-	const p = path;
-	if (!view || p === shownPath) return;
-	if (shownPath) {
+	const key = `${session}\u0000${path}`;
+	if (!view || key === shown) return;
+	if (shown) {
 		known = text;
 		view.setState(makeState(text));
 	}
-	shownPath = p;
+	shown = key;
 });
 
 // The same file changed from outside (builder, card form, undo): replace
-// the text but keep the editor.
+// the text but keep the editor. Only the part that differs is replaced, and
+// not as a step of the editor's own undo history: that is the app's (Ctrl+Z
+// outside the editor), and undoing it here would write it back as an edit.
 $effect(() => {
 	const t = text;
 	if (!view || t === known) return;
 	known = t;
-	view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: t } });
+	// Not an edit: writing it back would put the text of another project's
+	// file (or nothing, for a file that is gone) into this one.
+	outside = true;
+	try {
+		view.dispatch({
+			changes: difference(view.state.doc.toString(), t),
+			annotations: Transaction.addToHistory.of(false),
+		});
+	} finally {
+		outside = false;
+	}
 });
+
+/** The one change that turns `a` into `b`: what lies between their common start and end. */
+function difference(a: string, b: string) {
+	let from = 0;
+	const short = Math.min(a.length, b.length);
+	while (from < short && a.charCodeAt(from) === b.charCodeAt(from)) from++;
+	let end = 0;
+	while (
+		end < short - from &&
+		a.charCodeAt(a.length - 1 - end) === b.charCodeAt(b.length - 1 - end)
+	)
+		end++;
+	return { from, to: a.length - end, insert: b.slice(from, b.length - end) };
+}
 
 function offset(line: number, col: number) {
 	const doc = view!.state.doc;

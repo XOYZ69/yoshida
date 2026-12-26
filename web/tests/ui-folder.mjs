@@ -105,12 +105,12 @@ ok("linking writes the project's files", "yoshida.json" in first && Object.keys(
 ok("the chip names the folder", /linked-test/.test(await chip()));
 
 // A change in the editor is written without pressing save.
-await p.click('.left .tabs button:has-text("Files")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Files")');
 const png = await readFile(
 	path.join(import.meta.dirname, "fixtures/editor-test/assets/images/cards/spell.png"),
 ).catch(() => Buffer.from("not really a png"));
 const chooser = p.waitForEvent("filechooser");
-await p.click('.left .bar button[aria-label="Upload files"]');
+await p.click('[data-testid=nav-panel] .bar button[aria-label="Upload files"]');
 await (await chooser).setFiles([{ name: "auto-written.png", mimeType: "image/png", buffer: png }]);
 await waitDisk((d) => "auto-written.png" in d);
 ok("an upload is written to the folder by itself", true);
@@ -145,6 +145,48 @@ await p.waitForSelector('[data-testid="folder-notice"]', { timeout: 10000 });
 await p.click('[data-testid="folder-notice"] button:has-text("Keep project version")');
 await waitDisk((d) => !d["yoshida.json"].includes("Second outside edit"));
 ok("keeping the project version overwrites the outside change", true);
+
+// A reload when no snapshot can be kept asks first; No leaves the project as it is.
+await p.waitForTimeout(800);
+await putOnDisk("yoshida.json", `${JSON.stringify({ ...manifest, name: "Third outside edit" }, null, 2)}\n`);
+await p.evaluate(() => window.dispatchEvent(new Event("focus")));
+await p.waitForSelector('[data-testid="folder-notice"]', { timeout: 10000 });
+await p.evaluate(() => {
+	const real = IDBDatabase.prototype.transaction;
+	IDBDatabase.prototype.transaction = function (stores, ...rest) {
+		if (window.__noSnapshots && [].concat(stores).includes("snapshots") && rest[0] === "readwrite")
+			throw new DOMException("storage is full", "QuotaExceededError");
+		return real.call(this, stores, ...rest);
+	};
+	window.__noSnapshots = true;
+});
+await p.click('[data-testid="folder-notice"] button:has-text("Reload from folder")');
+const ask = p.locator('[role=dialog]:has-text("without a snapshot")');
+ok(
+	"a reload without a snapshot asks first",
+	await ask.waitFor({ timeout: 8000 }).then(
+		() => true,
+		() => false,
+	),
+);
+if (await ask.count()) {
+	await ask.locator('button:has-text("Cancel")').click();
+	await p.waitForTimeout(500);
+	ok(
+		"Cancel: not reloaded, the notice stays",
+		(await p.$('[data-testid="folder-notice"]')) !== null &&
+			/Not reloaded/.test(await p.textContent(".status")),
+		await p.textContent(".status"),
+	);
+	await p.click('[data-testid="folder-notice"] button:has-text("Reload from folder")');
+	await ask.waitFor({ timeout: 8000 });
+	await ask.locator('button:has-text("Reload anyway")').click();
+	await p.waitForSelector('[data-testid="folder-notice"]', { state: "detached" });
+	ok("Reload anyway reloads", true);
+}
+await p.evaluate(() => {
+	window.__noSnapshots = false;
+});
 
 // The link survives a reload of the page.
 await p.waitForTimeout(800);
@@ -181,11 +223,11 @@ ok("the folder's version can be taken", /Edited while closed/.test((await disk()
 await menu("Unlink from");
 await p.waitForFunction(() => !document.querySelector('[data-testid="folder-chip"]'));
 const before = Object.keys(await disk()).length;
-await p.click('.left .tabs button:has-text("Files")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Files")');
 const chooser2 = p.waitForEvent("filechooser");
-await p.click('.left .bar button[aria-label="Upload files"]');
+await p.click('[data-testid=nav-panel] .bar button[aria-label="Upload files"]');
 await (await chooser2).setFiles([{ name: "after-unlink.png", mimeType: "image/png", buffer: png }]);
-await p.waitForSelector('.left li[data-path$="after-unlink.png"]');
+await p.waitForSelector('[data-testid=nav-panel] li[data-path$="after-unlink.png"]');
 await p.waitForTimeout(1500);
 ok("after unlinking nothing is written to the folder", Object.keys(await disk()).length === before);
 

@@ -8,6 +8,11 @@ fn main() {
             "read_file",
             "write_file",
             "remove_file",
+            "pick_export_folder",
+            "pick_export_file",
+            "export_folder_ready",
+            "write_export",
+            "reveal_export",
         ]),
     ))
     .expect("could not build the app manifest");

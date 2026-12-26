@@ -27,6 +27,8 @@ Plus the [fields every layer has](@/docs/layers.md).
 | `smoothing` | enum | `bilinear` | `nearest` or `bilinear` |
 | `tint` | color | none | Recolours the picture, see [Tint and currentColor](#tint-and-currentcolor) |
 | `tint_strength` | number | `1` | 0 to 1: how much of the tint |
+| `source` | `{ x, y, w, h }`, number | whole picture | The part of the picture drawn, see [Part of a picture](#part-of-a-picture-sprite-sheets) |
+| `flip` | enum | `none` | `x` mirrors left to right, `y` top to bottom, `both` does both |
 
 ## Supported formats
 
@@ -65,6 +67,27 @@ Fonts installed on the computer are never used, so a card looks the same everywh
 ```
 
 `"auto"` only applies to image layers.
+
+## Part of a picture (sprite sheets)
+
+`source` draws only a rectangle of the picture, in the picture's own pixels from its top-left corner (for an SVG, in the units of its `width` and `height`). One file can then hold many icons or card faces in a grid:
+
+```json
+{
+  "id": "unit",
+  "type": "image",
+  "src": "assets/units.png",
+  "source": { "x": "(unit % 8) * 64", "y": "floor(unit / 8) * 64", "w": 64, "h": 64 },
+  "box": { "x": 20, "y": 20, "w": 128, "h": "auto" }
+}
+```
+
+- `fit` and `"auto"` sizes use the size of the rectangle, not of the whole picture.
+- The rectangle is cut to the picture and its edges are rounded to whole pixels. Smoothing does not reach past its edges, so neighbouring cells never bleed in.
+- A rectangle with nothing of the picture in it draws nothing and is warning 3216.
+- `flip` mirrors what is drawn (the rectangle, or the whole picture); `radius`, `clip` and `tint` apply afterwards and do not move.
+- In SVG and vector PDF output a part of a picture, or a mirrored one, is embedded as pixels at the `--scale` resolution.
+- In the editor's inspector, **Part of the picture…** adds a `source` that is the whole picture (0, 0 and the picture's own size, 64 by 64 when the picture is not known yet) whose four sides take numbers or expressions; a side left out is filled in again, as all four are needed; **Whole picture** removes it. `flip` is a choice there too.
 
 ## `src` is a template
 

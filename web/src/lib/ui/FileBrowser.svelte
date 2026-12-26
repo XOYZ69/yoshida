@@ -9,6 +9,7 @@ import { type FileType, fileType } from "../filetypes";
 import { buildTree, dirOf, join, nameError, type TreeNode } from "../paths";
 import { type Files, isPicture, pictureUrl } from "../project";
 import { formatSize } from "../store";
+import FoldAll from "./FoldAll.svelte";
 import Icon, { type IconName } from "./Icon.svelte";
 import { askText, type MenuItem, openMenu } from "./overlay.svelte";
 
@@ -101,7 +102,8 @@ const nodeProblems = $derived.by(() => {
 });
 /** Tooltip of the problem icon, e.g. "2 errors, 1 warning in this folder". */
 function problemText(p: Problems, dir: boolean): string {
-	const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+	const plural = (n: number, word: string) =>
+		`${n} ${word}${n === 1 ? "" : "s"}`;
 	const parts: string[] = [];
 	if (p.errors) parts.push(plural(p.errors, "error"));
 	if (p.warnings) parts.push(plural(p.warnings, "warning"));
@@ -339,7 +341,11 @@ function menu(e: MouseEvent, n: TreeNode | null) {
 			});
 	}
 	if (n?.dir)
-		items.push({ label: "Rename folder…", icon: "pencil", action: () => rename(n) });
+		items.push({
+			label: "Rename folder…",
+			icon: "pencil",
+			action: () => rename(n),
+		});
 	if (n) items.push({ separator: true });
 	items.push(
 		{
@@ -408,6 +414,20 @@ function dropOn(e: DragEvent, n: TreeNode | null) {
 	dragPaths = [];
 	dropDir = null;
 }
+
+/** Every folder, folded or not. */
+const folders = $derived.by(() => {
+	const out: string[] = [];
+	const walk = (n: TreeNode) => {
+		for (const c of n.children) {
+			if (!c.dir) continue;
+			out.push(c.path);
+			walk(c);
+		}
+	};
+	walk(tree);
+	return out;
+});
 </script>
 
 <div class="browser">
@@ -428,6 +448,9 @@ function dropOn(e: DragEvent, n: TreeNode | null) {
       <button class="reset" title="Upload to the project root instead" aria-label="Use the project root" onclick={() => (folder = '')}><Icon name="close" /></button>
     {:else}
       <span class="where">Uploads go to the project root</span>
+    {/if}
+    {#if folders.length}
+      <span class="folds"><FoldAll what="folders" total={folders.length} shut={folders.filter((f) => folded.has(f)).length} oncollapse={() => (folded = new Set(folders))} onexpand={() => (folded = new Set())} /></span>
     {/if}
   </div>
   <ul
@@ -531,6 +554,10 @@ function dropOn(e: DragEvent, n: TreeNode | null) {
   .target-icon {
     flex: none;
     color: var(--accent);
+  }
+  .folds {
+    margin-left: auto;
+    display: inline-flex;
   }
   .where {
     min-width: 0;

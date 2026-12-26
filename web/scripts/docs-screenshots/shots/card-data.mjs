@@ -37,11 +37,12 @@ export const shots = [
 		alt: "The card picker",
 		project: "board-game",
 		async run(h) {
-			await h.p.click(`.picker .current`);
+			const picker = h.p.getByRole("group", { name: "Card shown in the preview" });
+			await picker.locator(".current").click();
 			const pop = h.p.locator(".pop").first();
 			await pop.waitFor({ state: "visible" });
 			await pop.locator(".row").first().waitFor({ state: "visible" });
-			const a = await h.p.locator(".picker").first().boundingBox();
+			const a = await picker.boundingBox();
 			const b = await pop.boundingBox();
 			const x = Math.max(0, Math.floor(Math.min(a.x, b.x) - 16));
 			const y = Math.max(0, Math.floor(Math.min(a.y, b.y) - 16));

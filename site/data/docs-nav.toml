@@ -132,6 +132,9 @@ path = "docs/expressions-constants-and-functions.md"
 title = "Card Data"
 path = "docs/card-data.md"
 [[group.item]]
+title = "Translation"
+path = "docs/translation.md"
+[[group.item]]
 title = "Rendering Model"
 path = "docs/rendering-model.md"
 [[group.item]]
@@ -150,6 +153,9 @@ blurb = "The visual editor in your browser, panel by panel."
 [[group.item]]
 title = "Overview"
 path = "docs/builder.md"
+[[group.item]]
+title = "Project stage"
+path = "docs/builder-project.md"
 [[group.item]]
 title = "Canvas"
 path = "docs/builder-canvas.md"
@@ -172,6 +178,9 @@ path = "docs/builder-components.md"
 title = "Card data"
 path = "docs/builder-card-data.md"
 [[group.item]]
+title = "Data stage"
+path = "docs/builder-data.md"
+[[group.item]]
 title = "Files"
 path = "docs/builder-files.md"
 [[group.item]]
@@ -180,6 +189,12 @@ path = "docs/builder-problems.md"
 [[group.item]]
 title = "Expression editor"
 path = "docs/builder-expression-editor.md"
+[[group.item]]
+title = "Card review"
+path = "docs/qa-review.md"
+[[group.item]]
+title = "Search, replace and backups"
+path = "docs/search-and-backup.md"
 [[group.item]]
 title = "Shortcuts"
 path = "docs/builder-shortcuts.md"

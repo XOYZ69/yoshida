@@ -117,6 +117,15 @@ pub const ItemDef = struct {
     /// ...): one field, `value`, and an item read from the list (by
     /// position or key, `last()`, a loop name) is that value, not an item.
     bare: bool = false,
+    /// Per field: false for a text field whose values are not translated
+    /// (`translate: false`); empty when every field is.
+    translate: []const bool = &.{},
+
+    /// True when field `i` holds text that is translated.
+    pub fn translated(self: *const ItemDef, i: usize) bool {
+        if (self.types[i] != .text or self.options.len > i and self.options[i].len > 0) return false;
+        return self.translate.len == 0 or self.translate[i];
+    }
 
     /// The type of an item read from the list.
     pub fn itemType(self: *const ItemDef) Type {

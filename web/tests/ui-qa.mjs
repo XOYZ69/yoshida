@@ -18,7 +18,7 @@ const ok = (n, c, x = "") => {
 const rendered = () => p.waitForFunction(() => /rendered in/.test(document.querySelector(".status")?.textContent ?? ""), null, { timeout: 30000 });
 await p.goto(base);
 await rendered();
-await p.click('.left .tabs button:has-text("Card data")');
+await p.click('[data-testid=nav-panel] .tabs button:has-text("Card data")');
 const ctl = p.locator('[aria-label="Card review"]');
 ok("review controls are shown", await ctl.isVisible());
 const badge = async () => (await p.locator(".qa-control .qa").first().innerText()) + (await p.locator(".qa-control .open").count() ? " " + (await p.locator(".qa-control .open").innerText()) : "");
@@ -38,7 +38,7 @@ await ctl.getByRole("button", { name: "Needs changes", exact: true }).click();
 await p.waitForTimeout(300);
 ok("needs changes is recorded", /needs changes/i.test(await badge()), await badge());
 const filter = p.locator("label", { hasText: "Needs review" }).locator("input");
-if (!(await filter.count())) await p.locator(".left button:has-text(\"renamed-card\"), .picker button").first().click().catch(() => {});
+if (!(await filter.count())) await p.locator("[data-testid=nav-panel] button:has-text(\"renamed-card\"), .picker button").first().click().catch(() => {});
 if (await filter.count()) {
 	await filter.first().check();
 	ok("needs-changes cards are listed by the filter", await p.locator("text=renamed-card").count() > 0);

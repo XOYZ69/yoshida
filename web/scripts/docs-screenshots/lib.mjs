@@ -1,6 +1,8 @@
 // Helpers shared by the screenshot shots: a fresh browser context per shot
 // (so no saved state leaks in), the theme, the example project, and a few
 // common editor actions.
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
 export const VIEWPORT = { width: 1500, height: 950 };
@@ -13,6 +15,17 @@ const FREEZE = `*, *::before, *::after {
 	scroll-behavior: auto !important;
 }`;
 
+/** The examples of the repository: a local, untracked one stays out of the pictures. */
+const EXAMPLES = new Set(
+	execFileSync("git", ["ls-files"], {
+		cwd: fileURLToPath(new URL("../../../examples", import.meta.url)),
+		encoding: "utf8",
+	})
+		.split("\n")
+		.filter((f) => f.includes("/"))
+		.map((f) => f.split("/")[0]),
+);
+
 export async function launch() {
 	return chromium.launch();
 }
@@ -24,6 +37,15 @@ export async function launch() {
  */
 export async function open(browser, { base, theme, project = "poker", viewport = VIEWPORT }) {
 	const ctx = await browser.newContext({ viewport, deviceScaleFactor: 1, colorScheme: theme });
+	// As the hosted editor: no yoshida server behind it, so there is no
+	// "Render on server" switch and nothing is sent anywhere, even when the
+	// preview server proxies /api to a server running on this machine.
+	await ctx.route("**/api/**", (r) => r.fulfill({ status: 404 }));
+	await ctx.route("**/examples/index.json", async (r) => {
+		const res = await r.fetch();
+		const index = (await res.json()).filter((e) => EXAMPLES.has(e.name));
+		await r.fulfill({ response: res, json: index });
+	});
 	await ctx.addInitScript((t) => localStorage.setItem("yoshida.theme", t), theme);
 	const p = await ctx.newPage();
 	const logs = [];
@@ -75,6 +97,18 @@ function helpers(p, logs, ctx) {
 		async settle(ms = 250) {
 			await p.mouse.move(2, 2);
 			await p.evaluate(() => document.fonts.ready);
+			// The watch strip draws its cards one by one while the editor is idle.
+			// Behind an open window it may not, so this gives up quietly.
+			await p
+				.waitForFunction(
+					() =>
+						[...document.querySelectorAll("[data-testid=watch-strip] .thumb")].every(
+							(t) => !t.offsetParent || (!t.classList.contains("old") && t.querySelector("canvas, .fail")),
+						),
+					null,
+					{ timeout: 12000 },
+				)
+				.catch(() => {});
 			await p.waitForTimeout(ms);
 		},
 		/** Saves a screenshot. `clip` is {x, y, width, height} in page pixels; without it the whole viewport. */

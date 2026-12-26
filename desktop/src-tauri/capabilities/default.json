@@ -10,6 +10,11 @@
 		"allow-read-folder",
 		"allow-read-file",
 		"allow-write-file",
-		"allow-remove-file"
+		"allow-remove-file",
+		"allow-pick-export-folder",
+		"allow-pick-export-file",
+		"allow-export-folder-ready",
+		"allow-write-export",
+		"allow-reveal-export"
 	]
 }

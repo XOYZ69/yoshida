@@ -42,8 +42,8 @@ const rendered = () =>
 	);
 async function fileText(path) {
 	await p.click('button[role=tab]:has-text("Advanced")');
-	await p.click('aside.files .tabs button:has-text("Files")');
-	await p.click(`aside.files li[data-path="${path}"] .row`);
+	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
+	await p.click(`[data-testid=side-panel] li[data-path="${path}"] .row`);
 	await p.waitForSelector(".cm-content");
 	await p.waitForTimeout(300);
 	const t = await p.evaluate(() => {
@@ -60,14 +60,17 @@ const projectFiles = () =>
 	);
 async function listFiles() {
 	await p.click('button[role=tab]:has-text("Advanced")');
-	await p.click('aside.files .tabs button:has-text("Files")');
+	await p.click('[data-testid=side-panel] .tabs button:has-text("Files")');
 	const out = await projectFiles();
 	await p.click('button[role=tab]:has-text("Builder")');
 	return out;
 }
 async function pickDesign(label) {
-	await p.locator('.pick button[aria-label="Design file"]').click();
-	await p.locator(`[role=option]:has-text("${label}")`).first().click();
+	await p.getByTestId("set-picker").click();
+	await p
+		.locator(`.pop [role=option]:has-text("${label}"), .pop .foot button:has-text("${label}")`)
+		.first()
+		.click();
 	await settle();
 }
 const win = p.locator('.window:has(h2:has-text("Components")), [role=dialog]:has-text("Components")').first();
@@ -81,7 +84,7 @@ await p.locator('.menu [role=menuitem]:has-text("forge")').click();
 await rendered();
 await settle();
 
-// --- A new component from scratch, from the design picker.
+// --- A new component from scratch, from the set picker.
 await pickDesign("New component");
 await p.locator(".dialog input").first().fill("Alpha badge");
 await p.keyboard.press("Enter");

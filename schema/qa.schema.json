@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://yoshida.local/schema/v1/qa.schema.json",
   "title": "yoshida card review (format 1)",
-  "description": "Written by the editor. The command line does not read it. An approval stays valid while the card and the design inputs hash to the same value. Format 1 files (one note per card) are read and rewritten as format 2.",
+  "description": "Written by the editor. yoshida check reports it; yoshida render ignores it. An approval stays valid while the card and the design inputs hash to the same value. Format 1 files (one note per card) are read and rewritten as format 2.",
   "type": "object",
   "required": ["format"],
   "additionalProperties": false,
@@ -14,7 +14,7 @@
     },
     "cards": {
       "type": "object",
-      "description": "Reviews by card file path, then by card id. A card without an entry is unreviewed.",
+      "description": "Reviews by card file path (the set's name for a set without one), then by card id. A target language has its own reviews, comments and pins under the same key followed by # and the language (cards/drinks.cards.json#de); the key without one is the source language. A card without an entry is unreviewed.",
       "additionalProperties": {
         "type": "object",
         "additionalProperties": {
@@ -28,7 +28,11 @@
             },
             "hash": {
               "type": "string",
-              "description": "Hash of the card's values (and its id when the design reads card.id) and the design inputs (the design file and the components it includes) when it was reviewed. A different hash turns an approval into 'changed since review'."
+              "description": "Hash of the card's values (and its id when the design reads card.id) and the design inputs (the design file and the components it includes) when it was reviewed. A different hash turns an approval into 'changed since approval'."
+            },
+            "look": {
+              "type": "string",
+              "description": "Hash of the card's pixels when it was marked (16 hex digits), when the editor had a render. Where the editor knows the current pixels, they decide instead of hash: the same pixels keep the approval, other pixels (a changed image or font too) make it stale."
             },
             "by": { "type": "string", "description": "Who set the mark." },
             "at": { "type": "string", "description": "When the mark was set (UTC, to the minute)." },

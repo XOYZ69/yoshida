@@ -13,29 +13,212 @@ const Allocator = std.mem.Allocator;
 const Writer = pdf.Writer;
 const Out = std.Io.Writer.Allocating;
 
-/// Objects that pages of one file share, by object number.
-pub const Shared = struct {
-    glyphs: std.AutoHashMapUnmanaged(GlyphKey, u32) = .empty,
-    images: std.AutoHashMapUnmanaged(ImageKey, u32) = .empty,
+/// Bytes that prepared pages and caches share, perhaps on several threads.
+const Blob = struct {
+    users: std.atomic.Value(u32) = .init(1),
+    bytes: []u8,
 
-    pub fn deinit(s: *Shared, gpa: Allocator) void {
-        s.glyphs.deinit(gpa);
-        s.images.deinit(gpa);
+    /// Takes over `bytes`.
+    fn create(gpa: Allocator, bytes: []u8) Allocator.Error!*Blob {
+        errdefer gpa.free(bytes);
+        const b = try gpa.create(Blob);
+        b.* = .{ .bytes = bytes };
+        return b;
+    }
+
+    fn keep(b: *Blob) *Blob {
+        _ = b.users.fetchAdd(1, .monotonic);
+        return b;
+    }
+
+    fn release(b: *Blob, gpa: Allocator) void {
+        if (b.users.fetchSub(1, .acq_rel) != 1) return;
+        gpa.free(b.bytes);
+        gpa.destroy(b);
+    }
+};
+
+/// The number of object `object` of the same page goes in at byte `at`.
+const Ref = struct { at: usize, object: u32 };
+
+/// An object without its number (what follows `N 0 obj`), with gaps for the
+/// numbers of others.
+const Object = struct {
+    blob: *Blob,
+    refs: []const Ref = &.{},
+
+    fn deinit(o: *const Object, gpa: Allocator) void {
+        o.blob.release(gpa);
+        gpa.free(o.refs);
+    }
+};
+
+/// A page, or a form for a print layout, made on any thread: every object it
+/// needs, compressed, in the order they are first used. `Writer.addPreparedVector`
+/// gives them their numbers and leaves out those the file has already, so
+/// the file does not depend on who made which page. It points at nothing of
+/// the scene or its assets.
+pub const Prepared = struct {
+    /// Each refers to earlier ones only; the last is the page or the form.
+    objects: std.ArrayList(Object) = .empty,
+    page: bool,
+    /// The form's size and bleed in points (`pdf.Card`).
+    w: f64 = 0,
+    h: f64 = 0,
+    bleed: f64 = 0,
+
+    pub fn deinit(p: *Prepared, gpa: Allocator) void {
+        for (p.objects.items) |*o| o.deinit(gpa);
+        p.objects.deinit(gpa);
+    }
+
+    /// Bytes it holds, with those it shares.
+    pub fn size(p: *const Prepared) usize {
+        var n: usize = 0;
+        for (p.objects.items) |o| n += o.blob.bytes.len;
+        return n;
+    }
+
+    const head_len = 40;
+
+    /// As bytes, for another instance of the core: little-endian u64 (page,
+    /// w, h, bleed, objects), then each object's length, number of refs,
+    /// refs and bytes. The caller owns the result.
+    pub fn pack(p: *const Prepared, gpa: Allocator) Allocator.Error![]u8 {
+        var n: usize = head_len + p.size();
+        for (p.objects.items) |o| n += 16 + o.refs.len * 16;
+        const out = try gpa.alloc(u8, n);
+        var w: std.Io.Writer = .fixed(out);
+        const fields = [_]u64{ @intFromBool(p.page), @bitCast(p.w), @bitCast(p.h), @bitCast(p.bleed), p.objects.items.len };
+        // The buffer has the exact size.
+        for (fields) |v| w.writeInt(u64, v, .little) catch unreachable;
+        for (p.objects.items) |o| {
+            w.writeInt(u64, o.blob.bytes.len, .little) catch unreachable;
+            w.writeInt(u64, o.refs.len, .little) catch unreachable;
+            for (o.refs) |r| {
+                w.writeInt(u64, r.at, .little) catch unreachable;
+                w.writeInt(u64, r.object, .little) catch unreachable;
+            }
+            w.writeAll(o.blob.bytes) catch unreachable;
+        }
+        return out;
+    }
+
+    /// What `pack` wrote; null when `bytes` are something else.
+    pub fn unpack(gpa: Allocator, bytes: []const u8) Allocator.Error!?Prepared {
+        var in: std.Io.Reader = .fixed(bytes);
+        var head: [5]u64 = undefined;
+        for (&head) |*v| v.* = in.takeInt(u64, .little) catch return null;
+        if (head[0] > 1 or head[4] == 0) return null;
+        var p: Prepared = .{ .page = head[0] == 1, .w = @bitCast(head[1]), .h = @bitCast(head[2]), .bleed = @bitCast(head[3]) };
+        var fine = false;
+        defer if (!fine) p.deinit(gpa);
+        for (0..std.math.cast(usize, head[4]) orelse return null) |i| {
+            const len = in.takeInt(u64, .little) catch return null;
+            const count = in.takeInt(u64, .little) catch return null;
+            if (count > in.bufferedLen() / 16) return null;
+            const refs = try gpa.alloc(Ref, @intCast(count));
+            var taken = false;
+            defer if (!taken) gpa.free(refs);
+            var before: usize = 0;
+            for (refs) |*r| {
+                const at = in.takeInt(u64, .little) catch return null;
+                const object = in.takeInt(u64, .little) catch return null;
+                if (at < before or at > len or object >= i) return null;
+                r.* = .{ .at = @intCast(at), .object = @intCast(object) };
+                before = r.at;
+            }
+            if (len > in.bufferedLen()) return null;
+            const data = in.take(@intCast(len)) catch return null;
+            const blob = try Blob.create(gpa, try gpa.dupe(u8, data));
+            p.objects.append(gpa, .{ .blob = blob, .refs = refs }) catch |e| {
+                blob.release(gpa);
+                return e;
+            };
+            taken = true;
+        }
+        if (in.bufferedLen() != 0) return null;
+        fine = true;
+        return p;
+    }
+};
+
+/// Compressed glyph outlines and images one thread keeps for its next pages,
+/// by their content, so nothing in it goes stale.
+pub const Cache = struct {
+    /// Above this it is emptied but for the newest.
+    max_bytes: usize = 64 << 20,
+    bytes: usize = 0,
+    map: std.AutoHashMapUnmanaged(Key, Entry) = .empty,
+
+    const Key = [2]u64;
+    /// An object, and for an image with transparency its mask, whose number
+    /// goes in at `mask_at`.
+    const Entry = struct {
+        blob: *Blob,
+        mask: ?*Blob = null,
+        mask_at: usize = 0,
+
+        fn size(e: Entry) usize {
+            return e.blob.bytes.len + if (e.mask) |m| m.bytes.len else 0;
+        }
+        fn release(e: Entry, gpa: Allocator) void {
+            e.blob.release(gpa);
+            if (e.mask) |m| m.release(gpa);
+        }
+    };
+
+    pub fn deinit(c: *Cache, gpa: Allocator) void {
+        c.clear(gpa);
+        c.map.deinit(gpa);
+    }
+
+    pub fn clear(c: *Cache, gpa: Allocator) void {
+        var it = c.map.valueIterator();
+        while (it.next()) |e| e.release(gpa);
+        c.map.clearRetainingCapacity();
+        c.bytes = 0;
+    }
+
+    fn put(c: *Cache, gpa: Allocator, key: Key, e: Entry) Allocator.Error!void {
+        if (c.bytes + e.size() > c.max_bytes) c.clear(gpa);
+        try c.map.putNoClobber(gpa, key, e);
+        _ = e.blob.keep();
+        if (e.mask) |m| _ = m.keep();
+        c.bytes += e.size();
+    }
+};
+
+/// Two hashes of the same data: images and outlines count as equal when
+/// both are.
+const Hasher = struct {
+    h: [2]std.hash.Wyhash = .{ .init(0x796f7368), .init(0x6964612e) },
+
+    fn add(s: *Hasher, bytes: []const u8) void {
+        for (&s.h) |*h| h.update(bytes);
+    }
+    fn int(s: *Hasher, v: u32) void {
+        s.add(std.mem.asBytes(&v));
+    }
+    fn key(s: *Hasher) Cache.Key {
+        return .{ s.h[0].final(), s.h[1].final() };
     }
 };
 
 const GlyphKey = struct { font: *const text.Font, gid: u32, outline: bool };
-const ImageKey = struct { image: *const raster.Image, smooth: bool };
 
 /// A box that no content reaches out of (clipping is done with real clips).
 const huge_box = "[-100000 -100000 100000 100000]";
 
-/// Adds the scene as a page. With `crop_marks` the page gets the same white
-/// margin with marks at the trim lines as `raster.withCropMarks`.
-pub fn addPage(w: *Writer, scene: *const vector.Scene, crop_marks: bool) !void {
-    var arena_state = std.heap.ArenaAllocator.init(w.gpa);
+/// The scene as a page, for `Writer.addPreparedVector`. With `crop_marks` the
+/// page gets the same white margin with marks at the trim lines as
+/// `raster.withCropMarks`.
+pub fn preparePage(gpa: Allocator, cache: *Cache, scene: *const vector.Scene, crop_marks: bool) !Prepared {
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
-    var b: Builder = .{ .w = w, .arena = arena_state.allocator(), .scene = scene };
+    var p: Prepared = .{ .page = true };
+    errdefer p.deinit(gpa);
+    var b: Builder = .{ .gpa = gpa, .cache = cache, .p = &p, .arena = arena_state.allocator(), .scene = scene };
     const k: f64 = 72.0 / (if (scene.dpi > 0) scene.dpi else 72.0);
     const sheet = Sheet.of(scene, crop_marks);
     const root = try b.newStream();
@@ -43,10 +226,9 @@ pub fn addPage(w: *Writer, scene: *const vector.Scene, crop_marks: bool) !void {
     try b.card(k, sheet.margin);
     if (crop_marks) try b.marks(sheet, k);
 
-    const content = try raster.deflate(w.gpa, root.out.written());
-    defer w.gpa.free(content);
-    const content_id = try w.begin();
-    try w.stream("/Filter /FlateDecode", content);
+    const content = try raster.deflate(gpa, root.out.written());
+    defer gpa.free(content);
+    const content_id = try b.object("/Filter /FlateDecode", content);
     const resources = try b.resources(root);
     // Boxes in PDF points, origin bottom-left; the bleed box is the card, the
     // trim box is inside it by `bleed`.
@@ -54,22 +236,24 @@ pub fn addPage(w: *Writer, scene: *const vector.Scene, crop_marks: bool) !void {
     const ph = sheet.height * k;
     const m = sheet.margin * k;
     const bl = scene.bleed * k;
-    const page = try w.begin();
-    w.out.writer.print(
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {d:.4} {d:.4}] /BleedBox [{d:.4} {d:.4} {d:.4} {d:.4}] /TrimBox [{d:.4} {d:.4} {d:.4} {d:.4}] /Resources {s} /Contents {d} 0 R >>\nendobj\n",
+    _ = try b.object(try std.fmt.allocPrint(
+        b.arena,
+        "/Type /Page /Parent 2 0 R /MediaBox [0 0 {d:.4} {d:.4}] /BleedBox [{d:.4} {d:.4} {d:.4} {d:.4}] /TrimBox [{d:.4} {d:.4} {d:.4} {d:.4}] /Resources {s} /Contents " ++ ref_format ++ " 0 R",
         .{ pw, ph, m, m, pw - m, ph - m, m + bl, m + bl, pw - m - bl, ph - m - bl, resources, content_id },
-    ) catch return error.OutOfMemory;
-    try w.pages.append(w.gpa, page);
+    ), null);
+    return p;
 }
 
 /// The page's content operators before compression, without the page
 /// transform (for tests). The caller owns the result.
 pub fn contentOf(gpa: Allocator, scene: *const vector.Scene) ![]u8 {
-    var w = try Writer.init(gpa);
-    defer w.deinit();
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
-    var b: Builder = .{ .w = &w, .arena = arena_state.allocator(), .scene = scene };
+    var cache: Cache = .{};
+    defer cache.deinit(gpa);
+    var p: Prepared = .{ .page = true };
+    defer p.deinit(gpa);
+    var b: Builder = .{ .gpa = gpa, .cache = &cache, .p = &p, .arena = arena_state.allocator(), .scene = scene };
     const root = try b.newStream();
     try b.items();
     return gpa.dupe(u8, root.out.written());
@@ -78,19 +262,64 @@ pub fn contentOf(gpa: Allocator, scene: *const vector.Scene) ![]u8 {
 /// The scene as a form XObject for print layout pages (print.zig): in
 /// points, from the card's bottom-left corner, the size of its page without
 /// crop marks.
-pub fn cardForm(w: *Writer, scene: *const vector.Scene) !pdf.Card {
-    var arena_state = std.heap.ArenaAllocator.init(w.gpa);
+pub fn prepareCard(gpa: Allocator, cache: *Cache, scene: *const vector.Scene) !Prepared {
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
-    var b: Builder = .{ .w = w, .arena = arena_state.allocator(), .scene = scene };
     const k: f64 = 72.0 / (if (scene.dpi > 0) scene.dpi else 72.0);
-    const root = try b.newStream();
-    try b.card(k, 0);
     const cw = @as(f64, @floatFromInt(scene.width)) * k;
     const ch = @as(f64, @floatFromInt(scene.height)) * k;
+    var p: Prepared = .{ .page = false, .w = cw, .h = ch, .bleed = scene.bleed * k };
+    errdefer p.deinit(gpa);
+    var b: Builder = .{ .gpa = gpa, .cache = cache, .p = &p, .arena = arena_state.allocator(), .scene = scene };
+    const root = try b.newStream();
+    try b.card(k, 0);
     const bbox = try std.fmt.allocPrint(b.arena, "[0 0 {d:.4} {d:.4}]", .{ cw, ch });
-    const id = try b.writeForm(bbox, try b.resources(root), root.out.written(), false);
-    return .{ .id = id, .image = false, .w = cw, .h = ch, .bleed = scene.bleed * k };
+    _ = try b.writeForm(bbox, try b.resources(root), root.out.written(), false);
+    return p;
 }
+
+/// Writes the objects of `p` into the file and returns the number of the
+/// last one. An object the file has already (a glyph, an image, a layer that
+/// is the same on every card) is not written again.
+pub fn addObjects(w: *Writer, p: *const Prepared) Allocator.Error!u32 {
+    const ids = try w.gpa.alloc(u32, p.objects.items.len);
+    defer w.gpa.free(ids);
+    var filled: std.ArrayList(u8) = .empty;
+    defer filled.deinit(w.gpa);
+    for (p.objects.items, ids, 1..) |o, *id, n| {
+        var body: []const u8 = o.blob.bytes;
+        if (o.refs.len > 0) {
+            filled.clearRetainingCapacity();
+            try filled.ensureTotalCapacity(w.gpa, body.len + o.refs.len * 10);
+            var at: usize = 0;
+            for (o.refs) |r| {
+                filled.appendSliceAssumeCapacity(body[at..r.at]);
+                filled.printAssumeCapacity("{d}", .{ids[r.object]});
+                at = r.at;
+            }
+            filled.appendSliceAssumeCapacity(body[at..]);
+            body = filled.items;
+        }
+        // Every page is a page of its own, also one that looks the same.
+        if (p.page and n == ids.len) {
+            id.* = try w.object(body);
+            continue;
+        }
+        const known = try w.vector_objects.getOrPut(w.gpa, std.hash.Wyhash.hash(0, body));
+        if (known.found_existing and std.mem.startsWith(u8, w.objectAt(known.value_ptr.*), body)) {
+            id.* = known.value_ptr.*;
+            continue;
+        }
+        errdefer if (!known.found_existing) w.vector_objects.removeByPtr(known.key_ptr);
+        id.* = try w.object(body);
+        if (!known.found_existing) known.value_ptr.* = id.*;
+    }
+    return ids[ids.len - 1];
+}
+
+/// How an object is named in a dictionary until its page is added: a byte
+/// that no dictionary has, and its place among the page's objects.
+const ref_format = "\x00{x:0>8}";
 
 /// The page in canvas pixels: the card and the margin for crop marks.
 const Sheet = struct {
@@ -117,7 +346,7 @@ const Stream = struct {
     out: Out,
     /// Resource entries: `/G1 << ... >>` (graphics states).
     states: std.ArrayList([]const u8) = .empty,
-    /// Object numbers of the XObjects used; named `/X<index>`.
+    /// The XObjects used; named `/X<index>`.
     xobjects: std.ArrayList(u32) = .empty,
 };
 
@@ -134,7 +363,13 @@ const Frame = union(enum) {
 };
 
 const Builder = struct {
-    w: *Writer,
+    gpa: Allocator,
+    cache: *Cache,
+    /// Gets the objects. In here an object is named by its place in it.
+    p: *Prepared,
+    /// The glyphs, and the outlines and images, of this page.
+    glyphs: std.AutoHashMapUnmanaged(GlyphKey, u32) = .empty,
+    seen: std.AutoHashMapUnmanaged(Cache.Key, u32) = .empty,
     /// Scratch for streams and resource text; freed after the page.
     arena: Allocator,
     scene: *const vector.Scene,
@@ -281,15 +516,92 @@ const Builder = struct {
 
     /// The glyph outline as a form that paints with the current colors.
     fn glyphForm(b: *Builder, font: *const text.Font, gid: u32, outline: bool) !u32 {
-        const key: GlyphKey = .{ .font = font, .gid = gid, .outline = outline };
-        if (b.w.shared.glyphs.get(key)) |id| return id;
+        const glyph_key: GlyphKey = .{ .font = font, .gid = gid, .outline = outline };
+        if (b.glyphs.get(glyph_key)) |id| return id;
         const path = try vector.glyphPath(b.arena, font, gid);
-        var content = Out.init(b.arena);
-        try pathOps(&content.writer, path);
-        try content.writer.writeAll(if (outline) " B" else " f");
-        const id = try b.writeForm(huge_box, "<< >>", content.written(), false);
-        try b.w.shared.glyphs.put(b.w.gpa, key, id);
+        var h: Hasher = .{};
+        h.int(if (outline) 1 else 0);
+        for (path.cmds) |cmd| {
+            h.int(@intFromEnum(cmd));
+            switch (cmd) {
+                .move, .line => |q| h.add(std.mem.asBytes(&q)),
+                .quad => |q| h.add(std.mem.asBytes(&q)),
+                .cubic => |q| h.add(std.mem.asBytes(&q)),
+                .close => {},
+            }
+        }
+        const key = h.key();
+        const id = try b.known(key) orelse blk: {
+            var content = Out.init(b.arena);
+            try pathOps(&content.writer, path);
+            try content.writer.writeAll(if (outline) " B" else " f");
+            const id = try b.writeForm(huge_box, "<< >>", content.written(), false);
+            try b.remember(key, id, null);
+            break :blk id;
+        };
+        try b.glyphs.put(b.arena, glyph_key, id);
         return id;
+    }
+
+    /// The object of `key`: one of this page, or added from the cache.
+    fn known(b: *Builder, key: Cache.Key) !?u32 {
+        if (b.seen.get(key)) |id| return id;
+        const e = b.cache.map.get(key) orelse return null;
+        var refs: []Ref = &.{};
+        if (e.mask) |m| {
+            const mask_id = try b.append(m, &.{});
+            refs = try b.gpa.dupe(Ref, &.{.{ .at = e.mask_at, .object = mask_id }});
+        }
+        errdefer b.gpa.free(refs);
+        const id = try b.append(e.blob, refs);
+        try b.seen.put(b.arena, key, id);
+        return id;
+    }
+
+    /// Adds an object that `blob` holds; takes over `refs`.
+    fn append(b: *Builder, blob: *Blob, refs: []const Ref) !u32 {
+        try b.p.objects.append(b.gpa, .{ .blob = blob, .refs = refs });
+        _ = blob.keep();
+        return @intCast(b.p.objects.items.len - 1);
+    }
+
+    /// Keeps object `id` for `known`, with the mask it refers to.
+    fn remember(b: *Builder, key: Cache.Key, id: u32, mask: ?u32) !void {
+        try b.seen.put(b.arena, key, id);
+        const o = b.p.objects.items[id];
+        try b.cache.put(b.gpa, key, .{
+            .blob = o.blob,
+            .mask = if (mask) |m| b.p.objects.items[m].blob else null,
+            .mask_at = if (mask != null) o.refs[0].at else 0,
+        });
+    }
+
+    /// Adds an object with the dictionary entries `dict` (`ref_format` for
+    /// others of this page) and, for a stream, its data.
+    fn object(b: *Builder, dict: []const u8, data: ?[]const u8) !u32 {
+        var refs: std.ArrayList(Ref) = .empty;
+        defer refs.deinit(b.gpa);
+        var o: Out = try .initCapacity(b.gpa, dict.len + 64 + if (data) |d| d.len else 0);
+        defer o.deinit();
+        const w = &o.writer;
+        try w.writeAll("<< ");
+        var rest = dict;
+        while (std.mem.indexOfScalar(u8, rest, 0)) |i| {
+            try w.writeAll(rest[0..i]);
+            try refs.append(b.gpa, .{ .at = o.written().len, .object = std.fmt.parseInt(u32, rest[i + 1 ..][0..8], 16) catch unreachable });
+            rest = rest[i + 9 ..];
+        }
+        try w.writeAll(rest);
+        if (data) |d| {
+            try w.print(" /Length {d} >>\nstream\n", .{d.len});
+            try w.writeAll(d);
+            try w.writeAll("\nendstream\nendobj\n");
+        } else try w.writeAll(" >>\nendobj\n");
+        const blob = try Blob.create(b.gpa, try o.toOwnedSlice());
+        defer blob.release(b.gpa);
+        const own = try refs.toOwnedSlice(b.gpa);
+        errdefer b.gpa.free(own);
+        return b.append(blob, own);
     }
 
     // ------------------------------------------------------------ images
@@ -315,9 +627,7 @@ const Builder = struct {
     }
 
     fn rasterImage(b: *Builder, r: vector.Raster) !void {
-        var px = try pdf.Pixels.init(b.w.gpa, r.bitmap.px, r.bitmap.w, r.bitmap.h);
-        defer px.deinit(b.w.gpa);
-        const id = try b.rgbImage(px, r.bitmap.w, r.bitmap.h, true);
+        const id = try b.pixels(r.bitmap.px, r.bitmap.w, r.bitmap.h, true);
         const k = r.scale;
         try b.out().writeAll("q ");
         try b.placeImage(id, .{
@@ -328,23 +638,22 @@ const Builder = struct {
         });
     }
 
-    /// The image object for a source image, shared by every page. JPEG
-    /// files go in as their image data (`vector.embeddable`), the rest as
-    /// Flate-compressed pixels.
+    /// The image object for a source image. JPEG files go in as their image
+    /// data (`vector.embeddable`), the rest as Flate-compressed pixels.
     fn imageObject(b: *Builder, im: vector.Image) !u32 {
-        const key: ImageKey = .{ .image = im.image, .smooth = im.smooth };
-        if (b.w.shared.images.get(key)) |id| return id;
-        const id = try b.encodeImage(im);
-        try b.w.shared.images.put(b.w.gpa, key, id);
-        return id;
+        return try b.jpegImage(im) orelse b.pixels(im.image.px, im.image.w, im.image.h, im.smooth);
     }
 
-    fn encodeImage(b: *Builder, im: vector.Image) !u32 {
-        if (try b.jpegImage(im)) |id| return id;
-        const img = im.image;
-        var px = try pdf.Pixels.init(b.w.gpa, img.px, img.w, img.h);
-        defer px.deinit(b.w.gpa);
-        return b.rgbImage(px, img.w, img.h, im.smooth);
+    /// The image object of 16-bit pixels.
+    fn pixels(b: *Builder, px: []const u16, w: u32, h: u32, smooth: bool) !u32 {
+        var hash: Hasher = .{};
+        for ([_]u32{ 2, w, h, @intFromBool(smooth) }) |v| hash.int(v);
+        hash.add(std.mem.sliceAsBytes(px));
+        const key = hash.key();
+        if (try b.known(key)) |id| return id;
+        var px8 = try pdf.Pixels.init(b.gpa, px, w, h);
+        defer px8.deinit(b.gpa);
+        return b.rgbImage(key, px8, w, h, smooth);
     }
 
     /// A gray or RGB JPEG file of the decoded size as a DCTDecode image;
@@ -353,30 +662,34 @@ const Builder = struct {
         const info = vector.jpegInfo(im.bytes) orelse return null;
         const gray = info.components == 1;
         if (!(gray or info.components == 3) or info.w != im.image.w or info.h != im.image.h) return null;
-        const e = (try vector.embeddable(b.w.gpa, im.bytes)) orelse return null;
-        defer b.w.gpa.free(e.bytes);
+        var hash: Hasher = .{};
+        for ([_]u32{ 3, @intFromBool(im.smooth) }) |v| hash.int(v);
+        hash.add(im.bytes);
+        const key = hash.key();
+        if (try b.known(key)) |id| return id;
+        const e = (try vector.embeddable(b.gpa, im.bytes)) orelse return null;
+        defer b.gpa.free(e.bytes);
         if (!std.mem.eql(u8, e.mime, "image/jpeg")) return null;
-        const id = try b.w.begin();
         const dict = try std.fmt.allocPrint(b.arena, "/Type /XObject /Subtype /Image /Width {d} /Height {d} /ColorSpace /{s} /BitsPerComponent 8 /Interpolate {} /Filter /DCTDecode", .{ info.w, info.h, if (gray) "DeviceGray" else "DeviceRGB", im.smooth });
-        try b.w.stream(dict, e.bytes);
+        const id = try b.object(dict, e.bytes);
+        try b.remember(key, id, null);
         return id;
     }
 
-    fn rgbImage(b: *Builder, px: pdf.Pixels, w: u32, h: u32, smooth: bool) !u32 {
+    fn rgbImage(b: *Builder, key: Cache.Key, px: pdf.Pixels, w: u32, h: u32, smooth: bool) !u32 {
         var mask_id: ?u32 = null;
         if (px.alpha) |a| {
-            const z = try raster.deflate(b.w.gpa, a);
-            defer b.w.gpa.free(z);
-            mask_id = try b.w.begin();
+            const z = try raster.deflate(b.gpa, a);
+            defer b.gpa.free(z);
             const dict = try std.fmt.allocPrint(b.arena, "/Type /XObject /Subtype /Image /Width {d} /Height {d} /ColorSpace /DeviceGray /BitsPerComponent 8 /Interpolate {} /Filter /FlateDecode", .{ w, h, smooth });
-            try b.w.stream(dict, z);
+            mask_id = try b.object(dict, z);
         }
-        const z = try raster.deflate(b.w.gpa, px.rgb);
-        defer b.w.gpa.free(z);
-        const id = try b.w.begin();
-        const sm = if (mask_id) |m| try std.fmt.allocPrint(b.arena, " /SMask {d} 0 R", .{m}) else "";
+        const z = try raster.deflate(b.gpa, px.rgb);
+        defer b.gpa.free(z);
+        const sm = if (mask_id) |m| try std.fmt.allocPrint(b.arena, " /SMask " ++ ref_format ++ " 0 R", .{m}) else "";
         const dict = try std.fmt.allocPrint(b.arena, "/Type /XObject /Subtype /Image /Width {d} /Height {d} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Interpolate {} /Filter /FlateDecode{s}", .{ w, h, smooth, sm });
-        try b.w.stream(dict, z);
+        const id = try b.object(dict, z);
+        try b.remember(key, id, mask_id);
         return id;
     }
 
@@ -431,7 +744,7 @@ const Builder = struct {
                 _ = b.streams.pop();
                 const id = try b.writeForm(huge_box, try b.resources(g.stream), g.stream.out.written(), true);
                 const entry = if (g.mask) |m|
-                    try std.fmt.allocPrint(b.arena, "<< /SMask << /Type /Mask /S /Luminosity /G {d} 0 R >> >>", .{m})
+                    try std.fmt.allocPrint(b.arena, "<< /SMask << /Type /Mask /S /Luminosity /G " ++ ref_format ++ " 0 R >> >>", .{m})
                 else
                     try std.fmt.allocPrint(b.arena, "<< /ca {d:.4} /CA {d:.4} >>", .{ g.opacity, g.opacity });
                 const o = b.out();
@@ -479,13 +792,11 @@ const Builder = struct {
     }
 
     fn writeFormWithColorSpace(b: *Builder, bbox: []const u8, res: []const u8, content: []const u8, group_cs: ?[]const u8) !u32 {
-        const z = try raster.deflate(b.w.gpa, content);
-        defer b.w.gpa.free(z);
-        const id = try b.w.begin();
+        const z = try raster.deflate(b.gpa, content);
+        defer b.gpa.free(z);
         const grp = if (group_cs) |cs| try std.fmt.allocPrint(b.arena, " /Group << /S /Transparency /CS /{s} /I true >>", .{cs}) else "";
         const dict = try std.fmt.allocPrint(b.arena, "/Type /XObject /Subtype /Form /BBox {s} /Resources {s}{s} /Filter /FlateDecode", .{ bbox, res, grp });
-        try b.w.stream(dict, z);
-        return id;
+        return b.object(dict, z);
     }
 
     /// The resource dictionary of a stream.
@@ -500,7 +811,7 @@ const Builder = struct {
         }
         if (s.xobjects.items.len > 0) {
             try w.writeAll(" /XObject <<");
-            for (s.xobjects.items, 0..) |id, i| try w.print(" /X{d} {d} 0 R", .{ i, id });
+            for (s.xobjects.items, 0..) |id, i| try w.print(" /X{d} " ++ ref_format ++ " 0 R", .{ i, id });
             try w.writeAll(" >>");
         }
         try w.writeAll(" >>");
@@ -780,9 +1091,10 @@ test "vector page structure" {
     try std.testing.expect(std.mem.indexOf(u8, bytes, "/Count 2") != null);
     try std.testing.expect(std.mem.indexOf(u8, bytes, "/MediaBox [0 0 48.0000 24.0000]") != null);
     try std.testing.expect(std.mem.indexOf(u8, bytes, "/MediaBox [0 0 87.8400 63.8400]") != null);
-    // Shared by both pages: one outline form per glyph look, one image.
-    try std.testing.expectEqual(@as(usize, 2), w.shared.glyphs.count());
-    try std.testing.expectEqual(@as(usize, 1), w.shared.images.count());
+    // Shared by both pages: one outline form per glyph look, one image and
+    // one raster layer; the image has a mask.
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, bytes, "/BBox " ++ huge_box ++ " /Resources << >> /Filter"));
+    try std.testing.expectEqual(@as(usize, 3), std.mem.count(u8, bytes, "/Subtype /Image"));
     const again = blk: {
         var w2 = try Writer.init(gpa);
         defer w2.deinit();
@@ -792,4 +1104,68 @@ test "vector page structure" {
     };
     defer gpa.free(again);
     try std.testing.expectEqualSlices(u8, bytes, again);
+}
+
+test "pages prepared apart, packed or not, make the same file" {
+    const gpa = std.testing.allocator;
+    var font = (try text.Font.init(gpa, @import("root.zig").default_font)).?;
+    defer font.deinit(gpa);
+    // The same font and picture as another thread has them: other pointers.
+    var font2 = (try text.Font.init(gpa, @import("root.zig").default_font)).?;
+    defer font2.deinit(gpa);
+    const straight = [_]u16{ 65535, 0, 0, 65535, 0, 65535, 0, 30000, 0, 0, 65535, 65535, 0, 0, 0, 65535 };
+    var img = try raster.Image.fromStraight(gpa, 2, 2, &straight);
+    defer img.deinit(gpa);
+    var img2 = try raster.Image.fromStraight(gpa, 2, 2, &straight);
+    defer img2.deinit(gpa);
+    const page = struct {
+        fn make(sc: *vector.Scene, i: usize, f: *const text.Font, im: *const raster.Image) !void {
+            sc.width = 100;
+            sc.height = 80;
+            sc.background = Color.white;
+            for (0..3) |k| try sc.add(.{ .glyph = .{ .font = f, .gid = f.glyphIndex(@intCast('A' + (i + k) % 5)), .x = 20, .y = 60, .scale = f.scale(30), .color = Color.black } });
+            if (i % 2 == 1) try sc.add(.{ .begin = .{ .transform = .{ .rotate = 20, .pivot = .{ 50, 40 }, .opacity = 0.5 } } });
+            if (i > 0) try sc.add(.{ .image = .{ .image = im, .bytes = "", .rect = .{ 20, 10, 40, 40 }, .clip = .{ 20, 10, 60, 40 }, .smooth = i % 3 == 0 } });
+        }
+    }.make;
+    for ([_]bool{ true, false }) |pages| {
+        var one = try Writer.init(gpa);
+        defer one.deinit();
+        var many = try Writer.init(gpa);
+        defer many.deinit();
+        // The second one keeps next to nothing.
+        var caches: [2]Cache = .{ .{}, .{ .max_bytes = 600 } };
+        defer for (&caches) |*c| c.deinit(gpa);
+        for (0..10) |i| {
+            var a = vector.Scene.init(gpa);
+            defer a.deinit();
+            try page(&a, i, &font, &img);
+            var b = vector.Scene.init(gpa);
+            defer b.deinit();
+            const second = i % 3 == 1;
+            try page(&b, i, if (second) &font2 else &font, if (second) &img2 else &img);
+            const cache = &caches[@intFromBool(second)];
+            var p = if (pages) try preparePage(gpa, cache, &b, false) else try prepareCard(gpa, cache, &b);
+            defer p.deinit(gpa);
+            const packed_page = try p.pack(gpa);
+            defer gpa.free(packed_page);
+            var q = (try Prepared.unpack(gpa, packed_page)).?;
+            defer q.deinit(gpa);
+            for ([_]usize{ 0, 8, 39, 40, 60, packed_page.len - 1 }) |n| try std.testing.expect(try Prepared.unpack(gpa, packed_page[0..n]) == null);
+            const from = if (i % 4 == 0) &q else &p;
+            if (pages) {
+                try one.addVector(&a, false);
+                try many.addPreparedVector(from);
+            } else try std.testing.expectEqual(try one.vectorCard(&a), try many.preparedVectorCard(from));
+        }
+        const x = try one.finish();
+        defer gpa.free(x);
+        const y = try many.finish();
+        defer gpa.free(y);
+        try std.testing.expectEqualSlices(u8, x, y);
+        _ = try expectWellFormed(gpa, x);
+        // The five glyphs, once each; the picture smooth and not, with masks.
+        try std.testing.expectEqual(@as(usize, 5), std.mem.count(u8, x, "/BBox " ++ huge_box ++ " /Resources << >> /Filter"));
+        try std.testing.expectEqual(@as(usize, 4), std.mem.count(u8, x, "/Subtype /Image"));
+    }
 }

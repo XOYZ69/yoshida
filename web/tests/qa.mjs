@@ -3,9 +3,13 @@
 //   node --experimental-strip-types tests/qa.mjs
 import {
 	cardHash,
+	qaKey,
 	contentHash,
 	designFingerprint,
 	hashText,
+	langPrint,
+	langTexts,
+	parseStrings,
 	needsReview,
 	parseQa,
 	reconcileQa,
@@ -125,8 +129,61 @@ ok("a renamed card is found by its content hash", renamed.cards.k["2"]?.status =
 ok("its approval is stale, as the id is drawn on the card", statusOf(renamed.cards.k["2"], cardHash({ ...idCard, id: "2" }, idInputs)) === "stale");
 ok("the content hash survives a round trip", parseQa(writeQa(idDoc)).cards.k["1"].content === ic);
 
+// The look (pixels) decides where the editor has it.
+const looked = withMark(parseQa(undefined), "k", "1", "approved", "h1", {}, undefined, "look1");
+const le = looked.cards.k["1"];
+ok("a mark keeps the look", le.look === "look1" && parseQa(writeQa(looked)).cards.k["1"].look === "look1");
+ok("same look, other text hash: still approved (a refactor)", statusOf(le, "h2", "look1") === "approved");
+ok("other look, same text hash: stale (an image changed)", statusOf(le, "h1", "look2") === "stale");
+ok("without a current look the text hash decides", statusOf(le, "h2") === "stale" && statusOf(le, "h1") === "approved");
+ok("an approval without a look ignores the current one", statusOf(withMark(parseQa(undefined), "k", "1", "approved", "h1").cards.k["1"], "h2", "look1") === "stale");
+ok("removing the mark drops the look", !parseQa(writeQa(withMark(looked, "k", "1", null, "h1"))).cards.k?.["1"]);
+
+const texts = { cards: { [K]: { 1: { title: "Hallo" }, 2: { title: "Du" } } }, designs: { "designs/a.design.json": { "t.text": "Karte" }, "designs/other.design.json": { "t.text": "Nein" } } };
+ok(
+	"the texts of a card in a language: its own and its design's",
+	stableJson(langTexts(inputs, texts, K, "1")) === stableJson({ title: "Hallo", "designs/a.design.json t.text": "Karte" }),
+	JSON.stringify(langTexts(inputs, texts, K, "1")),
+);
+ok("a strings file that is missing or broken has none", parseStrings(undefined) === null && parseStrings(bytes("{")) === null && stableJson(langTexts(inputs, null, K, "1")) === "{}");
+const LK = qaKey(K, "de", "en");
+const pinned = withComment(withMark(parseQa(undefined), K, "1", "approved", h), LK, "1", "hde", { text: "zu lang", x: 30, y: 40 }).doc;
+const reread = parseQa(writeQa(pinned));
+ok(
+	"a pin of a target language is written under its key and leaves the source alone",
+	LK === `${K}#de` && reread.cards[LK]["1"].comments[0].x === 30 && statusOf(reread.cards[LK]["1"], "hde") === "needs-changes" && statusOf(reread.cards[K]["1"], h) === "approved",
+);
+
 const t = tally(["approved", "stale", "stale", "unreviewed"]);
 ok("tally counts", t.approved === 1 && t.stale === 2 && t.unreviewed === 1 && t["needs-changes"] === 0);
+
+// Languages: each language is its own review.
+ok("no language, the hash it always had", cardHash(card, inputs, undefined) === h);
+ok("a language changes the hash", cardHash(card, inputs, "en") !== h);
+ok("two languages, two hashes", cardHash(card, inputs, "en") !== cardHash(card, inputs, "fr"));
+ok("same language, same hash", cardHash(card, inputs, "en") === cardHash({ id: "1", values: { n: 2, title: "Hi" } }, inputs, "en"));
+ok("qa key of the source is the set key", qaKey("cards/a.cards.json", "de", "de") === "cards/a.cards.json" && qaKey("cards/a.cards.json") === "cards/a.cards.json");
+ok("qa key of a target", qaKey("cards/a.cards.json", "en", "de") === "cards/a.cards.json#en");
+
+// The print of a card in a language: its strings and the design strings of
+// the files its design uses, not those of other designs.
+{
+	const fs = new Map([
+		["designs/a.design.json", bytes('{"layers":[{"include":"components/r.component.json"}]}')],
+		["components/r.component.json", bytes('{"r":1}')],
+		["designs/b.design.json", bytes('{"name":"B"}')],
+	]);
+	const ins = designFingerprint(fs, "designs/a.design.json");
+	const strings = (designs, cards = { "c.cards.json": { "1": { title: "Hi" } } }) => ({ format: 1, lang: "en", cards, designs });
+	const base = langPrint(ins, strings({ "designs/a.design.json": { "t.text": "A" }, "designs/b.design.json": { "t.text": "B" } }), "c.cards.json", "1");
+	ok("a design string of another design does not count", base === langPrint(ins, strings({ "designs/a.design.json": { "t.text": "A" }, "designs/b.design.json": { "t.text": "B2" } }), "c.cards.json", "1"));
+	ok("nor does another design gaining strings", base === langPrint(ins, strings({ "designs/a.design.json": { "t.text": "A" } }), "c.cards.json", "1"));
+	ok("a design string of its design counts", base !== langPrint(ins, strings({ "designs/a.design.json": { "t.text": "A2" }, "designs/b.design.json": { "t.text": "B" } }), "c.cards.json", "1"));
+	ok("a design string of an included component counts", base !== langPrint(ins, strings({ "designs/a.design.json": { "t.text": "A" }, "designs/b.design.json": { "t.text": "B" }, "components/r.component.json": { "x.text": "R" } }), "c.cards.json", "1"));
+	ok("its card's strings count", base !== langPrint(ins, strings({ "designs/a.design.json": { "t.text": "A" }, "designs/b.design.json": { "t.text": "B" } }, { "c.cards.json": { "1": { title: "Ho" } } }), "c.cards.json", "1"));
+	ok("another card's strings do not", base === langPrint(ins, strings({ "designs/a.design.json": { "t.text": "A" }, "designs/b.design.json": { "t.text": "B" } }, { "c.cards.json": { "1": { title: "Hi" }, "2": { title: "X" } } }), "c.cards.json", "1"));
+	ok("an unreadable strings file is no strings", langPrint(ins, null, "c.cards.json", "1") === langPrint(ins, "x", "c.cards.json", "1"));
+}
 
 if (failed) {
 	console.log(`${failed} FAILED`);

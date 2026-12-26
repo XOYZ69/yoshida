@@ -17,7 +17,7 @@
 yoshida is the card creator I always wanted. Way too complicated, way too many possibilities... and now with a functional browser version.
 Design your cards and just apply the data, press export and happy playing, printing, whatever you wanna do.
 
-Designs are simple JSON files that are easy to share, modify and abuse as much as you want. The editor runs in your browser and your cards stay there; there is also a **desktop app (beta)** for Windows and Linux. (Rendering on a server is an **optional** switch for self-hosted setups; only then does your data leave your machine.)
+Designs are simple JSON files that are easy to share, modify and abuse as much as you want. The editor runs in your browser and your cards stay there; there is also a **desktop app (beta)** for Windows and Linux. (Two things are off until you switch them on, and only they send anything of a project: rendering on a self-hosted server, and draft translations from a service you choose.)
 
 <!-- The same screenshot as the docs, retaken with `npm run docs:screenshots` in web/. -->
 <p align="center">
@@ -48,15 +48,21 @@ New here? [Getting Started](https://yoshida.xoyz.dev/docs/getting-started/) take
 </p>
 
 - A **visual editor** in the browser: drag, resize and rotate layers, preview every card live
-- **Layers** for shapes, text, images, QR codes and groups (if something is missing, open an issue)
+- **Stages** for the rest of the work: a project overview with what is left to do, a card **grid** with spreadsheet paste and CSV import, **translation** into more languages with fit checks, one list of every card that does not fit in any language and optional drafts from a service you choose, and **review** with approvals, comment pins and before/after (per language too)
+- Project-wide **search and replace**, backups and snapshots
+- **Layers** for shapes, text, images, QR codes, barcodes and groups (if something is missing, open an issue)
 - **Formulas** in almost every field: positions, colours and text that react to the card's data
 - **Card text with icons**: `<b>Action:</b> spend 1 {icon:energy}` just works, and text wraps, shrinks to fit and truncates
 - **Rows and columns** that measure their content, for cost coins, pills and chips
 - **Gradients**, **SVG** art, rounded and clipped images, optional images with a placeholder
 - **Components**: share layers between designs with `include`
+- **Translation**: one design and card file, one strings file per language, `render --lang`, or export several languages at once in the editor
 - **Card data** from JSON or a CSV spreadsheet, one row per card
+- **Fast**: cards are drawn on several cores, in the editor and on the command line (`--jobs N`)
+- **Your file names**: `{set}_{id}_{lang}`, and on the desktop or in Chromium you choose where exports go
 - **Print ready**: PNG with dpi, one PDF per set with bleed and crop marks, SVG, or a deck sheet for tabletop simulators (`--sheet 10x7`)
-- **Clear error messages** with file, line and a hint. Probably the best feature
+- **Clear error messages** with file, line and a hint. Probably the best feature. `yoshida check` also reports cards that still need review
+- **Colour themes** for colour blindness, in light and dark
 - The same pixels in the **editor**, on the **command line** and on a **server**
 
 The [Feature Tour](https://yoshida.xoyz.dev/docs/feature-tour/) has a snippet for each of these.
@@ -89,7 +95,7 @@ The **[documentation](https://yoshida.xoyz.dev/docs/)** has a page for every fea
 | --- | --- |
 | Make my first card | [Getting Started](https://yoshida.xoyz.dev/docs/getting-started/) · [Installation](https://yoshida.xoyz.dev/docs/installation/) · [Desktop App](https://yoshida.xoyz.dev/docs/desktop-app/) |
 | See what is possible | [Feature Tour](https://yoshida.xoyz.dev/docs/feature-tour/) · [Examples](https://yoshida.xoyz.dev/docs/examples/) |
-| Use the visual editor | [Builder](https://yoshida.xoyz.dev/docs/builder/) |
+| Use the visual editor | [Builder](https://yoshida.xoyz.dev/docs/builder/) · [Data stage](https://yoshida.xoyz.dev/docs/builder-data/) · [Card review](https://yoshida.xoyz.dev/docs/qa-review/) · [Translation](https://yoshida.xoyz.dev/docs/translation/) |
 | Write designs by hand | [Designs](https://yoshida.xoyz.dev/docs/designs/) · [Params](https://yoshida.xoyz.dev/docs/params/) · [Layers](https://yoshida.xoyz.dev/docs/layers/) · [Expressions](https://yoshida.xoyz.dev/docs/expressions/) · [Card Data](https://yoshida.xoyz.dev/docs/card-data/) |
 | Render from scripts, or host it | [Command Line](https://yoshida.xoyz.dev/docs/command-line/) · [Server and Docker](https://yoshida.xoyz.dev/docs/server-and-docker/) |
 | Fix an error | [Diagnostics](https://yoshida.xoyz.dev/docs/diagnostics/) |

@@ -11,6 +11,7 @@ let revealed = 0;
 // layer's `visible`; the lock only stops canvas selection in the editor.
 // Dividers are titled rules that only organise the list. Right-click on
 // empty space opens the menu for adding layers.
+import FoldAll from "../ui/FoldAll.svelte";
 import { tick, untrack } from "svelte";
 import { componentLabel, includeOf } from "../components";
 import { childrenOf, isDivider, isGroup, type Obj } from "../design";
@@ -309,8 +310,28 @@ function finish() {
 	dragIds = [];
 	drop = null;
 }
+
+/** Every group of the tree, folded or not. */
+const groupIds = $derived.by(() => {
+	const out: string[] = [];
+	const walk = (list: Obj[]) => {
+		for (const l of list) {
+			if (!isGroup(l)) continue;
+			out.push(String(l.id));
+			walk(childrenOf(l));
+		}
+	};
+	walk(layers);
+	return [...new Set(out)];
+});
 </script>
 
+{#if groupIds.length}
+  <div class="bar">
+    <span>{groupIds.length} group{groupIds.length === 1 ? '' : 's'}</span>
+    <FoldAll what="groups" total={groupIds.length} shut={groupIds.filter((g) => folded.has(g)).length} oncollapse={() => (folded = new Set(groupIds))} onexpand={() => (folded = new Set())} />
+  </div>
+{/if}
 <ul
   bind:this={tree}
   class="tree"
@@ -367,7 +388,7 @@ function finish() {
           <span class="rule"></span>
           <span class="dlabel">{typeof r.l.label === 'string' && r.l.label ? r.l.label : r.id}</span>
           <span class="rule"></span>
-          {#if problems.get(r.id)}<span class="dot {problems.get(r.id)}" title="Has problems"></span>{/if}
+          {#if problems.get(r.id)}<span class="sev-dot {problems.get(r.id)}" role="img" aria-label="Has {problems.get(r.id)}s" title="Has {problems.get(r.id)}s"></span>{/if}
         </button>
         <span class="tools">
           <button
@@ -392,7 +413,7 @@ function finish() {
           {#if r.l.repeat}<span class="badge" title="Repeated"><Icon name="repeat" /></span>{/if}
           {#if r.l.extends}<span class="badge" title="Extends {r.l.extends}"><Icon name="extends" />{r.l.extends}</span>{/if}
           {#if Array.isArray(r.l.effects) && r.l.effects.length}<span class="badge" title="Effects"><Icon name="effects" /></span>{/if}
-          {#if problems.get(r.id)}<span class="dot {problems.get(r.id)}" title="Has problems"></span>{/if}
+          {#if problems.get(r.id)}<span class="sev-dot {problems.get(r.id)}" role="img" aria-label="Has {problems.get(r.id)}s" title="Has {problems.get(r.id)}s"></span>{/if}
         </button>
         <span class="tools">
           <button
@@ -432,6 +453,21 @@ function finish() {
 </ul>
 
 <style>
+  .bar {
+    position: sticky;
+    top: var(--bar-h);
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 1px 8px 1px 12px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--line);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  /* The panel stretches the tree to its free height (App's `.fill`); it must
+     not also be 100% tall, or the group bar above it makes the panel scroll. */
   .tree {
     list-style: none;
     margin: 0;
@@ -558,18 +594,6 @@ function finish() {
     color: var(--accent);
     white-space: nowrap;
   }
-  .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    flex: none;
-  }
-  .dot.error {
-    background: var(--err);
-  }
-  .dot.warning {
-    background: var(--warn);
-  }
   /* The row tools float over the end of the name instead of reserving
      width, so names are only cut while the tools are showing. */
   .tools {
@@ -623,10 +647,6 @@ function finish() {
     border: 0;
     flex: none;
     pointer-events: none;
-  }
-  .tree {
-    min-height: 100%;
-    box-sizing: border-box;
   }
   .row.divider {
     gap: 6px;

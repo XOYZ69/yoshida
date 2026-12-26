@@ -6,6 +6,7 @@
 //   node tests/ui-perf.mjs [http://localhost:4173/]
 import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
+import "./downloads.mjs";
 
 const base =
 	process.argv[2] ?? process.env.BASE_URL ?? "http://localhost:4173/";
@@ -28,12 +29,19 @@ await ctx.addInitScript(() => {
 });
 // The tests assume no server: a server on the preview proxy would add its
 // telemetry notice on top of the editor.
-await ctx.route("**/api/capabilities", (r) => r.fulfill({ status: 404, body: "" }));
-const p = await ctx.newPage();
-// The Fast drag preview: the moved layer alone, the card kept still.
-await p.addInitScript(() =>
-	localStorage.setItem("yoshida.dragPreview", JSON.stringify({ mode: "fast" })),
+await ctx.route("**/api/capabilities", (r) =>
+	r.fulfill({ status: 404, body: "" }),
 );
+const p = await ctx.newPage();
+// The Fast drag preview: the moved layer alone, the card kept still. The
+// watch strip stays closed, so only the preview's renders are counted
+// (ui-watch.mjs checks the strip's). One core, so the pages of the PDF come
+// one after another instead of nearly all at once.
+await p.addInitScript(() => {
+	localStorage.setItem("yoshida.dragPreview", JSON.stringify({ mode: "fast" }));
+	localStorage.setItem("yoshida.watch", JSON.stringify({ open: false }));
+	localStorage.setItem("yoshida.settings", JSON.stringify({ cores: 1 }));
+});
 // A checksum of the picture on the stage, computed in the page.
 await p.addInitScript(() => {
 	window.__pictureSum = () => {
@@ -71,7 +79,8 @@ await rendered();
 await p.click(".project-btn");
 await p.locator('.menu [role=menuitem]:has-text("board-game")').click();
 await p.waitForFunction(
-	() => /4961 × 3508/.test(document.querySelector(".status")?.textContent ?? ""),
+	() =>
+		/4961 × 3508/.test(document.querySelector(".status")?.textContent ?? ""),
 	null,
 	{ timeout: 60000 },
 );
@@ -96,7 +105,12 @@ ok(
 
 // Full size on request.
 await p.click('.status button:has-text("Preview")');
-await p.locator('.menu [role=option]:has-text("Full size"), [role=listbox] [role=option]:has-text("Full size")').first().click();
+await p
+	.locator(
+		'.menu [role=option]:has-text("Full size"), [role=listbox] [role=option]:has-text("Full size")',
+	)
+	.first()
+	.click();
 await p.waitForFunction(
 	() => document.querySelector(".stage canvas")?.width === 4961,
 	null,
@@ -140,7 +154,11 @@ await p.waitForTimeout(300);
 const during = (await renders()) - before;
 const afterMove = await picture();
 await p.screenshot({ path: `${shots}/perf-drag.png` });
-ok("no render per pointer move (2 for the sprite)", during === 2, `${during} renders`);
+ok(
+	"no render per pointer move (2 for the sprite)",
+	during === 2,
+	`${during} renders`,
+);
 ok(
 	"the picture follows the drag before the release",
 	afterMove !== under,
@@ -178,7 +196,11 @@ for (let i = 1; i <= 8; i++) {
 }
 const liveDuring = (await renders()) - liveBefore;
 const liveMoved = await picture();
-ok("live: renders while the pointer moves", liveDuring >= 2, `${liveDuring} renders`);
+ok(
+	"live: renders while the pointer moves",
+	liveDuring >= 2,
+	`${liveDuring} renders`,
+);
 ok(
 	"live: the card changes before the release",
 	liveMoved !== liveUnder,
@@ -203,8 +225,8 @@ ok(
 
 // Thumbnails in the card browser are small renders.
 const tb = await renders();
-await p.click(".picker button.current");
-await p.click(".pop .browse");
+await p.click('[aria-label="Card shown in the preview"] button.current');
+await p.click(".pop .foot button");
 await p.waitForSelector(".win");
 await p.click('.win .btn-group button:has-text("Grid")');
 await p.waitForSelector(".win .tile .pic img", { timeout: 60000 });
@@ -215,10 +237,16 @@ const sizes = await p.$$eval(".tile .pic img", (imgs) =>
 );
 ok(
 	"thumbnails render at a small scale",
-	thumbs.length > 0 && thumbs.every((a) => a.scale && a.scale <= 0.25) && sizes.every((w) => w > 0 && w < 1300),
+	thumbs.length > 0 &&
+		thumbs.every((a) => a.scale && a.scale <= 0.25) &&
+		sizes.every((w) => w > 0 && w < 1300),
 	`scales ${thumbs.map((a) => a.scale).join(",")} widths ${sizes.join(",")} (${(await renders()) - tb} renders)`,
 );
-await p.locator(".win .ghost, .win button[aria-label=Close]").first().click().catch(() => p.keyboard.press("Escape"));
+await p
+	.locator(".win .ghost, .win button[aria-label=Close]")
+	.first()
+	.click()
+	.catch(() => p.keyboard.press("Escape"));
 await p.waitForTimeout(300);
 
 // PDF export: the count follows the pages, and the bar moves between them.
@@ -236,7 +264,9 @@ const [dl] = await Promise.all([
 ]);
 clearInterval(watch);
 await dl.path();
-const pages = [...new Set(seen.map((t) => t.match(/^(\d) of 4 pages/)?.[1]).filter(Boolean))];
+const pages = [
+	...new Set(seen.map((t) => t.match(/^(\d) of 4 pages/)?.[1]).filter(Boolean)),
+];
 const pct = seen
 	.map((t) => Number(t.match(/(\d+)%/)?.[1]))
 	.filter((v) => !Number.isNaN(v));

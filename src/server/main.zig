@@ -2,17 +2,22 @@
 //! sets on the server ("hybrid" mode for home labs).
 //!
 //!   GET  /api/capabilities   {"version", "channel", "format", "render", "max_cards", "max_body_mb",
-//!                            "limits": {"layers", "repeat", "canvas", "image_mp", "set_cards"}} (null: unlimited)
-//!   POST /api/render         {"files": {path: base64}, "set", "date", "now", "utc_offset",
+//!                            "threads", "limits": {"layers", "repeat", "canvas", "image_mp", "set_cards"}} (null: unlimited)
+//!   POST /api/render         {"files": {path: base64}, "set", "date", "now", "utc_offset", "lang",
 //!                            "format": "png"|"png16"|"jpg"|"webp"|"pdf"|"svg"}
 //!                            -> application/zip with <set>/<card id>.png (.jpg, .webp, .svg for those formats),
-//!                            application/pdf for "pdf", or 422 with diagnostics
+//!                            application/pdf for "pdf", or 422 with diagnostics; the project's "output_name"
+//!                            names the files when it has one
 //!                            "now" is a UTC instant (YYYY-MM-DDTHH:MM:SSZ) and "utc_offset" the hours (-14 to 14)
 //!                            that replace the project's; with neither "date" nor "now" the server's clock is used
+//!                            "lang" draws the cards in that language of the project's "languages" (the strings
+//!                            of lang/<code>.strings.json, like `yoshida render --lang`); a code that is not one
+//!                            of them, or a strings file with errors, answers 422 with the diagnostics
 //!                            Optional: "scale" (1 to 4, pixels per canvas pixel: of the whole image for png and
 //!                            the image pdf, default 1; of the parts that stay pixels for svg and the vector pdf,
 //!                            default 2), "vector" (bool, PDF only: pages drawn as vectors), "crop_marks" (bool,
 //!                            PDF only), "compression" ("fast"|"default"|"smallest", PNG only),
+//!                            "threads" (at most this many of --threads for this request),
 //!                            "quality" (1 to 100, default 90, jpg and webp only; 100 is lossless for webp),
 //!                            "background" ("#RRGGBB", jpg and webp only: the colour under transparent
 //!                            pixels; jpg uses white without one, webp keeps the transparency)
@@ -43,6 +48,7 @@
 
 const std = @import("std");
 const y = @import("yoshida");
+const Crew = @import("crew").Crew;
 const zip = @import("zip.zig");
 const tel = @import("telemetry.zig");
 const Io = std.Io;
@@ -455,8 +461,17 @@ const Job = struct {
     pngs: [][]u8,
     /// Width and height of each card in `pngs`, for the manifest.
     sizes: [][2]u32,
+    /// Each card's print resolution, 0 without one.
+    dpis: []f64,
     pages: []?y.pdf.Page = &.{},
+    /// Vector pages, instead of `pages`.
+    vector: bool = false,
+    vectors: []?y.pdf_vector.Prepared = &.{},
+    /// Compressed glyphs and images for the next vector pages.
+    cache: y.pdf_vector.Cache = .{ .max_bytes = 32 << 20 },
     diags: y.diag.List,
+    /// Per card of the set: where its problems end in the `diags` of its job.
+    ends: []usize,
     failed: bool = false,
     /// A card is too large for the format (WebP: 16383 pixels per side,
     /// JPEG: 65535).
@@ -470,11 +485,13 @@ const Job = struct {
     fn run(job: *Job) void {
         var assets = y.render.Assets.init(job.gpa, job.fs.vfs());
         defer assets.deinit();
+        defer job.cache.deinit(job.gpa);
         var i = job.offset;
         while (i < job.set.cards.len) : (i += job.stride) {
             defer job.cardDone();
-            if (job.svg) {
-                job.runSvg(&assets, i) catch {
+            defer job.ends[i] = job.diags.items.items.len;
+            if (job.svg or job.vector) {
+                job.runVector(&assets, i) catch {
                     job.failed = true;
                     return;
                 };
@@ -501,6 +518,7 @@ const Job = struct {
                 continue;
             }
             job.sizes[i] = .{ bmp.w, bmp.h };
+            job.dpis[i] = bmp.dpi;
             job.pngs[i] = switch (job.format) {
                 .png => y.raster.encodePngLevel(job.gpa, &bmp, job.sixteen, job.compression),
                 .jpg => y.raster.encodeJpeg(job.gpa, &bmp, job.lossy),
@@ -516,11 +534,16 @@ const Job = struct {
         }
     }
 
-    fn runSvg(job: *Job, assets: *y.render.Assets, i: usize) !void {
+    /// An SVG file, or a page of a vector PDF.
+    fn runVector(job: *Job, assets: *y.render.Assets, i: usize) !void {
         var scene = y.vector.Scene.init(job.gpa);
         defer scene.deinit();
         scene.raster_scale = job.raster_scale;
         if (!try y.render.renderVector(job.gpa, assets, job.set, i, .{ .date = job.date, .now = job.now, .utc_offset = job.utc_offset }, &scene, &job.diags)) return;
+        if (job.vector) {
+            job.vectors[i] = try y.pdf_vector.preparePage(job.gpa, &job.cache, &scene, job.crop_marks);
+            return;
+        }
         job.pngs[i] = try y.svg.write(job.gpa, &scene);
         job.sizes[i] = .{ scene.width, scene.height };
     }
@@ -649,6 +672,13 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
     // Vector files (svg, vector pdf) use the scale for the parts that stay
     // pixels: 2 when it is not given.
     const raster_scale: f32 = @floatCast(scale orelse 2);
+    // "threads": fewer than --threads for this request (the desktop app's
+    // setting for the cores it may use).
+    var max_threads: usize = cfg.threads;
+    if (doc.get("threads")) |t| {
+        if (t.data != .number or !(t.data.number >= 1 and t.data.number <= 1024) or t.data.number != @floor(t.data.number)) return jsonError(req, .bad_request, "\"threads\" must be a whole number from 1 to 1024");
+        max_threads = @min(max_threads, @as(usize, @intFromFloat(t.data.number)));
+    }
     var compression: y.raster.Compression = .default;
     if (doc.get("compression")) |c| {
         const level = if (c.data == .string) std.meta.stringToEnum(y.raster.Compression, c.data.string) else null;
@@ -668,7 +698,14 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
     }
 
     var diags = y.diag.List.init(arena);
-    const proj = try y.project.load(arena, fs.vfs(), &diags);
+    const proj = switch (try loadProject(arena, fs.vfs(), &doc, &diags)) {
+        .ok => |p| p,
+        .bad => |msg| return jsonError(req, .bad_request, msg),
+        .problems => {
+            std.debug.print("render #{d}: the project has errors in its language, sent the problems back\n", .{req_n});
+            return diagnosticsResponse(arena, req, &diags);
+        },
+    };
     const set = proj.findSet(set_name) orelse {
         std.debug.print("render #{d}: unknown set '{s}'\n", .{ req_n, set_name });
         return jsonError(req, .not_found, "unknown set");
@@ -705,12 +742,22 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
         }
         if (y.sheetplan.perSheet(sp) == 0) return jsonError(req, .bad_request, "a 1x1 sheet has no room for cards when its last slot is kept");
     }
+    // The files of the ZIP are named like those of `yoshida render`, by the
+    // project's "output_name" when it has one (core/outname.zig).
+    const names: y.outname.Names = .{ .proj = &proj };
+    const card_ext = if (want_svg) "svg" else image_format.extension();
+    if (!want_pdf and spec == null) {
+        var taken: y.outname.Taken = .{ .arena = arena };
+        for (set.cards, 0..) |card, ci| {
+            const name = try names.card(arena, set, ci, card_ext);
+            const owner: y.outname.Taken.Owner = .{ .set = set.name, .card = card.id };
+            if (try taken.claim(name, owner, names.template(set) != null)) |other| return jsonError(req, .bad_request, (try y.outname.clash(arena, name, other, owner)).message);
+        }
+    }
     if (progress) |p| {
         p.total.store(set.cards.len, .release);
         p.set(.rendering);
     }
-
-    if (want_vector) return vectorPdf(io, gpa, arena, req, &fs, set, .{ .date = date, .now = now, .utc_offset = utc_offset, .raster_scale = raster_scale, .marks = crop_marks, .n = req_n, .progress = progress, .started = started, .ok = &ok });
 
     const pngs = try gpa.alloc([]u8, set.cards.len);
     defer {
@@ -720,27 +767,37 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
     @memset(pngs, &.{});
     const sizes = try arena.alloc([2]u32, set.cards.len);
     @memset(sizes, .{ 0, 0 });
+    const dpis = try arena.alloc(f64, set.cards.len);
+    @memset(dpis, 0);
     const pages = try gpa.alloc(?y.pdf.Page, set.cards.len);
     defer {
         for (pages) |*p| if (p.*) |*pg| pg.deinit(gpa);
         gpa.free(pages);
     }
     @memset(pages, null);
-    const n_jobs = @min(cfg.threads, @max(1, set.cards.len));
-    const shown_scale: f64 = if (want_svg) raster_scale else scale orelse 1;
-    std.debug.print("render #{d}: {d} files, set '{s}', {d} cards as {s} at {d}x on {d} thread(s)\n", .{
-        req_n, files.data.object.len, set.name, set.cards.len, @tagName(format), shown_scale, n_jobs,
+    const vectors = try gpa.alloc(?y.pdf_vector.Prepared, set.cards.len);
+    defer {
+        for (vectors) |*p| if (p.*) |*pg| pg.deinit(gpa);
+        gpa.free(vectors);
+    }
+    @memset(vectors, null);
+    const n_jobs = @min(max_threads, @max(1, set.cards.len));
+    const shown_scale: f64 = if (want_svg or want_vector) raster_scale else scale orelse 1;
+    std.debug.print("render #{d}: {d} files, set '{s}', {d} cards as {s}{s} at {d}x on {d} thread(s)\n", .{
+        req_n, files.data.object.len, set.name, set.cards.len, if (want_vector) "vector " else "", @tagName(format), shown_scale, n_jobs,
     });
-    // Sheets are put together from lossless PNGs of the cards and encoded
-    // in the requested format once.
+    // Sheets are put together from lossless PNGs of the cards, which only
+    // wait in memory for that, and encoded in the requested format once.
     const card_format: y.raster.FileFormat = if (spec != null) .png else image_format;
     const jobs = try arena.alloc(Job, n_jobs);
+    const ends = try arena.alloc(usize, set.cards.len);
+    @memset(ends, 0);
     const threads = try arena.alloc(?std.Thread, n_jobs);
     // Each job keeps its own diagnostics arena; the main arena is not thread-safe.
     const job_arenas = try arena.alloc(std.heap.ArenaAllocator, n_jobs);
     for (jobs, 0..) |*job, j| {
         job_arenas[j] = std.heap.ArenaAllocator.init(gpa);
-        job.* = .{ .gpa = gpa, .fs = &fs, .set = set, .date = date, .now = now, .utc_offset = utc_offset, .sixteen = sixteen, .format = card_format, .lossy = lossy, .pdf = want_pdf, .scale = scale orelse 1, .crop_marks = crop_marks, .compression = compression, .svg = want_svg, .raster_scale = raster_scale, .pages = pages, .offset = j, .stride = n_jobs, .pngs = pngs, .sizes = sizes, .diags = y.diag.List.init(job_arenas[j].allocator()), .progress = progress, .n = req_n };
+        job.* = .{ .gpa = gpa, .fs = &fs, .set = set, .date = date, .now = now, .utc_offset = utc_offset, .sixteen = sixteen, .format = card_format, .lossy = lossy, .pdf = want_pdf, .scale = scale orelse 1, .crop_marks = crop_marks, .compression = if (spec != null) .fast else compression, .svg = want_svg, .raster_scale = raster_scale, .pages = pages, .vector = want_vector, .vectors = vectors, .offset = j, .stride = n_jobs, .pngs = pngs, .sizes = sizes, .dpis = dpis, .diags = y.diag.List.init(job_arenas[j].allocator()), .ends = ends, .progress = progress, .n = req_n };
     }
     defer for (job_arenas) |*a| a.deinit();
     for (jobs, 0..) |*job, j| {
@@ -755,7 +812,11 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
         failed = failed or job.failed;
         too_large = too_large or job.too_large;
         encode_failed = encode_failed or job.encode_failed;
-        for (job.diags.items.items) |d| try diags.add(d);
+    }
+    // The problems in card order, whatever the number of threads.
+    for (ends, 0..) |end, i| {
+        const start = if (i >= n_jobs) ends[i - n_jobs] else 0;
+        if (end > start) for (jobs[i % n_jobs].diags.items.items[start..end]) |d| try diags.add(d);
     }
     // The back of the sheets, drawn once.
     var back_bmp: ?y.raster.Bitmap = null;
@@ -788,6 +849,7 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
         var w = try y.pdf.Writer.init(gpa);
         defer w.deinit();
         for (pages) |*p| if (p.*) |*pg| try w.addPrepared(pg);
+        for (vectors) |*p| if (p.*) |*pg| try w.addPreparedVector(pg);
         const bytes = try w.finish();
         defer gpa.free(bytes);
         const pdf_disposition = try std.fmt.allocPrint(arena, "attachment; filename=\"{s}.pdf\"", .{set.name});
@@ -805,7 +867,10 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
     const mf: ?*y.manifest.Manifest = if (want_manifest) &manifest else null;
     const project_name = if (proj.name.len > 0) proj.name else set.name;
     if (spec) |sp| {
-        const made = sheetEntries(gpa, arena, set, .{ .spec = sp, .back = if (back_bmp) |*b| b else null, .reserved = reserved }, pngs, image_format, lossy, &entries, mf) catch |e| switch (e) {
+        var crew: Crew = .{ .io = io, .gpa = gpa };
+        if (image_format == .png) crew.start(max_threads);
+        defer crew.deinit();
+        const made = sheetEntries(crew.runner(), gpa, arena, set, .{ .spec = sp, .file = try names.whole(arena, set), .back = if (back_bmp) |*b| b else null, .reserved = reserved, .dpis = dpis }, pngs, image_format, lossy, &entries, mf) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.TooLarge => {
                 std.debug.print("render #{d}: the sheet is too large\n", .{req_n});
@@ -829,7 +894,7 @@ fn renderSet(io: Io, gpa: Allocator, arena: Allocator, cfg: *const Config, req: 
     }
     for (set.cards, 0..) |card, ci| {
         if (pngs[ci].len == 0) continue;
-        const name = try std.fmt.allocPrint(arena, "{s}/{s}.{s}", .{ set.name, card.id, if (want_svg) "svg" else image_format.extension() });
+        const name = try names.card(arena, set, ci, card_ext);
         try entries.append(arena, .{ .name = name, .data = pngs[ci] });
         if (mf) |m| try m.addBytes(.{
             .path = name,
@@ -871,17 +936,21 @@ fn manifestJson(arena: Allocator, m: *const y.manifest.Manifest, project_name: [
 /// What goes on the sheets besides the cards.
 const SheetSource = struct {
     spec: y.sheetplan.Spec,
+    /// The sheets' name without number and extension; null: the set's.
+    file: ?[]const u8 = null,
     /// The back card of `last: "back"`.
     back: ?*const y.raster.Bitmap = null,
     /// The card of `last: "card:ID"`.
     reserved: ?usize = null,
+    /// The cards' print resolution: a sheet has its first card's.
+    dpis: []const f64,
 };
 
 /// Tiles the cards' images (PNGs) into sheets as `src.spec` says, in
 /// `format`, like `yoshida render --sheet`: `<set>.png`, or `<set>-1.png`,
 /// `<set>-2.png` when the set takes several. Adds each sheet to `mf` when
 /// given. Returns the number of sheets.
-fn sheetEntries(gpa: Allocator, arena: Allocator, set: *const y.project.Set, src: SheetSource, pngs: []const []const u8, format: y.raster.FileFormat, lossy: y.raster.LossyOptions, entries: *std.ArrayList(zip.Entry), mf: ?*y.manifest.Manifest) error{ OutOfMemory, TooLarge, EncodeFailed }!usize {
+fn sheetEntries(runner: y.raster.Runner, gpa: Allocator, arena: Allocator, set: *const y.project.Set, src: SheetSource, pngs: []const []const u8, format: y.raster.FileFormat, lossy: y.raster.LossyOptions, entries: *std.ArrayList(zip.Entry), mf: ?*y.manifest.Manifest) error{ OutOfMemory, TooLarge, EncodeFailed }!usize {
     var drawn: std.ArrayList(usize) = .empty;
     for (pngs, 0..) |p, i| if (p.len > 0) try drawn.append(arena, i);
     // The callers check the last slot first: a reserved card is given and
@@ -920,13 +989,14 @@ fn sheetEntries(gpa: Allocator, arena: Allocator, set: *const y.project.Set, src
             };
             const ci = card orelse continue;
             if (!try putPng(gpa, &sheet, src.spec, p.index, pngs[ci], format)) continue;
+            if (slots == 0) sheet.?.dpi = src.dpis[ci];
             ids[p.index] = set.cards[ci].id;
             slots += 1;
             if (p.slot == .front) cards += 1;
         }
         const s = &(sheet orelse continue);
-        const name = try y.raster.Sheet.fileName(arena, set.name, n, many, format);
-        const data = try sheetFile(gpa, arena, s, format, lossy);
+        const name = try y.raster.Sheet.fileName(arena, src.file orelse set.name, n, many, format);
+        const data = try sheetFile(runner, gpa, arena, s, format, lossy);
         try entries.append(arena, .{ .name = name, .data = data });
         if (mf) |m| {
             var used = ids.len;
@@ -982,59 +1052,13 @@ fn formatName(f: y.raster.FileFormat) []const u8 {
 }
 
 /// A sheet as PNG, JPEG or WebP bytes that live in `arena`.
-fn sheetFile(gpa: Allocator, arena: Allocator, sheet: *const y.raster.Sheet, format: y.raster.FileFormat, lossy: y.raster.LossyOptions) error{ OutOfMemory, TooLarge, EncodeFailed }![]const u8 {
-    const bytes = sheet.encode(gpa, format, lossy) catch |e| return switch (e) {
+fn sheetFile(runner: y.raster.Runner, gpa: Allocator, arena: Allocator, sheet: *const y.raster.Sheet, format: y.raster.FileFormat, lossy: y.raster.LossyOptions) error{ OutOfMemory, TooLarge, EncodeFailed }![]const u8 {
+    const bytes = sheet.encode(gpa, format, lossy, runner) catch |e| return switch (e) {
         error.OutOfMemory, error.TooLarge => |other| other,
         else => error.EncodeFailed,
     };
     defer gpa.free(bytes);
     return arena.dupe(u8, bytes);
-}
-
-const VectorPdf = struct {
-    date: []const u8,
-    now: ?[]const u8,
-    utc_offset: ?f64,
-    raster_scale: f32,
-    /// Crop marks in a margin around the page (like the image PDF's).
-    marks: bool = false,
-    n: u32,
-    progress: ?*Progress,
-    started: Io.Timestamp,
-    ok: *bool,
-};
-
-/// A vector PDF of the set. The scenes point into the fonts and images of
-/// one set of assets, so the pages are drawn one after the other here
-/// instead of on the render threads; vector pages are quick to make.
-fn vectorPdf(io: Io, gpa: Allocator, arena: Allocator, req: *std.http.Server.Request, fs: *y.project.MemFs, set: *const y.project.Set, o: VectorPdf) !void {
-    var diags = y.diag.List.init(arena);
-    var assets = y.render.Assets.init(gpa, fs.vfs());
-    defer assets.deinit();
-    var w = try y.pdf.Writer.init(gpa);
-    defer w.deinit();
-    std.debug.print("render #{d}: {d} cards of set '{s}' as vector pdf at {d}x\n", .{ o.n, set.cards.len, set.name, o.raster_scale });
-    for (0..set.cards.len) |i| {
-        var scene = y.vector.Scene.init(gpa);
-        defer scene.deinit();
-        scene.raster_scale = o.raster_scale;
-        if (try y.render.renderVector(gpa, &assets, set, i, .{ .date = o.date, .now = o.now, .utc_offset = o.utc_offset }, &scene, &diags)) try w.addVector(&scene, o.marks);
-        if (o.progress) |p| _ = p.done.fetchAdd(1, .acq_rel);
-    }
-    if (diags.errorCount() > 0) {
-        std.debug.print("render #{d}: {d} error(s) while rendering, sent the problems back\n", .{ o.n, diags.errorCount() });
-        return diagnosticsResponse(arena, req, &diags);
-    }
-    if (o.progress) |p| p.set(.packing);
-    const bytes = try w.finish();
-    defer gpa.free(bytes);
-    const disposition = try std.fmt.allocPrint(arena, "attachment; filename=\"{s}.pdf\"", .{set.name});
-    std.debug.print("render #{d}: done, {d} pages in {d} ms, sending {d:.1} MB of PDF\n", .{ o.n, set.cards.len, o.started.untilNow(io, .awake).toMilliseconds(), mb(bytes.len) });
-    o.ok.* = true;
-    return req.respond(bytes, .{ .extra_headers = &.{
-        .{ .name = "content-type", .value = "application/pdf" },
-        .{ .name = "content-disposition", .value = disposition },
-    } });
 }
 
 /// The current UTC instant as `YYYY-MM-DDTHH:MM:SSZ` (seconds precision).
@@ -1069,6 +1093,20 @@ fn validUtcInstant(s: []const u8) bool {
     return day <= std.time.epoch.getDaysInMonth(year, @enumFromInt(month));
 }
 
+/// The project of a render request's files, in its "lang" (a language of
+/// the project's "languages", `lang.apply`) when it has one. `.problems`
+/// when that language cannot be used (not one of the project's, or a
+/// strings file with errors): the diagnostics say why.
+fn loadProject(arena: Allocator, vfs: y.project.Vfs, doc: *const y.json.Node, diags: *y.diag.List) !union(enum) { ok: y.project.Project, bad: []const u8, problems } {
+    const proj = try y.project.load(arena, vfs, diags);
+    const l = doc.get("lang") orelse return .{ .ok = proj };
+    if (l.data != .string or l.data.string.len == 0) return .{ .bad = "\"lang\" must be a language code of the project, like \"en\"" };
+    const before = diags.errorCount();
+    const translated = try y.lang.apply(arena, diags, vfs, &proj, l.data.string, .{});
+    if (diags.errorCount() > before) return .problems;
+    return .{ .ok = translated };
+}
+
 fn diagnosticsResponse(arena: Allocator, req: *std.http.Server.Request, diags: *y.diag.List) !void {
     var aw: Io.Writer.Allocating = .init(arena);
     try aw.writer.writeAll("{\"error\":\"the project has errors\",\"diagnostics\":");
@@ -1085,7 +1123,7 @@ const stats_page = @embedFile("stats.html");
 fn capabilities(arena: Allocator, cfg: *const Config) ![]u8 {
     var aw: Io.Writer.Allocating = .init(arena);
     const w = &aw.writer;
-    try w.print("{{\"version\":\"{s}\",\"channel\":\"{s}\",\"format\":{d},\"render\":{},\"max_cards\":{d},\"max_body_mb\":{d},\"limits\":", .{ y.version, y.channel, y.format_version, cfg.render, cfg.max_cards, cfg.max_body_mb });
+    try w.print("{{\"version\":\"{s}\",\"channel\":\"{s}\",\"format\":{d},\"render\":{},\"max_cards\":{d},\"max_body_mb\":{d},\"threads\":{d},\"limits\":", .{ y.version, y.channel, y.format_version, cfg.render, cfg.max_cards, cfg.max_body_mb, cfg.threads });
     try y.limits.writeJson(w, y.limits.current);
     try w.writeAll(",\"telemetry\":");
     if (cfg.store == null) {
@@ -1344,4 +1382,36 @@ fn telemetryRoute(io: Io, arena: Allocator, cfg: *const Config, req: *std.http.S
 
 test {
     _ = tel;
+}
+
+test "a render request in a language of the project" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var mem = y.project.MemFs.init(std.testing.allocator);
+    defer mem.deinit();
+    try mem.put("yoshida.json",
+        \\{ "format": 1, "name": "t", "languages": { "source": "de", "targets": ["en"] },
+        \\  "sets": [{ "name": "s", "design": "d.design.json", "cards": "c.cards.json" }] }
+    );
+    try mem.put("d.design.json",
+        \\{ "format": 1, "name": "d", "canvas": { "width": 40, "height": 20 },
+        \\  "params": { "title": { "type": "text", "default": "" } },
+        \\  "layers": [ { "id": "t", "type": "text", "text": "{title}", "at": { "x": 0, "y": 0 } } ] }
+    );
+    try mem.put("c.cards.json", "{\"format\":1,\"design\":\"d.design.json\",\"cards\":[{\"id\":\"a\",\"title\":\"Apfel\"}]}");
+    try mem.put("lang/en.strings.json", "{\"format\":1,\"lang\":\"en\",\"cards\":{\"c.cards.json\":{\"a\":{\"title\":\"Apple\"}}}}");
+    const req = struct {
+        fn of(arena: Allocator, text: []const u8) !y.json.Node {
+            return (try y.json.parse(arena, text)).ok;
+        }
+    }.of;
+    var diags = y.diag.List.init(a);
+    const en = try loadProject(a, mem.vfs(), &(try req(a, "{\"lang\":\"en\"}")), &diags);
+    try std.testing.expectEqualStrings("Apple", en.ok.sets[0].cards[0].values[0].?.text);
+    try std.testing.expectEqualStrings("en", en.ok.sets[0].lang);
+    const plain = try loadProject(a, mem.vfs(), &(try req(a, "{}")), &diags);
+    try std.testing.expectEqualStrings("Apfel", plain.ok.sets[0].cards[0].values[0].?.text);
+    try std.testing.expect(try loadProject(a, mem.vfs(), &(try req(a, "{\"lang\":\"xx\"}")), &diags) == .problems);
+    try std.testing.expect(try loadProject(a, mem.vfs(), &(try req(a, "{\"lang\":3}")), &diags) == .bad);
 }
