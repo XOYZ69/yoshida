@@ -1,17 +1,17 @@
 {
 	"version": 1,
 	"repo": "XOYZ69/yoshida",
-	"generated_at": "2026-12-25T09:59:12.404Z",
+	"generated_at": "2026-12-26T09:31:54.360Z",
 	"now": {
 		"stars": 1,
 		"forks": 0,
 		"watchers": 1,
 		"contributors": 3,
 		"releases": 13,
-		"downloads": 119,
+		"downloads": 120,
 		"downloads_by": {
 			"kinds": {
-				"bundle": 115,
+				"bundle": 116,
 				"desktop": 4
 			},
 			"systems": {
@@ -19,7 +19,7 @@
 				"windows": 1
 			},
 			"formats": {
-				"zip": 115,
+				"zip": 116,
 				"rpm": 1,
 				"appimage": 1,
 				"deb": 1,
@@ -124,11 +124,11 @@
 			"published_at": "2026-11-23T07:22:53Z",
 			"prerelease": false,
 			"url": "https://github.com/XOYZ69/yoshida/releases/tag/v0.9.0",
-			"downloads": 46,
+			"downloads": 47,
 			"assets": [
 				{
 					"name": "yoshida-0.9.0.zip",
-					"downloads": 46,
+					"downloads": 47,
 					"kind": "bundle",
 					"format": "zip"
 				}
@@ -700,6 +700,20 @@
 			"downloads": 119,
 			"kinds": {
 				"bundle": 115,
+				"desktop": 4
+			},
+			"systems": {
+				"linux": 3,
+				"windows": 1
+			}
+		},
+		{
+			"date": "2026-12-26",
+			"stars": 1,
+			"forks": 0,
+			"downloads": 120,
+			"kinds": {
+				"bundle": 116,
 				"desktop": 4
 			},
 			"systems": {
